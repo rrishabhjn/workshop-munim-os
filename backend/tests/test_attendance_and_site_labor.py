@@ -416,7 +416,7 @@ async def test_zoho_contra_expense_journal_non_cancellation_and_auto_coa():
             json=lambda: {"journal": {"journal_id": "zj-labor-1"}},
         )
 
-    fake_cfg = Settings(zoho_enabled=True, zoho_project_custom_field="cf_project_code")
+    fake_cfg = Settings(zoho_org_id="org-1", zoho_client_id="cid", zoho_client_secret="csec", zoho_refresh_token="rtok", zoho_project_custom_field="cf_project_code")
     accounts = [
         {"account_id": "coa-labor", "account_name": "Labor", "account_type": "cost_of_goods_sold", "is_active": True},
         {"account_id": "coa-sub", "account_name": "Subcontractor", "account_type": "cost_of_goods_sold", "is_active": True},

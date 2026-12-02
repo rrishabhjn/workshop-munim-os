@@ -5,6 +5,41 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
+from app.config import get_settings
+from app.services import zoho as _zoho_svc
+
+_OFFLINE_CLEAR_ENV_KEYS = (
+    "ZOHO_ORG_ID",
+    "ZOHO_CLIENT_ID",
+    "ZOHO_CLIENT_SECRET",
+    "ZOHO_REFRESH_TOKEN",
+    "SUPABASE_URL",
+    "SUPABASE_PUBLISHABLE_KEY",
+    "SUPABASE_SECRET_KEY",
+    "GEMINI_API_KEY",
+    "TELEGRAM_BOT_TOKEN",
+    "CRON_AUTH_SECRET",
+    "BACKUP_SHEET_ID",
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_offline_settings(monkeypatch):
+    """Ensure offline unit tests never read live .env credentials or reuse stale Zoho caches."""
+    for key in _OFFLINE_CLEAR_ENV_KEYS:
+        monkeypatch.setenv(key, "")
+    get_settings.cache_clear()
+    _zoho_svc._COA_CACHE.clear()
+    _zoho_svc._token_cache["access_token"] = None
+    _zoho_svc._token_cache["expires_at"] = 0.0
+    yield
+    get_settings.cache_clear()
+    _zoho_svc._COA_CACHE.clear()
+    _zoho_svc._token_cache["access_token"] = None
+    _zoho_svc._token_cache["expires_at"] = 0.0
+
 
 class FakeQuery:
     """In-memory query builder supporting select/insert/update/delete/eq/in_/ilike/order/limit."""
