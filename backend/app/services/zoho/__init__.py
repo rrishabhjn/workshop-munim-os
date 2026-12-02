@@ -39,6 +39,12 @@ from app.services.zoho.inventory_ledger import (
     push_inventory_journal_to_zoho,
     push_mixed_inventory_load_to_zoho,
 )
+from app.services.zoho.labor_ledger import (
+    CONTRA_SALARY_ACCOUNT_NAME,
+    _pick_direct_labor_cogs_account,
+    _pick_or_create_contra_salary_account,
+    post_site_labor_journal_to_zoho,
+)
 from app.services.zoho.ledger import (
     _pick_matching_zoho_bank_account,
     _pick_zoho_expense_account,
@@ -60,6 +66,7 @@ from app.services.zoho.sync import (
 __all__ = [
     "_COA_CACHE",
     "_TOKEN_CACHE",
+    "CONTRA_SALARY_ACCOUNT_NAME",
     "NON_PAYEE_WORDS",
     "ROLE_STOPWORDS",
     "_extract_zoho_doc_project_keys",
@@ -67,7 +74,9 @@ __all__ = [
     "_get_access_token",
     "_get_chart_of_accounts",
     "_list_all_zoho_docs",
+    "_pick_direct_labor_cogs_account",
     "_pick_matching_zoho_bank_account",
+    "_pick_or_create_contra_salary_account",
     "_pick_or_create_inventory_asset_account",
     "_pick_zoho_expense_account",
     "_post_zoho_with_order_tag_fallback",
@@ -94,6 +103,7 @@ __all__ = [
     "match_existing_payee",
     "merge_notes_text",
     "pick_zoho_loan_liability_account",
+    "post_site_labor_journal_to_zoho",
     "push_inventory_journal_to_zoho",
     "push_management_entry_to_zoho",
     "push_mixed_inventory_load_to_zoho",

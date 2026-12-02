@@ -15,6 +15,11 @@ from app.services.step_executors.inventory_matching import (
     match_inventory_sku,
     normalize_inventory_unit,
 )
+from app.services.step_executors.inventory_opening import (
+    build_opening_notes,
+    recompute_sku_after_movement_undo,
+    validate_opening_duplicate_error,
+)
 from app.services.step_executors.inventory_queries import (
     _is_same_day_ist,
     get_inventory_overview_data,
@@ -81,7 +86,23 @@ def _find_existing_by_ref(sb: Any, reference_number: str | None) -> list[dict[st
         .data
         or []
     )
-    return [r for r in rows if not r.get("is_undone")]
+    active = [r for r in rows if not r.get("is_undone")]
+    if active:
+        return active
+    opening_rows = (
+        sb.table("inventory_movements")
+        .select("*")
+        .eq("settlement_mode", "opening_balance")
+        .execute()
+        .data
+        or []
+    )
+    return [
+        r
+        for r in opening_rows
+        if not r.get("is_undone")
+        and (r.get("metadata") or {}).get("source_ref") == reference_number
+    ]
 
 
 def _adjust_project_cost_cache(sb: Any, project_id: str | None, delta_inr: float) -> float:
@@ -112,10 +133,11 @@ async def execute_inventory_load(
     reference_number: str | None = None,
     actor_person_id: str | None = None,
     source_channel: str = "web",
+    allow_duplicate_invoice: bool = False,
 ) -> dict[str, Any]:
-    """Load stock and/or direct custom customer lines in one batch (with Zoho sync or Rate Pending)."""
+    """Load stock and/or direct custom customer lines in one batch (with Zoho sync, Opening Balance staging, or Rate Pending)."""
     mode = (settlement_mode or "manual").strip().lower()
-    if mode not in ("paid_now", "vendor_udhaar", "manual", "rate_pending"):
+    if mode not in ("paid_now", "vendor_udhaar", "manual", "opening_balance", "rate_pending"):
         return {"ok": False, "error_kind": "validation_400", "error": {"message": f"Invalid settlement_mode '{mode}'."}}
     if not lines:
         return {"ok": False, "error_kind": "validation_400", "error": {"message": "At least one material line is required."}}
@@ -133,23 +155,27 @@ async def execute_inventory_load(
             "receipt": "Already recorded.",
         }
 
-    payment_account_id = _clean_opt_id(payment_account_id)
-    vendor_id = _clean_opt_id(vendor_id)
+    is_opening = mode == "opening_balance"
+    payment_account_id = None if is_opening else _clean_opt_id(payment_account_id)
+    vendor_id = None if is_opening else _clean_opt_id(vendor_id)
     actor_person_id = _clean_opt_id(actor_person_id)
 
-    resolved_vendor_name = (vendor_name or "").strip()
+    opening_supplier = (vendor_name or "").strip() or None
+    opening_invoice_date = sanitize_iso_date(txn_date)
+    resolved_vendor_name = "" if is_opening else (vendor_name or "").strip()
     vendor_zoho_id = None
-    if vendor_id:
-        v_rows = sb.table("vendors").select("*").eq("id", vendor_id).limit(1).execute().data or []
-        if v_rows:
-            resolved_vendor_name = v_rows[0]["canonical_name"]
-            vendor_zoho_id = v_rows[0].get("zoho_contact_id")
-    elif resolved_vendor_name:
-        v_rows = sb.table("vendors").select("*").ilike("canonical_name", f"%{resolved_vendor_name}%").limit(1).execute().data or []
-        if v_rows:
-            vendor_id = v_rows[0]["id"]
-            resolved_vendor_name = v_rows[0]["canonical_name"]
-            vendor_zoho_id = v_rows[0].get("zoho_contact_id")
+    if not is_opening:
+        if vendor_id:
+            v_rows = sb.table("vendors").select("*").eq("id", vendor_id).limit(1).execute().data or []
+            if v_rows:
+                resolved_vendor_name = v_rows[0]["canonical_name"]
+                vendor_zoho_id = v_rows[0].get("zoho_contact_id")
+        elif resolved_vendor_name:
+            v_rows = sb.table("vendors").select("*").ilike("canonical_name", f"%{resolved_vendor_name}%").limit(1).execute().data or []
+            if v_rows:
+                vendor_id = v_rows[0]["id"]
+                resolved_vendor_name = v_rows[0]["canonical_name"]
+                vendor_zoho_id = v_rows[0].get("zoho_contact_id")
 
     if mode == "paid_now" and not payment_account_id:
         return {"ok": False, "error_kind": "validation_400", "error": {"message": "Payment account is required for Paid Now load."}}
@@ -159,7 +185,7 @@ async def execute_inventory_load(
     all_skus = sb.table("inventory_items").select("*").eq("is_active", True).execute().data or []
     prepared: list[dict[str, Any]] = []
     for raw in lines:
-        dest = "order" if str(raw.get("destination") or "stock").lower() == "order" else "stock"
+        dest = "stock" if is_opening else ("order" if str(raw.get("destination") or "stock").lower() == "order" else "stock")
         qty, parsed_u = parse_positive_quantity(raw.get("quantity"), default=0.0)
         if qty <= 0:
             return {"ok": False, "error_kind": "validation_400", "error": {"message": "Quantity must be > 0."}}
@@ -186,10 +212,17 @@ async def execute_inventory_load(
         u_rate: float | None = None
         tot_inr: float | None = None
         if mode != "rate_pending":
-            if raw.get("unit_rate_inr") is not None and str(raw.get("unit_rate_inr")) != "":
+            has_rate = raw.get("unit_rate_inr") not in (None, "")
+            has_total = raw.get("total_inr") not in (None, "")
+            if has_rate:
                 u_rate = round(float(raw["unit_rate_inr"]), 2)
-                tot_inr = round(qty * u_rate, 2)
-            elif raw.get("total_inr") is not None and str(raw.get("total_inr")) != "":
+                calc_tot = round(qty * u_rate, 2)
+                if has_total:
+                    tot_given = round(float(raw["total_inr"]), 2)
+                    tot_inr = tot_given if abs(tot_given - calc_tot) <= max(1.0, qty * 0.02) else calc_tot
+                else:
+                    tot_inr = calc_tot
+            elif has_total:
                 tot_inr = round(float(raw["total_inr"]), 2)
                 u_rate = round(tot_inr / qty, 2) if qty > 0 else 0.0
             else:
@@ -198,9 +231,9 @@ async def execute_inventory_load(
         prepared.append({
             **raw,
             "destination": dest,
-            "project_id": _clean_opt_id(raw.get("project_id")),
-            "item_id": _clean_opt_id(raw.get("item_id")),
-            "matched_item_material_id": _clean_opt_id(raw.get("matched_item_material_id")),
+            "project_id": None if is_opening else _clean_opt_id(raw.get("project_id")),
+            "item_id": None if is_opening else _clean_opt_id(raw.get("item_id")),
+            "matched_item_material_id": None if is_opening else _clean_opt_id(raw.get("matched_item_material_id")),
             "sku": sku,
             "material_label": mat_label,
             "category": cat,
@@ -210,10 +243,18 @@ async def execute_inventory_load(
             "total_inr": tot_inr,
         })
 
+    total_val = round(sum(float(ln.get("total_inr") or 0) for ln in prepared), 2)
+    if is_opening and invoice_no and not allow_duplicate_invoice:
+        dup_err = validate_opening_duplicate_error(
+            sb, invoice_no=invoice_no, supplier_name=opening_supplier, total_inr=total_val
+        )
+        if dup_err:
+            return dup_err
+
     batch_id = str(uuid.uuid4())
     ref_no = reference_number or make_zoho_reference_number(batch_id, 0)
     zoho_res: dict[str, Any] = {"ok": True, "stubbed": True, "zoho_type": None, "zoho_id": None}
-    if mode != "rate_pending":
+    if mode not in ("rate_pending", "opening_balance"):
         zoho_res = await zoho.push_mixed_inventory_load_to_zoho(
             sb,
             settlement_mode=mode,
@@ -225,14 +266,24 @@ async def execute_inventory_load(
             vendor_phone=vendor_phone,
             vendor_gstin=vendor_gstin,
             invoice_no=invoice_no,
-            txn_date=sanitize_iso_date(txn_date),
+            txn_date=opening_invoice_date,
             notes=(notes or "").strip(),
         )
         if not zoho_res.get("ok"):
             return zoho_res
         vendor_id = vendor_id or _clean_opt_id(zoho_res.get("vendor_id"))
 
-    z_status = "rate_pending" if mode == "rate_pending" else ("stubbed" if zoho_res.get("stubbed") else "synced")
+    if mode == "rate_pending":
+        z_status = "rate_pending"
+    elif is_opening:
+        z_status = "opening_pending"
+    else:
+        z_status = "stubbed" if zoho_res.get("stubbed") else "synced"
+    mov_notes = (
+        build_opening_notes(opening_supplier, opening_invoice_date, notes)
+        if is_opening
+        else ((notes or "").strip() or None)
+    )
     created_movements: list[dict[str, Any]] = []
     undo_event_ids: list[str] = []
 
@@ -263,6 +314,18 @@ async def execute_inventory_load(
             }).eq("id", sku["id"]).execute()
             sku["on_hand_qty"], sku["avg_unit_cost_inr"], sku["last_purchase_rate_inr"] = new_qty, new_avg, new_last
 
+            mov_meta: dict[str, Any] = {
+                "source_ref": ref_no,
+                "undo_snapshot": {
+                    "sku_id": sku["id"], "created_sku": created_sku,
+                    "before_sku": {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
+                },
+            }
+            if is_opening:
+                if opening_supplier:
+                    mov_meta["opening_supplier_name"] = opening_supplier
+                if opening_invoice_date:
+                    mov_meta["opening_invoice_date"] = opening_invoice_date
             mov_payload = {
                 "batch_id": batch_id,
                 "inventory_item_id": sku["id"],
@@ -280,14 +343,11 @@ async def execute_inventory_load(
                 "zoho_sync_status": z_status,
                 "zoho_txn_type": zoho_res.get("zoho_type"),
                 "zoho_txn_id": zoho_res.get("zoho_id"),
-                "zoho_reference_number": line_ref if mode != "rate_pending" else None,
+                "zoho_reference_number": line_ref if mode not in ("rate_pending", "opening_balance") else None,
                 "actor_person_id": actor_person_id,
                 "source_channel": "telegram" if source_channel == "telegram" else "web",
-                "notes": (notes or "").strip() or None,
-                "metadata": {"undo_snapshot": {
-                    "sku_id": sku["id"], "created_sku": created_sku,
-                    "before_sku": {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
-                }},
+                "notes": mov_notes,
+                "metadata": mov_meta,
             }
             ins = sb.table("inventory_movements").insert(mov_payload).execute().data or []
             if ins:
@@ -343,6 +403,11 @@ async def execute_inventory_load(
 
     total_val = round(sum(float(ln.get("total_inr") or 0) for ln in prepared), 2)
     summary_val = "Rate Pending" if mode == "rate_pending" else format_inr(total_val)
+    receipt_txt = (
+        f"🏗️ Staged Opening Inventory: *{len(created_movements)} line(s)* ({format_inr(total_val)}) · Pending Zoho Opening Push"
+        if is_opening
+        else f"📥 Loaded *{len(created_movements)} line(s)* ({summary_val}) · `{mode.replace('_', ' ').title()}`"
+    )
     return {
         "ok": True,
         "batch_id": batch_id,
@@ -352,7 +417,7 @@ async def execute_inventory_load(
         "zoho_sync_status": z_status,
         "reference_number": ref_no,
         "undo_event_ids": undo_event_ids,
-        "receipt": f"📥 Loaded *{len(created_movements)} line(s)* ({summary_val}) · `{mode.replace('_', ' ').title()}`",
+        "receipt": receipt_txt,
     }
 
 
@@ -644,8 +709,9 @@ async def execute_inventory_count_adjust(
     reference_number: str | None = None,
     actor_person_id: str | None = None,
     source_channel: str = "web",
+    adjust_mode: str = "live_cogs",
 ) -> dict[str, Any]:
-    """Adjust stock to actual physical count and write off variance to General Shop COGS."""
+    """Adjust stock to actual physical count (writing off variance to Zoho COGS or staging Opening Inventory)."""
     existing_movs = _find_existing_by_ref(sb, reference_number)
     if existing_movs:
         return {
@@ -656,6 +722,7 @@ async def execute_inventory_count_adjust(
             "receipt": "Count adjustment already recorded.",
         }
 
+    is_opening_adj = str(adjust_mode or "").strip().lower() == "opening_balance"
     inventory_item_id = _clean_opt_id(inventory_item_id) or ""
     actor_person_id = _clean_opt_id(actor_person_id)
 
@@ -683,18 +750,26 @@ async def execute_inventory_count_adjust(
         new_qty, new_avg, adj_cost = compute_weighted_avg_load(old_qty, old_avg, delta, rate_used)
         direction = "count_gain"
 
-    zoho_res = await zoho.push_inventory_journal_to_zoho(
-        sb,
-        amount_inr=adj_cost,
-        direction=direction,
-        reference_number=ref_no,
-        notes=f"Count Adjust {sku['name']} ({delta:+g} {sku['unit']}) {notes or ''}".strip(),
-    )
-    if not zoho_res.get("ok"):
-        return zoho_res
+    if is_opening_adj:
+        zoho_res = {"ok": True, "stubbed": True, "zoho_type": None, "zoho_id": None}
+        z_status = "opening_pending"
+        mov_settlement = "opening_balance"
+        mov_ref = None
+    else:
+        zoho_res = await zoho.push_inventory_journal_to_zoho(
+            sb,
+            amount_inr=adj_cost,
+            direction=direction,
+            reference_number=ref_no,
+            notes=f"Count Adjust {sku['name']} ({delta:+g} {sku['unit']}) {notes or ''}".strip(),
+        )
+        if not zoho_res.get("ok"):
+            return zoho_res
+        z_status = "not_applicable" if adj_cost <= 0 else ("stubbed" if zoho_res.get("stubbed") else "synced")
+        mov_settlement = "count_adjust"
+        mov_ref = ref_no
 
     sb.table("inventory_items").update({"on_hand_qty": new_qty, "avg_unit_cost_inr": new_avg}).eq("id", sku["id"]).execute()
-    z_status = "not_applicable" if adj_cost <= 0 else ("stubbed" if zoho_res.get("stubbed") else "synced")
     ins = sb.table("inventory_movements").insert({
         "id": mov_id,
         "batch_id": mov_id,
@@ -704,42 +779,57 @@ async def execute_inventory_count_adjust(
         "unit": sku["unit"],
         "unit_rate_inr": rate_used,
         "total_inr": adj_cost,
-        "settlement_mode": "count_adjust",
+        "settlement_mode": mov_settlement,
         "material_label": sku["name"],
         "category": sku["category"],
         "zoho_sync_status": z_status,
         "zoho_txn_type": zoho_res.get("zoho_type"),
         "zoho_txn_id": zoho_res.get("zoho_id"),
-        "zoho_reference_number": ref_no,
+        "zoho_reference_number": mov_ref,
         "actor_person_id": actor_person_id,
         "source_channel": "telegram" if source_channel == "telegram" else "web",
         "notes": (notes or "").strip() or None,
-        "metadata": {"undo_snapshot": {
-            "sku_id": sku["id"],
-            "before_sku": {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
-        }},
+        "metadata": {
+            "source_ref": ref_no,
+            "adjust_mode": "opening_balance" if is_opening_adj else "live_cogs",
+            "undo_snapshot": {
+                "sku_id": sku["id"],
+                "before_sku": {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
+            },
+        },
     }).execute().data or []
 
+    receipt_msg = (
+        f"🏗️ Opening Qty adjusted *{sku['name']}*: {old_qty:g} → *{new_qty:g} {sku['unit']}* "
+        f"({'-' if delta < 0 else '+'}{format_inr(adj_cost)}) · Pending Zoho Opening Push"
+        if is_opening_adj
+        else f"⚖️ Count adjusted *{sku['name']}*: {old_qty:g} → *{new_qty:g} {sku['unit']}* ({format_inr(adj_cost)})"
+    )
     return {
         "ok": True,
         "movement": ins[0] if ins else None,
         "delta": delta,
         "new_on_hand_qty": new_qty,
-        "receipt": f"⚖️ Count adjusted *{sku['name']}*: {old_qty:g} → *{new_qty:g} {sku['unit']}* ({format_inr(adj_cost)})",
+        "receipt": receipt_msg,
     }
 
 
 async def undo_inventory_movement(
     sb: Any, movement_id: str, *, actor_person_id: str | None = None
 ) -> dict[str, Any]:
-    """Same-day IST undo for an inventory movement/batch: reverses Zoho entry and restores stock & order lines."""
+    """Undo an inventory movement/batch (multi-day while opening_pending; same-day IST otherwise)."""
     cur_rows = sb.table("inventory_movements").select("*").eq("id", movement_id).limit(1).execute().data or []
     if not cur_rows:
         return {"ok": False, "error": "Inventory movement not found."}
     cur = cur_rows[0]
     if cur.get("is_undone"):
         return {"ok": True, "already_undone": True, "receipt": "Already undone."}
-    if not _is_same_day_ist(cur.get("created_at")):
+    if cur.get("settlement_mode") == "opening_balance" and cur.get("zoho_sync_status") in ("synced", "stubbed"):
+        return {
+            "ok": False,
+            "error": "This opening entry is already included in a consolidated Zoho Opening Balance journal; use ± Count Adjust instead.",
+        }
+    if cur.get("zoho_sync_status") != "opening_pending" and not _is_same_day_ist(cur.get("created_at")):
         return {"ok": False, "error": "Same-day IST undo window expired; use ± Count Adjust instead."}
 
     batch_rows = [
@@ -762,9 +852,14 @@ async def undo_inventory_movement(
         snap = (r.get("metadata") or {}).get("undo_snapshot") or {}
         sku_id = snap.get("sku_id") or r.get("inventory_item_id")
         if sku_id and snap.get("before_sku"):
-            sb.table("inventory_items").update(snap["before_sku"]).eq("id", sku_id).execute()
-            if snap.get("created_sku") and float(snap["before_sku"].get("on_hand_qty") or 0) == 0:
-                sb.table("inventory_items").update({"is_active": False}).eq("id", sku_id).execute()
+            recompute_sku_after_movement_undo(
+                sb,
+                str(sku_id),
+                r,
+                snap,
+                weighted_avg_fn=compute_weighted_avg_load,
+                issue_cost_fn=compute_issue_cost_and_remaining,
+            )
 
         ful = snap.get("order_fulfill") or {}
         if ful.get("created_new_id"):

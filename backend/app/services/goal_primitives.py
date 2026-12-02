@@ -83,6 +83,10 @@ GoalType = Literal[
     "float_transfer",
     "salary_advance",
     "entity_onboarding",
+    "inventory_load",
+    "inventory_attribution",
+    "inventory_adjust",
+    "site_labor",
     "query",
     "repair",
 ]
@@ -124,7 +128,7 @@ class AgentGoalChecklist(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     owner_person_id: str | None = None
     source_channel: Literal["telegram", "web_command_bar", "system"] = "telegram"
-    domain_scope: Literal["production", "inventory", "munim", "attendance", "shared"] = "production"
+    domain_scope: Literal["production", "inventory", "inventory_opening", "munim", "attendance", "shared"] = "production"
     goal_type: GoalType
     status: GoalStatus = "gathering_info"
     thinking_level_used: ThinkingLevel = "low"

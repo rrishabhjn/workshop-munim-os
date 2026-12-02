@@ -48,7 +48,7 @@ def _extract_zoho_doc_project_keys(
 
     for text_blob in (doc.get("description"), doc.get("notes"), doc.get("reference_number")):
         if text_blob:
-            for found_code in re.findall(r"\b(PRJ-\d+)\b", str(text_blob), re.IGNORECASE):
+            for found_code in re.findall(r"\b(PRJ-[A-Z0-9-]+)\b", str(text_blob), re.IGNORECASE):
                 codes.add(found_code.lower())
 
     zp_id = str(doc.get("project_id") or "").strip()

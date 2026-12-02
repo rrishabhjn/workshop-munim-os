@@ -10,3 +10,31 @@
     min-height: 44px;
   }
 }
+
+@keyframes progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes toast-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-progress-slide {
+  animation: progress-slide 1.15s ease-in-out infinite;
+}
+
+.animate-toast-enter {
+  animation: toast-enter 0.16s ease-out;
+}

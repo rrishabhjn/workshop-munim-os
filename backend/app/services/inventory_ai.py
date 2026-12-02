@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from app.services import step_executors
@@ -43,7 +44,7 @@ INVENTORY_ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "action_kind": {"type": "string", "enum": ["load", "attribute", "count_adjust"]},
-                "settlement_mode": {"type": "string", "enum": ["paid_now", "vendor_udhaar", "manual", "rate_pending"]},
+                "settlement_mode": {"type": "string", "enum": ["paid_now", "vendor_udhaar", "manual", "opening_balance", "rate_pending"]},
                 "payment_account_code": {"type": "string", "description": "Account code for paid_now loads (e.g. 'axis', 'cash_galla', 'float_ansh')"},
                 "party_name": {"type": "string", "description": "Supplier/vendor name for loads"},
                 "phone": {"type": "string", "description": "Supplier phone from bill header if present"},
@@ -87,6 +88,192 @@ INVENTORY_ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
 ]
 
 INVENTORY_OPS = frozenset({"inventory_load", "inventory_attribution", "inventory_count_adjust"})
+
+OPENING_INVENTORY_CUE_RE = re.compile(
+    r"(?:\b(?:opening\s+(?:stock|inventory|balance)|inventory\s+only|stock\s+only|"
+    r"only\s+inventory|only\s+stock|without\s+(?:vendor|payment|vendors|payments)|"
+    r"no\s+(?:vendor|payment|vendors|payments)|bina\s+(?:payment|vendor)|"
+    r"sirf\s+inventory|sirf\s+stock)\b)",
+    re.IGNORECASE,
+)
+
+_OPENING_DISALLOWED_TOOLS = frozenset({
+    "stage_financial_entry",
+    "stage_site_labor_allocation",
+    "stage_new_order",
+    "upsert_order_items",
+    "move_order_or_material_stage",
+    "upsert_item_materials",
+    "amend_recent_financial_entry",
+})
+
+
+def partition_opening_media_batches(
+    media_files: list[tuple[bytes, str]],
+) -> list[list[tuple[bytes, str]]]:
+    """Split multi-PDF bursts into one batch per PDF while keeping multi-page photos together."""
+    if not media_files:
+        return []
+    pdfs = [(b, m) for b, m in media_files if m == "application/pdf"]
+    imgs = [(b, m) for b, m in media_files if m != "application/pdf"]
+    batches: list[list[tuple[bytes, str]]] = [[p] for p in pdfs]
+    if imgs:
+        batches.append(imgs)
+    return batches
+
+
+def guard_opening_action_tool_call(
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    domain_scope: str | None = None,
+    user_text: str | None = None,
+    heard_transcript: str | None = None,
+) -> str | None:
+    """Enforce stock-only Opening Balance rules on incoming tool calls before drafting."""
+    is_opening_channel = domain_scope == "inventory_opening"
+    if is_opening_channel and name in _OPENING_DISALLOWED_TOOLS:
+        return json.dumps(
+            {
+                "ok": False,
+                "staged": False,
+                "error": (
+                    "This Opening Inventory channel only updates Workshop Stock (no vendor bills, payments, or customer orders). "
+                    "Call stage_inventory_action(action_kind='load', settlement_mode='opening_balance') instead."
+                ),
+            },
+            ensure_ascii=False,
+        )
+
+    cue_blob = f"{user_text or ''} {heard_transcript or ''}"
+    has_explicit_cue = bool(OPENING_INVENTORY_CUE_RE.search(cue_blob))
+    is_opening_tool = is_opening_channel or (
+        name == "stage_inventory_action"
+        and (
+            str(arguments.get("settlement_mode") or "").strip().lower() == "opening_balance"
+            or has_explicit_cue
+        )
+    )
+    if not is_opening_tool:
+        return None
+
+    if name == "stage_inventory_action":
+        kind = str(arguments.get("action_kind") or "load").strip().lower()
+        if is_opening_channel and kind == "attribute":
+            return json.dumps(
+                {
+                    "ok": False,
+                    "staged": False,
+                    "error": "Customer order attribution is disabled in Opening Inventory; use action_kind='load' or 'count_adjust'.",
+                },
+                ensure_ascii=False,
+            )
+        arguments["settlement_mode"] = "opening_balance"
+        arguments.pop("payment_account_code", None)
+        arguments.pop("project_id", None)
+        arguments.pop("item_name", None)
+        arguments.pop("matched_item_material_id", None)
+        for ln in arguments.get("lines") or []:
+            if isinstance(ln, dict):
+                ln["destination"] = "stock"
+                ln.pop("project_id", None)
+                ln.pop("item_name", None)
+                ln.pop("matched_item_material_id", None)
+    elif name == "resolve_open_goal" and is_opening_channel:
+        arguments["settlement_mode"] = "opening_balance"
+        arguments.pop("payment_account_code", None)
+        arguments.pop("project_id", None)
+        for ln in arguments.get("inventory_lines") or []:
+            if isinstance(ln, dict):
+                ln["destination"] = "stock"
+                ln.pop("project_id", None)
+                ln.pop("item_name", None)
+                ln.pop("matched_item_material_id", None)
+    return None
+
+
+def enforce_opening_inventory_guard(
+    sb: Any,
+    slots: dict[str, Any],
+    *,
+    domain_scope: str | None = None,
+    user_text: str | None = None,
+    heard_transcript: str | None = None,
+) -> None:
+    """Lock slots to supplier-free, payment-free Opening Inventory mode and compute duplicate warning."""
+    op = str(slots.get("operation_kind") or "")
+    if op not in INVENTORY_OPS:
+        return
+    cue_blob = f"{user_text or ''} {heard_transcript or ''}"
+    is_opening = (
+        domain_scope == "inventory_opening"
+        or str(slots.get("settlement_mode") or "").strip().lower() == "opening_balance"
+        or bool(slots.get("opening_locked"))
+        or (op == "inventory_load" and bool(OPENING_INVENTORY_CUE_RE.search(cue_blob)))
+    )
+    if not is_opening:
+        return
+
+    if op == "inventory_count_adjust":
+        slots["settlement_mode"] = "opening_balance"
+        slots["opening_locked"] = True
+        return
+    if op != "inventory_load":
+        return
+
+    slots["settlement_mode"] = "opening_balance"
+    slots["opening_locked"] = True
+    slots["is_new_payee"] = False
+    for k in (
+        "payment_account_code",
+        "payment_account_id",
+        "vendor_id",
+        "zoho_contact_id",
+        "person_id",
+        "project_id",
+        "item_id",
+        "item_name",
+        "matched_item_material_id",
+    ):
+        slots.pop(k, None)
+
+    lines = _parse_lines(slots)
+    if lines:
+        cleaned_lines: list[dict[str, Any]] = []
+        for ln in lines:
+            ln_clean = {
+                k: v
+                for k, v in ln.items()
+                if k not in ("project_id", "item_id", "item_name", "matched_item_material_id")
+            }
+            ln_clean["destination"] = "stock"
+            cleaned_lines.append(ln_clean)
+        slots["inventory_lines_json"] = json.dumps(cleaned_lines, ensure_ascii=False)
+        lines = cleaned_lines
+
+    tot = round(
+        sum(
+            float(ln["total_inr"])
+            if ln.get("total_inr") is not None
+            else float(ln.get("quantity") or 0) * float(ln.get("unit_rate_inr") or 0)
+            for ln in lines
+        ),
+        2,
+    )
+    inv_no = slots.get("invoice_no")
+    if inv_no and sb is not None:
+        dup = step_executors.check_duplicate_opening_invoice(
+            sb,
+            invoice_no=str(inv_no),
+            supplier_name=slots.get("party_name"),
+            total_inr=tot,
+        )
+        if dup:
+            slots["duplicate_warning"] = dup
+        else:
+            slots.pop("duplicate_warning", None)
+    else:
+        slots.pop("duplicate_warning", None)
 
 
 def execute_inventory_read_tool(sb: Any, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -222,6 +409,8 @@ def resolve_inventory_slots(sb: Any, slots: dict[str, Any], resolve_project_fn: 
                         ln["project_id"] = resolved_pid
             slots["inventory_lines_json"] = json.dumps(raw_lines, ensure_ascii=False)
 
+    enforce_opening_inventory_guard(sb, slots)
+
 
 def compute_inventory_missing_slots(op: str, slots: dict[str, Any]) -> list[str]:
     missing: list[str] = []
@@ -259,17 +448,45 @@ def is_inventory_auto_commit(op: str, slots: dict[str, Any]) -> bool:
 
 def format_inventory_confirmation_summary(sb: Any, op: str, slots: dict[str, Any]) -> str:
     if op == "inventory_load":
-        mode = str(slots.get("settlement_mode") or "manual").replace("_", " ").title()
+        raw_mode = str(slots.get("settlement_mode") or "manual").lower()
+        is_opening = raw_mode == "opening_balance"
+        mode = raw_mode.replace("_", " ").title()
         lines = _parse_lines(slots)
         tot = sum(
             float(ln["total_inr"]) if ln.get("total_inr") is not None else float(ln.get("quantity") or 0) * float(ln.get("unit_rate_inr") or 0)
             for ln in lines
         )
-        bullet_lines = []
-        for ln in lines[:6]:
-            dest_lbl = "Workshop Stock" if ln.get("destination", "stock") == "stock" else "Customer Order"
+        bullet_lines: list[str] = []
+        char_len = 0
+        for idx, ln in enumerate(lines):
+            dest_lbl = "Workshop Stock" if (is_opening or ln.get("destination", "stock") == "stock") else "Customer Order"
             rate_str = f" @ {format_inr(float(ln['unit_rate_inr']))}" if ln.get("unit_rate_inr") is not None else ""
-            bullet_lines.append(f"• *{ln.get('material_name')}* — {ln.get('quantity')} {ln.get('unit') or 'pcs'}{rate_str} → _{dest_lbl}_")
+            row_txt = f"• *{ln.get('material_name')}* — {ln.get('quantity')} {ln.get('unit') or 'pcs'}{rate_str} → _{dest_lbl}_"
+            if bullet_lines and char_len + len(row_txt) > 3200:
+                bullet_lines.append(f"• _... +{len(lines) - idx} more line(s)_")
+                break
+            bullet_lines.append(row_txt)
+            char_len += len(row_txt) + 1
+
+        if is_opening:
+            dup = slots.get("duplicate_warning")
+            dup_hdr = (
+                f"⚠️ *POSSIBLE DUPLICATE INVOICE:* `{dup.get('invoice_no')}` "
+                f"({dup.get('supplier_name') or 'Prior upload'}, {format_inr(float(dup.get('total_inr') or 0))}) "
+                f"already exists in `{dup.get('source')}`!\n"
+                if dup
+                else ""
+            )
+            sup = f"\n• Supplier (ref only): *{slots['party_name']}*" if slots.get("party_name") else ""
+            inv = f"\n• Invoice: `{slots['invoice_no']}`" if slots.get("invoice_no") else ""
+            dt = f"\n• Bill Date: `{slots['txn_date']}`" if slots.get("txn_date") else ""
+            return (
+                f"{dup_hdr}🏗️ *Confirm Opening Inventory (Stock Only — No Payment / No Vendor)*\n"
+                + "\n".join(bullet_lines)
+                + f"{sup}{inv}{dt}\n• Total: *{format_inr(tot)}*\n"
+                "_(Saves to Supabase Opening Pending only — zero Zoho/vendor/bank entries; edit qty later on /inventory)_"
+            )
+
         v_badge = (
             " _(🆕 New Vendor)_"
             if slots.get("is_new_payee") is True
@@ -301,6 +518,14 @@ def format_inventory_confirmation_summary(sb: Any, op: str, slots: dict[str, Any
     old_qty = float((sku or {}).get("on_hand_qty") or 0)
     avg = float((sku or {}).get("avg_unit_cost_inr") or 0)
     delta_cost = round(abs(actual - old_qty) * avg, 2)
+    if str(slots.get("settlement_mode") or "").lower() == "opening_balance":
+        sign = "-" if actual < old_qty else "+"
+        return (
+            f"🏗️ *Confirm Opening Stock Count Adjust (No Zoho COGS)*\n"
+            f"• Material: *{(sku or {}).get('name') or slots.get('full_name')}*\n"
+            f"• Count: {old_qty:g} → *{actual:g} {(sku or {}).get('unit') or 'pcs'}*\n"
+            f"• Pending Opening Δ: *{sign}{format_inr(delta_cost)}*"
+        )
     return (
         f"⚖️ *Confirm Stock Count Adjust*\n"
         f"• Material: *{(sku or {}).get('name') or slots.get('full_name')}*\n"
@@ -337,6 +562,7 @@ async def run_inventory_goal_step(
             reference_number=ref_no,
             actor_person_id=actor_person_id,
             source_channel=src,
+            allow_duplicate_invoice=bool(slots.get("duplicate_warning")),
         )
     if op == "inventory_attribution":
         return await step_executors.execute_customer_stock_attribution(
@@ -351,6 +577,7 @@ async def run_inventory_goal_step(
             actor_person_id=actor_person_id,
             source_channel=src,
         )
+    adj_mode = "opening_balance" if str(slots.get("settlement_mode") or "").lower() == "opening_balance" else "live_cogs"
     return await step_executors.execute_inventory_count_adjust(
         sb,
         inventory_item_id=str(slots["inventory_item_id"]),
@@ -359,6 +586,7 @@ async def run_inventory_goal_step(
         reference_number=ref_no,
         actor_person_id=actor_person_id,
         source_channel=src,
+        adjust_mode=adj_mode,
     )
 
 

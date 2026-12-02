@@ -44,8 +44,10 @@ def should_hold_captionless_upload(
     media_kinds: list[str],
     domain_scope: str,
 ) -> bool:
-    """Hold captionless PDFs/photos politely unless it's clearly a Munim supplier bill."""
+    """Hold captionless PDFs/photos politely unless it's Opening Inventory or a Munim supplier bill."""
     if (text or "").strip() or has_audio or not media_kinds:
+        return False
+    if domain_scope == "inventory_opening":
         return False
     if domain_scope == "munim" and "supplier_bill" in media_kinds:
         return False

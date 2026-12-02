@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
+import re
 
 from app.main import app
 from app.routers import domains
@@ -17,9 +19,22 @@ def test_fastapi_route_inventory_and_wave0_removal():
 
     expected_active = {
         "/health",
+        "/api/me",
         "/api/public-config",
         "/api/archive",
         "/api/media/signed-url",
+        "/api/attendance/month",
+        "/api/attendance/upload",
+        "/api/attendance/uploads/{upload_id}",
+        "/api/attendance/uploads/{upload_id}/commit",
+        "/api/attendance/cell",
+        "/api/attendance/mark-today",
+        "/api/attendance/workers",
+        "/api/munim/site-labor",
+        "/api/munim/site-labor/tag-days",
+        "/api/munim/site-labor/post",
+        "/api/munim/site-labor/{allocation_id}/void",
+        "/api/munim/attendance-lock",
         "/api/production/overview",
         "/api/production/orders",
         "/api/production/orders/{project_id}",
@@ -193,3 +208,94 @@ def test_python_module_line_count_guardrails():
         for py_file in folder.rglob("*.py"):
             line_count = len(py_file.read_text(encoding="utf-8").splitlines())
             assert line_count < 950, f"{py_file} grew to {line_count} lines (>=950)"
+
+
+def test_engineering_design_docs_and_rule_budgets():
+    """Verify engineering design docs exist, stay linked in rules, and obey Antigravity's 24 KB rule limit."""
+    agents_path = REPO_ROOT / "AGENTS.md"
+    gemini_path = REPO_ROOT / "GEMINI.md"
+    design_path = REPO_ROOT / "docs" / "ENGINEERING_DESIGN.md"
+    contrib_path = REPO_ROOT / "CONTRIBUTING.md"
+
+    for p in (agents_path, gemini_path, design_path, contrib_path):
+        assert p.exists(), f"Missing required engineering design file: {p}"
+
+    agents_bytes = agents_path.read_bytes()
+    gemini_bytes = gemini_path.read_bytes()
+    assert len(agents_bytes) < 24_000, f"AGENTS.md exceeds 24 KB Antigravity rule cap: {len(agents_bytes)}B"
+    assert len(gemini_bytes) < 24_000, f"GEMINI.md exceeds 24 KB Antigravity rule cap: {len(gemini_bytes)}B"
+
+    agents_text = agents_bytes.decode("utf-8")
+    assert "docs/ENGINEERING_DESIGN.md" in agents_text
+    assert "CONTRIBUTING.md" in agents_text
+    assert "docs/ENGINEERING_DESIGN.md" in gemini_bytes.decode("utf-8")
+
+
+def test_frontend_uses_toast_host_not_browser_alert():
+    """Enforce global ToastHost feedback instead of blocking browser alert() calls."""
+    src_dir = REPO_ROOT / "frontend" / "src"
+    alert_re = re.compile(r"(?<![.\w])(?:window\.)?alert\s*\(")
+    violations: list[str] = []
+
+    for ext in ("*.js", "*.jsx"):
+        for path in sorted(src_dir.rglob(ext)):
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                stripped = line.strip()
+                if stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*"):
+                    continue
+                if alert_re.search(line):
+                    violations.append(f"{path.relative_to(src_dir)}:{lineno}: {stripped}")
+
+    assert violations == [], "Blocking browser alert() calls found:\n" + "\n".join(violations)
+
+
+def test_no_pure_sync_async_def_routes():
+    """Ensure routes without `await` use plain `def` so sync PostgREST I/O never blocks the event loop."""
+    routers_dir = REPO_ROOT / "backend" / "app" / "routers"
+    violations: list[str] = []
+
+    for path in sorted(routers_dir.rglob("*.py")):
+        if path.name in ("__init__.py", "common.py"):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.AsyncFunctionDef):
+                continue
+            is_route = any(
+                isinstance(d, ast.Call)
+                and isinstance(d.func, ast.Attribute)
+                and d.func.attr in ("get", "post", "put", "patch", "delete")
+                for d in node.decorator_list
+            )
+            if not is_route:
+                continue
+            has_await = any(
+                isinstance(n, (ast.Await, ast.AsyncFor, ast.AsyncWith))
+                for n in ast.walk(node)
+            )
+            if not has_await:
+                violations.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno} ({node.name})")
+
+    auth_path = REPO_ROOT / "backend" / "app" / "auth.py"
+    auth_tree = ast.parse(auth_path.read_text(encoding="utf-8"))
+    for node in auth_tree.body:
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "get_current_user":
+            has_await = any(
+                isinstance(n, (ast.Await, ast.AsyncFor, ast.AsyncWith))
+                for n in ast.walk(node)
+            )
+            if not has_await:
+                violations.append("backend/app/auth.py (get_current_user)")
+
+    assert violations == [], "Pure-sync handlers declared as `async def`:\n" + "\n".join(violations)
+
+
+def test_frontend_jsx_line_count_guardrails():
+    """Keep all React JSX portal/component modules decomposed under 850 lines."""
+    frontend_src = REPO_ROOT / "frontend" / "src"
+    oversized = []
+    for path in sorted(frontend_src.rglob("*.jsx")):
+        line_count = len(path.read_text(encoding="utf-8").splitlines())
+        if line_count >= 850:
+            oversized.append(f"{path.relative_to(REPO_ROOT)}: {line_count} lines")
+    assert oversized == [], "Frontend JSX modules >= 850 lines:\n" + "\n".join(oversized)

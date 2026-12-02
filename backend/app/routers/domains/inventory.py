@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.auth import CurrentUser, get_current_user
-from .common import _pkg, _resolve_actor_person
+from .common import _pkg, _require_munim_access, _require_prod_access
 
 router = APIRouter()
 
@@ -47,6 +47,7 @@ class InventoryLoadRequest(BaseModel):
     invoice_no: str | None = None
     txn_date: str | None = None
     notes: str | None = None
+    allow_duplicate_invoice: bool = False
 
 
 class InventoryAttributeRequest(BaseModel):
@@ -61,6 +62,12 @@ class InventoryAttributeRequest(BaseModel):
 class InventoryCountAdjustRequest(BaseModel):
     inventory_item_id: str
     actual_qty: float = Field(ge=0)
+    notes: str | None = None
+    adjust_mode: str = "live_cogs"
+
+
+class InventoryPostOpeningRequest(BaseModel):
+    journal_date: str | None = None
     notes: str | None = None
 
 
@@ -90,25 +97,26 @@ def _unwrap_ok(res: dict[str, Any], fallback_msg: str = "Inventory operation fai
 
 
 @router.get("/inventory/overview")
-async def get_inventory_overview(
+def get_inventory_overview(
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Return full Workshop Inventory snapshot (uniformly accessible to all logged-in operators)."""
-    _ = user
+    """Return full Workshop Inventory snapshot for Production & Munim operators."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    return pkg.step_executors.get_inventory_overview_data(sb)
+    _, _, can_munim = _require_prod_access(sb, user)
+    data = pkg.step_executors.get_inventory_overview_data(sb)
+    return {**data, "me": {"can_login_munim": can_munim}}
 
 
 @router.post("/inventory/items")
-async def create_inventory_sku(
+def create_inventory_sku(
     body: InventorySkuUpsertRequest,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Create a standing Workshop Stock SKU (or reuse existing case-insensitive duplicate)."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    _resolve_actor_person(sb, user)
+    _require_prod_access(sb, user)
     res = pkg.step_executors.upsert_inventory_item(
         sb,
         name=body.name,
@@ -124,7 +132,7 @@ async def create_inventory_sku(
 
 
 @router.patch("/inventory/items/{sku_id}")
-async def patch_inventory_sku(
+def patch_inventory_sku(
     sku_id: str,
     body: InventorySkuUpsertRequest,
     user: CurrentUser = Depends(get_current_user),
@@ -132,7 +140,7 @@ async def patch_inventory_sku(
     """Edit an existing standing Workshop Stock SKU."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    _resolve_actor_person(sb, user)
+    _require_prod_access(sb, user)
     res = pkg.step_executors.upsert_inventory_item(
         sb,
         sku_id=sku_id,
@@ -156,7 +164,7 @@ async def load_inventory_batch(
     """Load incoming material lines into Workshop Stock and/or direct Customer Orders."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = await pkg.step_executors.execute_inventory_load(
         sb,
         settlement_mode=body.settlement_mode,
@@ -169,6 +177,7 @@ async def load_inventory_batch(
         notes=body.notes,
         actor_person_id=actor_id,
         source_channel="web",
+        allow_duplicate_invoice=body.allow_duplicate_invoice,
     )
     return _unwrap_ok(res, "Failed loading inventory")
 
@@ -181,7 +190,7 @@ async def attribute_stock_to_order(
     """Pull reusable stock from godown onto a Customer Order (furniture item optional)."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = await pkg.step_executors.execute_customer_stock_attribution(
         sb,
         inventory_item_id=body.inventory_item_id,
@@ -204,7 +213,7 @@ async def adjust_inventory_count(
     """Adjust SKU physical stock count and write off variance to General Shop COGS."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = await pkg.step_executors.execute_inventory_count_adjust(
         sb,
         inventory_item_id=body.inventory_item_id,
@@ -212,8 +221,27 @@ async def adjust_inventory_count(
         notes=body.notes,
         actor_person_id=actor_id,
         source_channel="web",
+        adjust_mode=body.adjust_mode,
     )
     return _unwrap_ok(res, "Failed adjusting count")
+
+
+@router.post("/inventory/opening/post-zoho")
+async def post_opening_inventory_to_zoho(
+    body: InventoryPostOpeningRequest,
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Post all pending Opening Inventory entries as one consolidated Zoho Journal (Munim-only)."""
+    pkg = _pkg()
+    sb = pkg.get_supabase_admin()
+    actor_id, _ = _require_munim_access(sb, user)
+    res = await pkg.step_executors.post_opening_balance_to_zoho(
+        sb,
+        journal_date=body.journal_date,
+        notes=body.notes,
+        actor_person_id=actor_id,
+    )
+    return _unwrap_ok(res, "Failed posting Opening Inventory balance to Zoho")
 
 
 @router.post("/inventory/movements/{movement_id}/enter-rate")
@@ -225,7 +253,7 @@ async def enter_rate_on_pending_movement(
     """Price a Rate Pending movement and push to Zoho without double-adding on_hand_qty."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    _resolve_actor_person(sb, user)
+    _require_prod_access(sb, user)
     line_rates_map = (
         {lr.movement_id: lr.unit_rate_inr for lr in body.line_rates}
         if body.line_rates
@@ -254,7 +282,7 @@ async def undo_inventory_ledger_movement(
     """Same-day IST undo for an inventory movement/batch (reverses Zoho & restores stock)."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = await pkg.step_executors.undo_inventory_movement(
         sb,
         movement_id,

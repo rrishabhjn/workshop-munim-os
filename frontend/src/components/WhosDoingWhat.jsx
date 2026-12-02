@@ -1,4 +1,4 @@
-import { ArrowRight, Hammer, PackageCheck, UserCheck } from "lucide-react";
+import { ArrowRight, Hammer, Loader2, PackageCheck, UserCheck } from "lucide-react";
 import { formatDate } from "../lib/format";
 
 const NEXT_PIPELINE = {
@@ -39,6 +39,7 @@ export default function WhosDoingWhat({
   me,
   people,
   whosDoingWhat,
+  busyWorkKey = null,
   onQuickAdvance,
   onOpenOrder,
 }) {
@@ -63,9 +64,12 @@ export default function WhosDoingWhat({
     if (w.work_kind === "material_track") nextStep = NEXT_MATERIAL[w.stage_code];
     if (w.work_kind === "item_execution") nextStep = NEXT_ITEM[w.stage_code];
 
+    const rowKey = `${w.work_kind}-${w.project_id}-${w.item_id || "p"}`;
+    const isBusy = busyWorkKey === rowKey;
+
     return (
       <div
-        key={`${w.work_kind}-${w.project_id}-${w.item_id || "p"}`}
+        key={rowKey}
         className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-stone-50 border border-stone-200/80"
       >
         <div
@@ -92,11 +96,22 @@ export default function WhosDoingWhat({
 
         {nextStep && (
           <button
+            type="button"
+            disabled={isBusy}
             onClick={() => onQuickAdvance(w, nextStep.code)}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 shadow-sm active:scale-[0.99]"
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-900 hover:bg-amber-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 shadow-sm active:scale-[0.99]"
           >
-            <span>{nextStep.label}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            {isBusy ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Updating...</span>
+              </>
+            ) : (
+              <>
+                <span>{nextStep.label}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </>
+            )}
           </button>
         )}
       </div>

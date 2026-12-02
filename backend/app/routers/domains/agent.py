@@ -14,11 +14,15 @@ from .common import (
     GoalChoiceRequest,
     GoalEditRequest,
     GoalReplyRequest,
+    MAX_AUDIO_UPLOAD_BYTES,
+    MAX_IMAGE_UPLOAD_BYTES,
+    MAX_PDF_UPLOAD_BYTES,
     _enforce_goal_munim_rbac,
     _filter_needs_info_rows,
     _pkg,
-    _resolve_actor_access,
+    _require_prod_access,
     _validate_goal_id_or_400,
+    read_upload_limited,
 )
 
 router = APIRouter()
@@ -26,11 +30,11 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/agent/needs-info")
-async def list_needs_info_queue(
+def list_needs_info_queue(
     user: CurrentUser = Depends(get_current_user),
 ) -> list[dict[str, Any]]:
     sb = _pkg().get_supabase_admin()
-    _, _, can_munim = _resolve_actor_access(sb, user)
+    _, _, can_munim = _require_prod_access(sb, user)
     rows = sb.table("v_needs_info_queue").select("*").execute().data or []
     return _filter_needs_info_rows(rows, can_munim=can_munim)
 
@@ -46,11 +50,11 @@ async def execute_web_agent_turn(
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, actor_name, can_munim = _resolve_actor_access(sb, user)
+    actor_id, actor_name, can_munim = await asyncio.to_thread(_require_prod_access, sb, user)
     scope = (
-        "munim"
-        if domain_scope == "munim"
-        else ("inventory" if domain_scope == "inventory" else "production")
+        domain_scope
+        if domain_scope in ("munim", "inventory", "inventory_opening")
+        else "production"
     )
     if scope == "munim" and not can_munim:
         return {
@@ -68,13 +72,26 @@ async def execute_web_agent_turn(
     audio_bytes: bytes | None = None
     audio_mime = "audio/webm"
     if audio is not None:
-        audio_bytes = await audio.read()
+        audio_bytes = await read_upload_limited(
+            audio, max_bytes=MAX_AUDIO_UPLOAD_BYTES, label="Voice note"
+        )
         audio_mime = audio.content_type or "audio/webm"
 
     media_files: list[tuple[bytes, str]] = []
     if attachment is not None:
-        att_bytes = await attachment.read()
+        att_bytes = await read_upload_limited(
+            attachment, max_bytes=MAX_PDF_UPLOAD_BYTES, label="Attachment"
+        )
         att_mime = attachment.content_type or "image/jpeg"
+        is_pdf = (
+            att_bytes[:16].lstrip().startswith(b"%PDF-")
+            or att_mime.split(";")[0].strip().lower() == "application/pdf"
+            or (attachment.filename or "").strip().lower().endswith(".pdf")
+        )
+        if not is_pdf and len(att_bytes) > MAX_IMAGE_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413, detail="Image exceeds the 5 MB upload limit."
+            )
         media_files.append((att_bytes, att_mime))
 
     try:
@@ -168,7 +185,7 @@ async def undo_agent_goal(
 
 
 @router.post("/agent/goals/{goal_id}/park")
-async def park_agent_goal_for_clerk(
+def park_agent_goal_for_clerk(
     goal_id: str,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
@@ -180,7 +197,7 @@ async def park_agent_goal_for_clerk(
 
 
 @router.post("/agent/goals/{goal_id}/discard")
-async def discard_agent_goal(
+def discard_agent_goal(
     goal_id: str,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
@@ -276,6 +293,17 @@ async def reply_to_agent_goal(
             code = pkg.agent_core._extract_payment_account_code_from_text(sb, reply_txt)
             if code:
                 slot_patch = {"payment_account_code": code}
+        elif slot == "worker_salary_or_rate":
+            res = await pkg.agent_core.apply_slot_patch_and_resume(
+                sb,
+                goal_id=gid,
+                slot_patch={},
+                correction_note=reply_txt,
+                actor_person_id=actor_id,
+                actor_label=actor_name,
+                source_channel="web",
+            )
+            return {"kind": "goal_actions", "goals": [res]}
 
         if slot_patch:
             res = await pkg.agent_core.apply_slot_patch_and_resume(
@@ -293,7 +321,11 @@ async def reply_to_agent_goal(
         owner_person_id=actor_id,
         actor_label=actor_name,
         source_channel="web_command_bar",
-        domain_scope="munim" if goal_row.get("domain_scope") == "munim" else "production",
+        domain_scope=(
+            goal_row.get("domain_scope")
+            if goal_row.get("domain_scope") in ("munim", "inventory", "inventory_opening")
+            else "production"
+        ),
         text=reply_txt,
         ui_context=goal_row.get("ui_context") or {},
         pinned_goal_id=gid,

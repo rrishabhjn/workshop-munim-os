@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     telegram_production_chat_id: str = ""
     telegram_munim_chat_id: str = ""
     telegram_attendance_chat_id: str = ""
+    telegram_inventory_chat_id: str = ""
     # Legacy aliases (auto-mapped when new channel vars are unset)
     telegram_floor_chat_id: str = ""
     telegram_accounts_chat_id: str = ""
@@ -65,6 +66,10 @@ class Settings(BaseSettings):
     @property
     def effective_munim_chat_id(self) -> str:
         return (self.telegram_munim_chat_id or self.telegram_accounts_chat_id).strip()
+
+    @property
+    def effective_inventory_chat_id(self) -> str:
+        return self.telegram_inventory_chat_id.strip()
 
     @property
     def allowed_email_set(self) -> set[str]:

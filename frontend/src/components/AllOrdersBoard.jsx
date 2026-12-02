@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ChevronRight, Plus, Search, X } from "lucide-react";
-import { apiFetch } from "../lib/api";
+import { AlertTriangle, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
+import { apiFetch, parseErrorMessage } from "../lib/api";
 import { formatDate, formatINR } from "../lib/format";
+import { toast } from "../lib/toast";
 import OrderDetailDrawer from "./OrderDetailDrawer";
 
 const PRE_PROD_CODES = new Set([
@@ -42,6 +43,7 @@ export default function AllOrdersBoard({
   selectedOrderId,
   onSelectOrder,
   onMutated,
+  onOptimisticPatchOrder,
   onShowUndoToast,
 }) {
   const [filter, setFilter] = useState("active_all");
@@ -149,12 +151,13 @@ export default function AllOrdersBoard({
   async function handleCreateLead(e) {
     e.preventDefault();
     if (!fullName.trim() || !areaLandmark.trim() || !roughScope.trim()) return;
+    const createdName = fullName.trim();
     setBusyNew(true);
     try {
       const res = await apiFetch("/api/production/orders", {
         method: "POST",
         body: JSON.stringify({
-          full_name: fullName.trim(),
+          full_name: createdName,
           area_landmark: areaLandmark.trim(),
           rough_scope: roughScope.trim(),
           phone: phone.trim() || null,
@@ -165,8 +168,11 @@ export default function AllOrdersBoard({
       setRoughScope("");
       setPhone("");
       setShowNewLead(false);
+      toast.success(`Created order for ${createdName}`);
       await onMutated();
       if (res?.project_id) onSelectOrder(res.project_id);
+    } catch (err) {
+      toast.error(parseErrorMessage(err, "Failed creating order."));
     } finally {
       setBusyNew(false);
     }
@@ -290,9 +296,10 @@ export default function AllOrdersBoard({
             <button
               type="submit"
               disabled={busyNew}
-              className="min-h-[44px] px-5 rounded-xl bg-amber-900 text-white text-xs font-bold"
+              className="min-h-[44px] px-5 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
             >
-              {busyNew ? "Saving..." : "Save Lead"}
+              {busyNew && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{busyNew ? "Saving..." : "Save Lead"}</span>
             </button>
           </div>
         </form>
@@ -489,6 +496,7 @@ export default function AllOrdersBoard({
           inventoryItems={inventoryItems}
           onClose={() => onSelectOrder(null)}
           onMutated={onMutated}
+          onOptimisticPatchOrder={onOptimisticPatchOrder}
           onShowUndoToast={onShowUndoToast}
         />
       )}

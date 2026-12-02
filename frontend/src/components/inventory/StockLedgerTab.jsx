@@ -1,0 +1,204 @@
+import { IndianRupee, Loader2, Search, Undo2 } from "lucide-react";
+import { formatDate, formatINR } from "../../lib/format";
+import { MOVEMENT_TYPE_LABELS, fmtQty } from "./inventoryUtils";
+
+export default function StockLedgerTab({
+  filteredMovements,
+  ledgerSearch,
+  setLedgerSearch,
+  openingPendingOnly,
+  setOpeningPendingOnly,
+  ratePendingOnly,
+  setRatePendingOnly,
+  openingBalance,
+  kpis,
+  accounts,
+  busyKey,
+  onOpenOrder,
+  setModalErr,
+  setRateModal,
+  handleUndoMovement,
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            value={ledgerSearch}
+            onChange={(e) => setLedgerSearch(e.target.value)}
+            placeholder="Search movement, customer, vendor or bill no..."
+            className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-stone-200 bg-white text-xs"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpeningPendingOnly((v) => !v)}
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold ${
+            openingPendingOnly
+              ? "bg-indigo-800 text-white border-indigo-800"
+              : "bg-white text-stone-700 border-stone-200"
+          }`}
+        >
+          Opening Pending ({openingBalance.movement_count})
+        </button>
+        <button
+          type="button"
+          onClick={() => setRatePendingOnly((v) => !v)}
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold ${
+            ratePendingOnly
+              ? "bg-rose-700 text-white border-rose-700"
+              : "bg-white text-stone-700 border-stone-200"
+          }`}
+        >
+          Rate Pending Only ({kpis.rate_pending_count})
+        </button>
+      </div>
+
+      {filteredMovements.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center text-xs text-stone-500">
+          No stock movements recorded yet.
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-stone-200 overflow-x-auto shadow-xs">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-stone-200 bg-stone-50 text-stone-600">
+                <th className="px-3 py-2.5 font-bold">Date</th>
+                <th className="px-3 py-2.5 font-bold">Type</th>
+                <th className="px-3 py-2.5 font-bold">Material</th>
+                <th className="px-3 py-2.5 font-bold">Category</th>
+                <th className="px-3 py-2.5 font-bold">Qty Δ</th>
+                <th className="px-3 py-2.5 font-bold">Amount ₹</th>
+                <th className="px-3 py-2.5 font-bold">Order / Party</th>
+                <th className="px-3 py-2.5 font-bold">Zoho</th>
+                <th className="px-3 py-2.5 font-bold text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {filteredMovements.map((mv) => {
+                const isRp = mv.zoho_sync_status === "rate_pending" && !mv.is_undone;
+                return (
+                  <tr
+                    key={mv.id}
+                    className={mv.is_undone ? "opacity-50 line-through bg-stone-50" : "hover:bg-stone-50/70"}
+                  >
+                    <td className="px-3 py-2.5 whitespace-nowrap text-stone-500">
+                      {formatDate(mv.created_at)}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap font-semibold">
+                      {MOVEMENT_TYPE_LABELS[mv.movement_type] || mv.movement_type}
+                    </td>
+                    <td className="px-3 py-2.5 font-bold text-stone-900">
+                      {mv.material_label}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap text-stone-600">
+                      {mv.category_label}
+                    </td>
+                    <td
+                      className={`px-3 py-2.5 whitespace-nowrap font-extrabold ${
+                        Number(mv.qty_delta) >= 0 ? "text-emerald-700" : "text-amber-800"
+                      }`}
+                    >
+                      {Number(mv.qty_delta) >= 0 ? "+" : ""}
+                      {fmtQty(mv.qty_delta)} {mv.unit}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      {mv.total_inr != null ? (
+                        <span className="font-bold text-stone-900">
+                          {formatINR(mv.total_inr)}
+                        </span>
+                      ) : (
+                        <span className="text-rose-700 font-bold">Rate Pending</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-stone-600">
+                      {mv.customer_name && (
+                        <button
+                          type="button"
+                          onClick={() => mv.project_id && onOpenOrder?.(mv.project_id)}
+                          className="font-semibold text-amber-900 hover:underline mr-1"
+                        >
+                          #{mv.project_code} {mv.customer_name}
+                        </button>
+                      )}
+                      {mv.settlement_mode === "opening_balance" && (
+                        <span className="text-indigo-900 font-semibold">
+                          Opening (No Vendor)
+                          {mv.opening_supplier_name ? ` · ${mv.opening_supplier_name}` : ""}
+                          {mv.invoice_no ? ` · #${mv.invoice_no}` : ""}
+                        </span>
+                      )}
+                      {mv.vendor_name && <span>{mv.vendor_name}</span>}
+                      {mv.account_name && <span> • {mv.account_name}</span>}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                          isRp
+                            ? "bg-rose-100 text-rose-800"
+                            : mv.zoho_sync_status === "opening_pending"
+                            ? "bg-indigo-100 text-indigo-800"
+                            : mv.zoho_sync_status === "synced"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-stone-100 text-stone-600"
+                        }`}
+                      >
+                        {isRp
+                          ? "Rate Pending"
+                          : mv.zoho_sync_status === "opening_pending"
+                          ? "Opening Pending"
+                          : mv.zoho_sync_status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        {isRp && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalErr("");
+                              setRateModal({
+                                mv,
+                                settlement_mode: "paid_now",
+                                unit_rate_inr: "",
+                                payment_account_id: accounts[0]?.id || "",
+                                vendor_id: mv.vendor_id || "",
+                                vendor_name: "",
+                                invoice_no: mv.invoice_no || "",
+                                notes: mv.notes || "",
+                              });
+                            }}
+                            className="min-h-[40px] px-2.5 rounded-lg bg-rose-700 text-white font-bold flex items-center gap-1"
+                          >
+                            <IndianRupee className="w-3.5 h-3.5" />
+                            <span>Enter Rate</span>
+                          </button>
+                        )}
+                        {mv.can_undo && (
+                          <button
+                            type="button"
+                            disabled={busyKey === `undo-${mv.id}`}
+                            onClick={() => handleUndoMovement(mv)}
+                            className="min-h-[40px] px-2.5 rounded-lg border border-stone-300 bg-white text-stone-700 font-semibold flex items-center gap-1 disabled:opacity-60"
+                          >
+                            {busyKey === `undo-${mv.id}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Undo2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{busyKey === `undo-${mv.id}` ? "Undoing..." : "Undo"}</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

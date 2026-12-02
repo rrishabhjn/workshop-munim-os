@@ -32,6 +32,17 @@ from app.services.step_executors.inventory_matching import (
     match_order_open_material,
     normalize_inventory_unit,
 )
+from app.services.step_executors.inventory_opening import (
+    check_duplicate_opening_invoice,
+    compute_opening_pending_summary,
+    post_opening_balance_to_zoho,
+)
+from app.services.step_executors.labor import (
+    compute_labor_line_preview,
+    execute_site_labor_batch,
+    is_person_eligible_for_site_labor,
+    void_labor_allocation,
+)
 from app.services.step_executors.master import (
     archive_master_or_order_record,
     create_standalone_customer,
@@ -68,8 +79,11 @@ __all__ = [
     "add_item_materials_batch",
     "apply_order_material_fulfillment",
     "archive_master_or_order_record",
+    "check_duplicate_opening_invoice",
     "complete_rate_pending_movement",
     "compute_issue_cost_and_remaining",
+    "compute_labor_line_preview",
+    "compute_opening_pending_summary",
     "compute_weighted_avg_load",
     "create_customer_and_lead",
     "create_standalone_customer",
@@ -80,15 +94,18 @@ __all__ = [
     "execute_inventory_load",
     "execute_munim_draft_doc_step",
     "execute_munim_financial_step",
+    "execute_site_labor_batch",
     "get_default_person_id",
     "get_inventory_overview_data",
     "infer_material_category",
+    "is_person_eligible_for_site_labor",
     "match_inventory_sku",
     "match_order_open_material",
     "normalize_inventory_unit",
     "normalize_material_status",
     "normalize_stage_code_for_op",
     "parse_positive_quantity",
+    "post_opening_balance_to_zoho",
     "sanitize_iso_date",
     "sync_order_material_track_from_items",
     "telegram_api",
@@ -104,5 +121,6 @@ __all__ = [
     "update_vendor_record",
     "upsert_inventory_item",
     "upsert_or_transition_item",
+    "void_labor_allocation",
     "zoho",
 ]

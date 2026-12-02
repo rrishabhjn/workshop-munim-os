@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 import uuid
 
@@ -9,11 +10,14 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from app.auth import CurrentUser, get_current_user
 from app.services.goal_primitives import merge_unique_str_list
+from app.services.parallel_reads import run_parallel
 from .common import (
     BulkMaterialStatusRequest,
     FlatItemUpsertRequest,
     ItemMaterialCreateRequest,
     ItemMaterialPatchRequest,
+    MAX_IMAGE_UPLOAD_BYTES,
+    MAX_PDF_UPLOAD_BYTES,
     MaterialMoveRequest,
     OrderCreateRequest,
     OrderPatchRequest,
@@ -21,78 +25,95 @@ from .common import (
     UndoEventsRequest,
     _filter_needs_info_rows,
     _pkg,
-    _resolve_actor_access,
-    _resolve_actor_person,
+    _require_prod_access,
+    _resolve_actor_flags,
+    get_cached_production_lookups,
+    read_upload_limited,
 )
 
 router = APIRouter()
 
 
 @router.get("/production/overview")
-async def get_production_overview(
+def get_production_overview(
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, actor_name, can_munim = _resolve_actor_access(sb, user)
+    actor_id, actor_name, can_prod, can_munim, can_attendance = _resolve_actor_flags(sb, user)
+    if not can_prod and not can_munim:
+        raise HTTPException(
+            status_code=403,
+            detail="Production portal access is disabled for your account.",
+        )
 
-    pipeline_stages = sb.table("project_pipeline_stages").select("*").order("sort_order").execute().data or []
-    material_stages = sb.table("material_track_stages").select("*").order("sort_order").execute().data or []
-    payment_stages = sb.table("payment_track_stages").select("*").order("sort_order").execute().data or []
-    item_stages = sb.table("workshop_stages").select("*").order("sort_order").execute().data or []
-    material_categories = sb.table("material_categories").select("*").order("sort_order").execute().data or []
-
-    people = (
-        sb.table("people")
-        .select("*")
-        .eq("is_active", True)
-        .order("full_name")
-        .execute()
-        .data
-        or []
+    lookups = get_cached_production_lookups(sb)
+    wave1 = run_parallel(
+        {
+            "people": lambda: (
+                sb.table("people")
+                .select("*")
+                .eq("is_active", True)
+                .order("full_name")
+                .execute()
+                .data
+                or []
+            ),
+            "customers": lambda: (
+                sb.table("customers")
+                .select("*")
+                .eq("is_active", True)
+                .order("full_name")
+                .limit(200)
+                .execute()
+                .data
+                or []
+            ),
+            "orders": lambda: (
+                sb.table("projects")
+                .select("*")
+                .eq("project_type", "customer")
+                .order("updated_at", desc=True)
+                .limit(120)
+                .execute()
+                .data
+                or []
+            ),
+            "whos_raw": lambda: sb.table("v_whos_doing_what").select("*").execute().data or [],
+            "needs_raw": lambda: sb.table("v_needs_info_queue").select("*").execute().data or [],
+        }
     )
-    customers = (
-        sb.table("customers")
-        .select("*")
-        .eq("is_active", True)
-        .order("full_name")
-        .limit(200)
-        .execute()
-        .data
-        or []
-    )
-    orders = (
-        sb.table("projects")
-        .select("*")
-        .eq("project_type", "customer")
-        .order("updated_at", desc=True)
-        .limit(120)
-        .execute()
-        .data
-        or []
-    )
+    people = wave1["people"]
+    customers = wave1["customers"]
+    orders = wave1["orders"]
     order_ids = [o["id"] for o in orders]
     items: list[dict[str, Any]] = []
     materials: list[dict[str, Any]] = []
     if order_ids:
-        items = (
-            sb.table("project_items")
-            .select("*")
-            .in_("project_id", order_ids)
-            .order("created_at")
-            .execute()
-            .data
-            or []
+        wave2 = run_parallel(
+            {
+                "items": lambda: (
+                    sb.table("project_items")
+                    .select("*")
+                    .in_("project_id", order_ids)
+                    .order("created_at")
+                    .execute()
+                    .data
+                    or []
+                ),
+                "materials": lambda: (
+                    sb.table("item_materials")
+                    .select("*")
+                    .in_("project_id", order_ids)
+                    .order("created_at")
+                    .execute()
+                    .data
+                    or []
+                ),
+            }
         )
-        materials = (
-            sb.table("item_materials")
-            .select("*")
-            .in_("project_id", order_ids)
-            .order("created_at")
-            .execute()
-            .data
-            or []
-        )
+        items = wave2["items"]
+        materials = wave2["materials"]
 
     materials_by_item: dict[str, list[dict[str, Any]]] = {}
     materials_by_order: dict[str, list[dict[str, Any]]] = {}
@@ -114,12 +135,19 @@ async def get_production_overview(
         }
         for o in orders
     ]
-    whos_doing_what = pkg.step_executors.enrich_whos_doing_what_rows(
-        sb, sb.table("v_whos_doing_what").select("*").execute().data or []
-    )
-    needs_info = _filter_needs_info_rows(
-        sb.table("v_needs_info_queue").select("*").execute().data or [],
-        can_munim=can_munim,
+    whos_doing_what = pkg.step_executors.enrich_whos_doing_what_rows(sb, wave1["whos_raw"])
+    needs_info = _filter_needs_info_rows(wave1["needs_raw"], can_munim=can_munim)
+    sanitized_people = (
+        people
+        if can_munim
+        else [
+            {
+                k: v
+                for k, v in p.items()
+                if k not in ("monthly_salary_inr", "payout_aliases", "metadata")
+            }
+            for p in people
+        ]
     )
 
     return {
@@ -128,16 +156,12 @@ async def get_production_overview(
             "display_name": actor_name,
             "identifier": user.identifier,
             "auth_type": user.auth_type,
+            "can_login_prod": can_prod,
             "can_login_munim": can_munim,
+            "can_login_attendance": can_attendance,
         },
-        "lookups": {
-            "pipeline_stages": pipeline_stages,
-            "material_stages": material_stages,
-            "payment_stages": payment_stages,
-            "item_stages": item_stages,
-            "material_categories": material_categories,
-        },
-        "people": people,
+        "lookups": lookups,
+        "people": sanitized_people,
         "customers": customers,
         "orders": enriched_orders,
         "whos_doing_what": whos_doing_what,
@@ -146,13 +170,13 @@ async def get_production_overview(
 
 
 @router.post("/production/orders")
-async def create_production_order(
+def create_production_order(
     body: OrderCreateRequest,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     return pkg.step_executors.create_customer_and_lead(
         sb,
         full_name=body.full_name,
@@ -167,14 +191,14 @@ async def create_production_order(
 
 
 @router.patch("/production/orders/{project_id}")
-async def patch_production_order(
+def patch_production_order(
     project_id: str,
     body: OrderPatchRequest,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
-    _ = user
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
+    _require_prod_access(sb, user)
     res = pkg.step_executors.update_order_metadata(
         sb,
         project_id=project_id,
@@ -208,7 +232,7 @@ async def move_order_pipeline_stage(
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = await pkg.step_executors.transition_project_pipeline(
         sb,
         project_id=project_id,
@@ -234,7 +258,7 @@ async def move_order_material_stage(
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = await pkg.step_executors.transition_material_track(
         sb,
         project_id=project_id,
@@ -257,7 +281,7 @@ async def create_order_flat_item(
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = await pkg.step_executors.upsert_or_transition_item(
         sb,
         project_id=project_id,
@@ -283,7 +307,7 @@ async def update_order_flat_item(
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     cur = sb.table("project_items").select("project_id,stage").eq("id", item_id).limit(1).execute().data
     if not cur:
         raise HTTPException(status_code=404, detail="Item not found")
@@ -313,7 +337,7 @@ async def add_item_raw_material(
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     cur = sb.table("project_items").select("project_id").eq("id", item_id).limit(1).execute().data
     if not cur:
         raise HTTPException(status_code=404, detail="Item not found")
@@ -339,7 +363,7 @@ async def add_order_wide_raw_material(
     """Add a shared Order-Wide raw material line (no furniture item required)."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     cur = sb.table("projects").select("id").eq("id", project_id).limit(1).execute().data
     if not cur:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -358,14 +382,14 @@ async def add_order_wide_raw_material(
 
 
 @router.patch("/production/materials/{material_id}")
-async def patch_item_raw_material(
+def patch_item_raw_material(
     material_id: str,
     body: ItemMaterialPatchRequest,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = pkg.step_executors.update_item_materials_rows(
         sb,
         material_ids=[material_id],
@@ -379,14 +403,14 @@ async def patch_item_raw_material(
 
 
 @router.post("/production/orders/{project_id}/materials/bulk-status")
-async def bulk_update_order_materials_status(
+def bulk_update_order_materials_status(
     project_id: str,
     body: BulkMaterialStatusRequest,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     rows = (
         sb.table("item_materials")
         .select("id")
@@ -412,13 +436,13 @@ async def bulk_update_order_materials_status(
 
 
 @router.delete("/production/materials/{material_id}")
-async def delete_item_raw_material(
+def delete_item_raw_material(
     material_id: str,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     res = pkg.step_executors.delete_item_material_row(
         sb,
         material_id=material_id,
@@ -431,24 +455,24 @@ async def delete_item_raw_material(
 
 
 @router.post("/production/undo")
-async def undo_production_events(
+def undo_production_events(
     body: UndoEventsRequest,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _resolve_actor_person(sb, user)
+    actor_id, _, _ = _require_prod_access(sb, user)
     reverted = pkg.step_executors.undo_stage_events(sb, body.event_ids, actor_person_id=actor_id)
     return {"ok": True, "reverted": reverted}
 
 
 @router.get("/production/orders/{project_id}/timeline")
-async def get_order_timeline(
+def get_order_timeline(
     project_id: str,
     user: CurrentUser = Depends(get_current_user),
 ) -> list[dict[str, Any]]:
-    _ = user
     sb = _pkg().get_supabase_admin()
+    _require_prod_access(sb, user)
     events = (
         sb.table("stage_events")
         .select("*")
@@ -481,20 +505,25 @@ async def get_order_timeline(
 def _detect_upload_kind(raw: bytes, declared_mime: str | None, filename: str | None, *, allow_pdf: bool) -> str:
     if not raw:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-    if len(raw) > 12 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File exceeds 12 MB upload limit.")
     dm = (declared_mime or "").split(";")[0].strip().lower()
     fname = (filename or "").strip().lower()
+    kind: str | None = None
     if raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or (len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
-        return "image"
-    if allow_pdf and raw[:16].lstrip().startswith(b"%PDF-"):
-        return "pdf"
-    if dm in {"image/jpeg", "image/jpg", "image/png", "image/webp"} or fname.endswith((".jpg", ".jpeg", ".png", ".webp")):
-        return "image"
-    if allow_pdf and (dm == "application/pdf" or fname.endswith(".pdf")):
-        return "pdf"
-    allowed = "JPG, PNG, WEBP, or PDF" if allow_pdf else "JPG, PNG, or WEBP image"
-    raise HTTPException(status_code=400, detail=f"Unsupported file format. Upload {allowed}.")
+        kind = "image"
+    elif allow_pdf and raw[:16].lstrip().startswith(b"%PDF-"):
+        kind = "pdf"
+    elif dm in {"image/jpeg", "image/jpg", "image/png", "image/webp"} or fname.endswith((".jpg", ".jpeg", ".png", ".webp")):
+        kind = "image"
+    elif allow_pdf and (dm == "application/pdf" or fname.endswith(".pdf")):
+        kind = "pdf"
+    if kind is None:
+        allowed = "JPG, PNG, WEBP, or PDF" if allow_pdf else "JPG, PNG, or WEBP image"
+        raise HTTPException(status_code=400, detail=f"Unsupported file format. Upload {allowed}.")
+    if kind == "pdf" and len(raw) > MAX_PDF_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="PDF exceeds the 10 MB upload limit.")
+    if kind == "image" and len(raw) > MAX_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds the 5 MB upload limit.")
+    return kind
 
 
 @router.post("/production/orders/{project_id}/attachments")
@@ -505,26 +534,32 @@ async def upload_order_attachment(
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    _resolve_actor_person(sb, user)
-    p_rows = sb.table("projects").select("id,metadata").eq("id", project_id).limit(1).execute().data or []
-    if not p_rows:
-        raise HTTPException(status_code=404, detail="Order not found")
-
-    raw = await file.read()
+    raw = await read_upload_limited(
+        file, max_bytes=MAX_PDF_UPLOAD_BYTES, label="Attachment"
+    )
     kind = _detect_upload_kind(raw, file.content_type, file.filename, allow_pdf=True)
-    tok = uuid.uuid4().hex[:10]
-    if kind == "pdf":
-        gcs_path = f"orders/{project_id}/spec-{tok}.pdf"
-        pkg.storage.upload_bytes(gcs_path, raw, content_type="application/pdf")
-    else:
-        gcs_path = f"orders/{project_id}/att-{tok}.webp"
-        pkg.storage.upload_image_as_webp(gcs_path, raw)
 
-    meta = dict(p_rows[0].get("metadata") or {})
-    merged_paths = merge_unique_str_list(meta.get("uploaded_gcs_paths"), [gcs_path])
-    meta["uploaded_gcs_paths"] = merged_paths
-    sb.table("projects").update({"metadata": meta}).eq("id", project_id).execute()
-    return {"ok": True, "project_id": project_id, "path": gcs_path, "uploaded_gcs_paths": merged_paths}
+    def _save() -> dict[str, Any]:
+        _require_prod_access(sb, user)
+        p_rows = sb.table("projects").select("id,metadata").eq("id", project_id).limit(1).execute().data or []
+        if not p_rows:
+            raise HTTPException(status_code=404, detail="Order not found")
+
+        tok = uuid.uuid4().hex[:10]
+        if kind == "pdf":
+            gcs_path = f"orders/{project_id}/spec-{tok}.pdf"
+            pkg.storage.upload_bytes(gcs_path, raw, content_type="application/pdf")
+        else:
+            gcs_path = f"orders/{project_id}/att-{tok}.webp"
+            pkg.storage.upload_image_as_webp(gcs_path, raw)
+
+        meta = dict(p_rows[0].get("metadata") or {})
+        merged_paths = merge_unique_str_list(meta.get("uploaded_gcs_paths"), [gcs_path])
+        meta["uploaded_gcs_paths"] = merged_paths
+        sb.table("projects").update({"metadata": meta}).eq("id", project_id).execute()
+        return {"ok": True, "project_id": project_id, "path": gcs_path, "uploaded_gcs_paths": merged_paths}
+
+    return await asyncio.to_thread(_save)
 
 
 @router.post("/production/items/{item_id}/photo")
@@ -535,18 +570,24 @@ async def upload_item_photo(
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    _resolve_actor_person(sb, user)
-    it_rows = sb.table("project_items").select("id,project_id,metadata").eq("id", item_id).limit(1).execute().data or []
-    if not it_rows:
-        raise HTTPException(status_code=404, detail="Furniture item not found")
-
-    raw = await file.read()
+    raw = await read_upload_limited(
+        file, max_bytes=MAX_IMAGE_UPLOAD_BYTES, label="Photo"
+    )
     _detect_upload_kind(raw, file.content_type, file.filename, allow_pdf=False)
-    gcs_path = f"items/{item_id}/photo-{uuid.uuid4().hex[:10]}.webp"
-    pkg.storage.upload_image_as_webp(gcs_path, raw)
 
-    meta = dict(it_rows[0].get("metadata") or {})
-    photo_paths = merge_unique_str_list(meta.get("photo_paths"), [gcs_path])
-    meta["photo_paths"] = photo_paths
-    sb.table("project_items").update({"pre_pack_photo_path": gcs_path, "metadata": meta}).eq("id", item_id).execute()
-    return {"ok": True, "item_id": item_id, "pre_pack_photo_path": gcs_path, "photo_paths": photo_paths}
+    def _save() -> dict[str, Any]:
+        _require_prod_access(sb, user)
+        it_rows = sb.table("project_items").select("id,project_id,metadata").eq("id", item_id).limit(1).execute().data or []
+        if not it_rows:
+            raise HTTPException(status_code=404, detail="Furniture item not found")
+
+        gcs_path = f"items/{item_id}/photo-{uuid.uuid4().hex[:10]}.webp"
+        pkg.storage.upload_image_as_webp(gcs_path, raw)
+
+        meta = dict(it_rows[0].get("metadata") or {})
+        photo_paths = merge_unique_str_list(meta.get("photo_paths"), [gcs_path])
+        meta["photo_paths"] = photo_paths
+        sb.table("project_items").update({"pre_pack_photo_path": gcs_path, "metadata": meta}).eq("id", item_id).execute()
+        return {"ok": True, "item_id": item_id, "pre_pack_photo_path": gcs_path, "photo_paths": photo_paths}
+
+    return await asyncio.to_thread(_save)

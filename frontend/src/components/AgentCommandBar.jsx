@@ -1,18 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Check,
-  ExternalLink,
-  Inbox,
-  Loader2,
-  Mic,
-  Paperclip,
-  Pencil,
-  Send,
-  Square,
-  Undo2,
-  X,
-} from "lucide-react";
+import { Mic, Paperclip, Send, Square, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import AgentResponseSheet from "./agent/AgentResponseSheet";
+import NeedsInfoDrawer from "./agent/NeedsInfoDrawer";
 
 export default function AgentCommandBar({
   domainScope,
@@ -522,293 +512,6 @@ export default function AgentCommandBar({
     }
   }
 
-  function renderGoalCard(g) {
-    const gid = g.goal_id || g.id;
-    const choices = g.choices || g.repair_options || [];
-    const slots = g.collected_slots || {};
-    const isEditing = editingGoalId === gid;
-    const isFinancial =
-      slots.amount_inr !== undefined ||
-      Boolean(slots.payment_account_code) ||
-      [
-        "customer_receipt",
-        "vendor_payment",
-        "expense",
-        "float_transfer",
-        "supplier_draft_bill",
-      ].includes(slots.operation_kind || g.goal_type);
-    const isLeadOrEntity =
-      slots.full_name !== undefined ||
-      slots.area_landmark !== undefined ||
-      slots.rough_scope !== undefined ||
-      slots.quoted_total !== undefined;
-
-    return (
-      <div
-        key={gid}
-        className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2 text-xs"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-bold text-stone-900">
-            {g.summary_title || g.goal_type || "Action"}
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 font-semibold">
-            {g.status}
-          </span>
-        </div>
-
-        {(g.prompt || g.pending_prompt || g.receipt) && (
-          <div className="text-stone-700 whitespace-pre-line">
-            {g.receipt || g.prompt || g.pending_prompt}
-          </div>
-        )}
-
-        {isEditing && (
-          <form
-            onSubmit={(e) => handleSaveInlineEdit(e, g)}
-            className="bg-white border border-stone-300 rounded-xl p-2.5 space-y-2"
-          >
-            {isFinancial && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input
-                  value={editDraft.party_name}
-                  onChange={(e) =>
-                    setEditDraft((d) => ({ ...d, party_name: e.target.value }))
-                  }
-                  placeholder="Party / Vendor Name"
-                  className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
-                />
-                <input
-                  type="number"
-                  value={editDraft.amount_inr}
-                  onChange={(e) =>
-                    setEditDraft((d) => ({ ...d, amount_inr: e.target.value }))
-                  }
-                  placeholder="Amount ₹"
-                  className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
-                />
-                <select
-                  value={editDraft.payment_account_code}
-                  onChange={(e) =>
-                    setEditDraft((d) => ({
-                      ...d,
-                      payment_account_code: e.target.value,
-                    }))
-                  }
-                  className="min-h-[38px] px-2 rounded-lg border border-stone-300 text-xs bg-white"
-                >
-                  <option value="">Select Account...</option>
-                  {paymentAccounts.map((a) => (
-                    <option key={a.code} value={a.code}>
-                      {a.display_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {isLeadOrEntity && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  value={editDraft.full_name}
-                  onChange={(e) =>
-                    setEditDraft((d) => ({ ...d, full_name: e.target.value }))
-                  }
-                  placeholder="Customer / Name"
-                  className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
-                />
-                <input
-                  value={editDraft.area_landmark}
-                  onChange={(e) =>
-                    setEditDraft((d) => ({ ...d, area_landmark: e.target.value }))
-                  }
-                  placeholder="Site Area / City"
-                  className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
-                />
-                <input
-                  value={editDraft.rough_scope}
-                  onChange={(e) =>
-                    setEditDraft((d) => ({ ...d, rough_scope: e.target.value }))
-                  }
-                  placeholder="Rough Scope"
-                  className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
-                />
-                <input
-                  value={editDraft.phone}
-                  onChange={(e) =>
-                    setEditDraft((d) => ({ ...d, phone: e.target.value }))
-                  }
-                  placeholder="Phone (optional)"
-                  className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
-                />
-              </div>
-            )}
-
-            <input
-              value={editNote}
-              onChange={(e) => setEditNote(e.target.value)}
-              placeholder="Optional rule/note (e.g. Lala Ji transfers always go to Ruksar Bano)"
-              className="w-full min-h-[36px] px-2.5 rounded-lg border border-stone-200 text-xs"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditingGoalId(null)}
-                className="min-h-[36px] px-3 rounded-lg border border-stone-300 text-stone-700 font-semibold"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={sending}
-                className="min-h-[36px] px-3.5 rounded-lg bg-amber-900 text-white font-bold"
-              >
-                Save Edit
-              </button>
-            </div>
-          </form>
-        )}
-
-        <div className="flex items-center gap-2 flex-wrap pt-1">
-          {g.status === "completed" && g.undo_available && (
-            <button
-              onClick={() => handleGoalAction(gid, "undo", null, g)}
-              className="min-h-[38px] px-3 rounded-lg border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span>Undo</span>
-            </button>
-          )}
-
-          {g.status !== "completed" && choices.length > 0 && (
-            <>
-              {choices.map((ch, i) => {
-                let parsedPatch = {};
-                try {
-                  parsedPatch =
-                    typeof ch.slot_patch_json === "string"
-                      ? JSON.parse(ch.slot_patch_json)
-                      : ch.slot_patch || {};
-                } catch {
-                  parsedPatch = {};
-                }
-                return (
-                  <button
-                    key={ch.choice_id || i}
-                    onClick={() =>
-                      handleGoalAction(
-                        gid,
-                        "choice",
-                        { slot_patch: parsedPatch },
-                        g
-                      )
-                    }
-                    className="min-h-[40px] px-3 rounded-xl bg-amber-900 text-white font-semibold"
-                  >
-                    {ch.label}
-                  </button>
-                );
-              })}
-            </>
-          )}
-
-          {g.status === "awaiting_confirmation" && (
-            <>
-              <button
-                onClick={() => handleGoalAction(gid, "confirm", null, g)}
-                className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white font-bold flex items-center gap-1"
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>Confirm</span>
-              </button>
-              <button
-                onClick={() => openInlineEdit({ ...g, goal_id: gid })}
-                className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                <span>Edit</span>
-              </button>
-              <button
-                onClick={() => handleGoalAction(gid, "discard", null, g)}
-                className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700"
-              >
-                Discard
-              </button>
-            </>
-          )}
-
-          {(g.status === "gathering_info" ||
-            g.status === "needs_error_fix" ||
-            g.status === "parked_for_clerk") && (
-            <>
-              {g.status === "needs_error_fix" && (
-                <button
-                  onClick={() => handleGoalAction(gid, "park", null, g)}
-                  className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800"
-                >
-                  📥 Let Clerk Fix Later
-                </button>
-              )}
-
-              {g.status === "parked_for_clerk" && (
-                <button
-                  onClick={() => handleGoalAction(gid, "confirm", null, g)}
-                  className="min-h-[40px] px-3 rounded-xl bg-emerald-700 text-white font-bold"
-                >
-                  Retry Zoho Push
-                </button>
-              )}
-
-              {(g.status === "gathering_info" || g.status === "needs_error_fix") && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    submitGoalInlineReply(gid);
-                  }}
-                  className="w-full flex items-center gap-1.5 pt-1"
-                >
-                  <input
-                    value={replyDrafts[gid] ?? ""}
-                    onChange={(e) =>
-                      setReplyDrafts((prev) => ({ ...prev, [gid]: e.target.value }))
-                    }
-                    placeholder="Type missing detail (e.g. Suresh Ji Painter, Jaipur, Axis)..."
-                    className="flex-1 min-h-[44px] px-3 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
-                  />
-                  <button
-                    type="submit"
-                    disabled={sending || !String(replyDrafts[gid] ?? "").trim()}
-                    className="min-h-[44px] px-3.5 rounded-xl bg-amber-900 text-white font-bold text-xs disabled:opacity-40 shrink-0"
-                  >
-                    Reply
-                  </button>
-                </form>
-              )}
-
-              {!isEditing && (
-                <button
-                  type="button"
-                  onClick={() => openInlineEdit({ ...g, goal_id: gid })}
-                  className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>Edit</span>
-                </button>
-              )}
-
-              <button
-                onClick={() => handleGoalAction(gid, "discard", null, g)}
-                className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700"
-              >
-                Discard
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   const nowMs = Date.now();
   const recentThread =
     qaThread.length > 0 && nowMs - qaThread[qaThread.length - 1].ts <= WINDOW_MS
@@ -819,213 +522,57 @@ export default function AgentCommandBar({
     Boolean(errorMsg) ||
     (!sheetHidden && (recentThread.length > 0 || hasPendingGoals));
 
+  const goalCardProps = {
+    editingGoalId,
+    setEditingGoalId,
+    editDraft,
+    setEditDraft,
+    editNote,
+    setEditNote,
+    paymentAccounts,
+    replyDrafts,
+    setReplyDrafts,
+    sending,
+    openInlineEdit,
+    handleSaveInlineEdit,
+    handleGoalAction,
+    submitGoalInlineReply,
+  };
+
   return (
     <>
-      {/* Needs Info / Parked Clerk Drawer */}
-      {showNeedsInfo && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex justify-end">
-          <div className="bg-white w-full max-w-md h-full flex flex-col shadow-2xl">
-            <div className="p-4 border-b border-stone-200 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Inbox className="w-5 h-5 text-amber-900" />
-                <div>
-                  <h2 className="font-bold text-base text-stone-900">
-                    Needs Info &amp; Clerk Queue ({(needsInfo || []).length})
-                  </h2>
-                  <p className="text-xs text-stone-500">
-                    Open clarifications &amp; parked Zoho validation fixes (never auto-expires)
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={onCloseNeedsInfo}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-stone-100"
-              >
-                <X className="w-5 h-5 text-stone-600" />
-              </button>
-            </div>
-
-            <div className="p-4 overflow-y-auto flex-1 space-y-3">
-              {errorMsg && (
-                <div className="text-xs text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
-                  {errorMsg}
-                </div>
-              )}
-              {(() => {
-                const mergedDrawerGoals = (needsInfo || []).map((n) => {
-                  const id = n.goal_id || n.id;
-                  return drawerStagedGoals[id] ? { ...n, ...drawerStagedGoals[id] } : n;
-                });
-                const seenDrawerIds = new Set(mergedDrawerGoals.map((n) => n.goal_id || n.id));
-                for (const [id, st] of Object.entries(drawerStagedGoals)) {
-                  if (!seenDrawerIds.has(id)) mergedDrawerGoals.unshift(st);
-                }
-                return mergedDrawerGoals.length === 0 ? (
-                  <p className="text-sm text-stone-500 text-center py-8">
-                    All clear — zero unfinished clarifications or Zoho errors!
-                  </p>
-                ) : (
-                  mergedDrawerGoals.map((n) => renderGoalCard(n))
-                );
-              })()}
-            </div>
-          </div>
-        </div>
-      )}
+      <NeedsInfoDrawer
+        showNeedsInfo={showNeedsInfo}
+        onCloseNeedsInfo={onCloseNeedsInfo}
+        needsInfo={needsInfo}
+        drawerStagedGoals={drawerStagedGoals}
+        errorMsg={errorMsg}
+        goalCardProps={goalCardProps}
+      />
 
       {/* Persistent Bottom Command Bar + Floating Response / Undo Sheet */}
       <div className="fixed bottom-0 inset-x-0 z-[45] pointer-events-none">
         <div className="max-w-4xl mx-auto px-3 pb-3 space-y-2 pointer-events-auto">
-          {/* Quick UI Stage Undo Toast */}
-          {undoToast && (
-            <div className="bg-stone-900 text-white rounded-2xl px-4 py-2.5 shadow-lg flex items-center justify-between gap-3 text-xs">
-              <span className="truncate">{undoToast.message}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => onTriggerUndoEvents(undoToast.eventIds)}
-                  className="min-h-[36px] px-3 rounded-xl bg-amber-400 text-stone-950 font-bold flex items-center gap-1"
-                >
-                  <Undo2 className="w-3.5 h-3.5" />
-                  <span>Undo</span>
-                </button>
-                <button onClick={onDismissUndoToast} className="p-1">
-                  <X className="w-4 h-4 text-stone-400" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Optimistic Progress Pill While AI Turn Runs */}
-          {pendingStatus && (
-            <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 shadow-md flex items-center gap-2.5 text-xs font-semibold">
-              <Loader2 className="w-4 h-4 animate-spin text-amber-800 shrink-0" />
-              <span className="truncate">{pendingStatus}</span>
-            </div>
-          )}
-
-          {/* Auto-Commit 6s Toast (with View Order + Undo) */}
-          {aiToast && (
-            <div className="bg-stone-900 text-white rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-2.5 text-xs">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                {aiToast.heardTranscript && (
-                  <div className="text-amber-300 italic truncate">
-                    🎙️ &ldquo;{aiToast.heardTranscript}&rdquo;
-                  </div>
-                )}
-                <div className="font-medium break-words">
-                  {aiToast.message}
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {aiToast.projectId && onViewOrder && (
-                  <button
-                    onClick={() => {
-                      const pid = aiToast.projectId;
-                      dismissAiToast();
-                      onViewOrder(pid);
-                    }}
-                    className="min-h-[36px] px-2.5 rounded-xl text-amber-300 hover:bg-stone-800 font-bold flex items-center gap-1 underline"
-                  >
-                    <span>View Order</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </button>
-                )}
-                {aiToast.undoAvailable && aiToast.goalId && (
-                  <button
-                    onClick={() =>
-                      handleGoalAction(aiToast.goalId, "undo", null, null)
-                    }
-                    className="min-h-[36px] px-3 rounded-xl bg-amber-400 text-stone-950 font-bold flex items-center gap-1"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                    <span>Undo</span>
-                  </button>
-                )}
-                <button
-                  onClick={dismissAiToast}
-                  className="p-1 rounded-lg hover:bg-stone-800"
-                >
-                  <X className="w-4 h-4 text-stone-400" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Reopen Recent Q&A Chip When Sheet Is Hidden */}
-          {sheetHidden &&
-            recentThread.length > 0 &&
-            !pendingStatus &&
-            !aiToast && (
-              <div className="flex justify-start">
-                <button
-                  type="button"
-                  onClick={() => setSheetHidden(false)}
-                  className="px-3.5 py-1.5 rounded-full bg-white border border-stone-300 shadow-sm text-xs font-semibold text-stone-700 hover:bg-stone-50"
-                >
-                  💬 Show recent Q&amp;A ({recentThread.length})
-                </button>
-              </div>
-            )}
-
-          {/* Latest AI Thread & Confirmation Sheet */}
-          {showSheet && (
-            <div
-              ref={sheetScrollRef}
-              className="bg-white rounded-2xl border-2 border-amber-300 p-3.5 shadow-xl space-y-2.5 max-h-80 overflow-y-auto"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
-                  {recentThread.length > 0
-                    ? `💬 Assistant Thread (${recentThread.length})`
-                    : "⚡ Action Review"}
-                </span>
-                <button
-                  onClick={() => {
-                    setSheetHidden(true);
-                    setErrorMsg("");
-                  }}
-                  title="Hide sheet (keeps 30m conversation context)"
-                  className="p-1 rounded-lg hover:bg-stone-100"
-                >
-                  <X className="w-4 h-4 text-stone-500" />
-                </button>
-              </div>
-
-              {errorMsg && (
-                <div className="text-xs text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
-                  {errorMsg}
-                </div>
-              )}
-
-              {recentThread.length > 0 && (
-                <div className="space-y-2.5">
-                  {recentThread.map((item) => (
-                    <div key={item.id} className="space-y-1">
-                      <div className="flex justify-end">
-                        <div className="bg-amber-900 text-white rounded-xl rounded-br-sm px-3 py-1.5 text-xs max-w-[85%] space-y-0.5">
-                          <div>{item.userText}</div>
-                          {item.heardTranscript && (
-                            <div className="text-amber-200 italic text-[11px]">
-                              🎙️ &ldquo;{item.heardTranscript}&rdquo;
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <div className="bg-stone-50 border border-stone-200 rounded-xl rounded-bl-sm px-3 py-2 text-xs sm:text-sm text-stone-800 whitespace-pre-line">
-                        {item.replyText}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {hasPendingGoals && (
-                <div className="space-y-2">
-                  {lastTurn.goals.map((g) => renderGoalCard(g))}
-                </div>
-              )}
-            </div>
-          )}
+          <AgentResponseSheet
+            undoToast={undoToast}
+            onTriggerUndoEvents={onTriggerUndoEvents}
+            onDismissUndoToast={onDismissUndoToast}
+            pendingStatus={pendingStatus}
+            aiToast={aiToast}
+            onViewOrder={onViewOrder}
+            dismissAiToast={dismissAiToast}
+            handleGoalAction={handleGoalAction}
+            sheetHidden={sheetHidden}
+            setSheetHidden={setSheetHidden}
+            recentThread={recentThread}
+            showSheet={showSheet}
+            sheetScrollRef={sheetScrollRef}
+            errorMsg={errorMsg}
+            setErrorMsg={setErrorMsg}
+            hasPendingGoals={hasPendingGoals}
+            lastTurn={lastTurn}
+            goalCardProps={goalCardProps}
+          />
 
           {/* Input Pill */}
           {isRecording ? (

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
-from app.services import goal_intelligence, inventory_ai
-from app.services.agent_core.slot_resolvers import parse_initial_items_slot
+from app.services import goal_intelligence, inventory_ai, labor_ai
 from app.services.goal_primitives import (
     CheckpointedStep,
     MATERIAL_TRACK_STAGES,
@@ -38,6 +39,10 @@ def _default_missing_question(op: str, missing: list[str]) -> str:
         "actual_qty": "Actual Physical Count",
         "unit_rate_inr": "Unit Rate (₹)",
         "to_stage": "Target Stage",
+        "labor_lines_json": "Worker Name(s) & Site Days",
+        "days": "Number of Site Days",
+        "worker_salary_or_rate": "Worker Monthly Salary or Daily Rate (₹)",
+        "eligible_salaried_worker": "Salaried Worker Name (not piece-rate contractor)",
     }
     nice = ", ".join(labels.get(m, m) for m in missing)
     return f"Kripya yeh details batayein ({op.replace('_', ' ')}): *{nice}*"
@@ -48,8 +53,12 @@ def _format_confirmation_summary(
 ) -> str:
     if op in inventory_ai.INVENTORY_OPS:
         return inventory_ai.format_inventory_confirmation_summary(sb, op, slots)
+    if op in labor_ai.LABOR_OPS:
+        return labor_ai.format_labor_confirmation_summary(sb, op, slots)
     row = before_row or {}
     if op == "new_lead":
+        from app.services.agent_core.slot_resolvers import parse_initial_items_slot
+
         q_str = f" · Est: {format_inr(slots['quoted_total'])}" if slots.get("quoted_total") else ""
         items = parse_initial_items_slot(slots)
         items_str = f"\n• Items: *{len(items)} furniture item(s)* parsed" if items else ""
@@ -252,12 +261,14 @@ def _build_steps_for_slots(op: str, slots: dict[str, Any]) -> list[dict[str, Any
     steps.append(
         CheckpointedStep(
             step_index=len(steps),
-            target="zoho" if op in ("customer_receipt", "customer_payment", "vendor_payment", "expense", "float_transfer", "supplier_draft_bill", "customer_draft_invoice", *inventory_ai.INVENTORY_OPS) else "supabase",
+            target="zoho" if op in ("customer_receipt", "customer_payment", "vendor_payment", "expense", "float_transfer", "supplier_draft_bill", "customer_draft_invoice", *inventory_ai.INVENTORY_OPS, *labor_ai.LABOR_OPS) else "supabase",
             operation=op,
             payload=slots,
         ).model_dump()
     )
     if op in ("new_lead", "update_order_details"):
+        from app.services.agent_core.slot_resolvers import parse_initial_items_slot
+
         for it in parse_initial_items_slot(slots):
             steps.append(
                 CheckpointedStep(
@@ -381,3 +392,58 @@ def _upsert_goal_row(
         return res[0]
     res = sb.table("agent_goals").insert(payload).execute().data
     return res[0]
+
+
+def _format_quick_account_label(code: str, display_name: str, account_kind: str) -> str:
+    c_low = code.strip().lower()
+    raw_name = re.sub(r"\s*\([^)]*\)", "", display_name or "").strip()
+    if account_kind == "cash_galla" or c_low == "cash_galla":
+        icon = "💵"
+        short = raw_name or "Cash Galla"
+    elif account_kind == "supervisor_float" or c_low.startswith("float_"):
+        icon = "👛"
+        short = re.sub(r"\s+(?:wallet|float)$", "", raw_name, flags=re.IGNORECASE).strip() or raw_name or c_low
+    else:
+        icon = "🏦"
+        short = raw_name or c_low.upper()
+    return f"{icon} {short}"[:22].strip()
+
+
+def _build_default_missing_slot_choices(
+    sb: Any, missing_slot: str, op: str
+) -> list[dict[str, Any]]:
+    """Build 1-tap quick-pick choices for single-slot prompts with predictable workshop defaults."""
+    if missing_slot == "area_landmark":
+        return [
+            {"choice_id": f"area_{city.lower()}", "label": f"📍 {city}", "slot_patch_json": json.dumps({"area_landmark": city})}
+            for city in ("Beawar", "Jaipur", "Ajmer", "Chittorgarh")
+        ]
+
+    if missing_slot in ("payment_account_code", "to_payment_account_code"):
+        acc_rows = sb.table("payment_accounts").select("code,display_name,account_kind,sort_order").eq("is_active", True).order("sort_order").execute().data or []
+        pref_rank = {
+            c: idx
+            for idx, c in enumerate(
+                ("cash_galla", "axis", "rgb", "float_rohit", "float_kamlesh", "ccrgb", "float_ansh")
+            )
+        }
+        ordered = sorted(
+            [a for a in acc_rows if a.get("code")],
+            key=lambda a: (pref_rank.get(str(a["code"]).strip().lower(), len(pref_rank)), int(a.get("sort_order") or 999), str(a["code"])),
+        )
+        return [
+            {
+                "choice_id": f"acc_{a['code']}",
+                "label": _format_quick_account_label(str(a["code"]), str(a.get("display_name") or a["code"]), str(a.get("account_kind") or "")),
+                "slot_patch_json": json.dumps({missing_slot: str(a["code"])}),
+            }
+            for a in ordered[:4]
+        ]
+
+    if missing_slot == "to_stage" and op == "material_stage_move":
+        return [
+            {"choice_id": f"mat_{sc}", "label": lbl, "slot_patch_json": json.dumps({"to_stage": sc})}
+            for sc, lbl in (("check_stock", "📦 Check Stock"), ("ordered_pending", "🚚 Ordered"), ("all_in_shop", "✅ All In Shop"))
+        ]
+
+    return []

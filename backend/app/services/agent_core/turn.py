@@ -12,7 +12,7 @@ import sys
 from typing import Any, Literal
 
 from app.services import (
-    action_tools, agent_tools, attachment_memory, decisions_triage, goal_intelligence, inventory_ai, storage, turn_cache,
+    action_tools, agent_tools, attachment_memory, decisions_triage, goal_intelligence, inventory_ai, labor_ai, storage, turn_cache,
 )
 from app.services.agent_core.financial_amendments import prepare_turn_financial_amendment_and_choices
 from app.services.agent_core.formatting import (
@@ -43,7 +43,7 @@ async def run_agent_turn(
     owner_person_id: str | None,
     actor_label: str,
     source_channel: Literal["telegram", "web_command_bar"] = "web_command_bar",
-    domain_scope: Literal["production", "inventory", "munim", "shared"] = "production",
+    domain_scope: Literal["production", "inventory", "inventory_opening", "munim", "shared"] = "production",
     text: str | None = None,
     audio_bytes: bytes | None = None,
     audio_mime_type: str = "audio/ogg",
@@ -112,7 +112,7 @@ async def run_agent_turn(
                 caption=text or "",
                 domain_scope=domain_scope,
             )
-            if triage.media_kind == "multi_txn_screenshot":
+            if triage.media_kind == "multi_txn_screenshot" and domain_scope != "inventory_opening":
                 return {
                     "kind": "direct_reply",
                     "heard_transcript": None,
@@ -193,7 +193,11 @@ async def run_agent_turn(
     if text and text.strip():
         prompt_parts.append(text.strip())
     elif not prompt_parts:
-        prompt_parts.append("Process the attached voice/media update accurately.")
+        prompt_parts.append(
+            "Opening Inventory upload (stock-only, no payment/vendor): extract all line items with landed unit rates."
+            if domain_scope == "inventory_opening"
+            else "Process the attached voice/media update accurately."
+        )
     input_blocks.append({"type": "text", "text": "\n".join(prompt_parts)})
 
     client = pkg._get_interactions_client()
@@ -223,7 +227,7 @@ async def run_agent_turn(
                 tool_out = await action_tools.execute_action_tool(
                     sb, fc.name, args_dict, cart=cart, acc_code_to_id=acc_code_to_id, ui_context=ui_context,
                     user_text=text, heard_transcript=cur_heard, reply_to_bot_msg_id=reply_to_bot_msg_id,
-                    telegram_chat_id=telegram_chat_id, pinned_goal_id=pinned_goal_id,
+                    telegram_chat_id=telegram_chat_id, pinned_goal_id=pinned_goal_id, domain_scope=domain_scope,
                 )
                 try:
                     parsed_out = json.loads(tool_out)
@@ -737,7 +741,10 @@ async def _process_goal_intent_item(
         prior_missing_slots=prior_missing_slots if existing_goal_id else None,
         is_ambiguous=item.is_ambiguous,
     )
-    _sanitize_and_resolve_slot_ids(sb, slots)
+    _sanitize_and_resolve_slot_ids(
+        sb, slots, user_text=user_text, heard_transcript=heard_transcript
+    )
+    inventory_ai.enforce_opening_inventory_guard(sb, slots, domain_scope=domain_scope, user_text=user_text, heard_transcript=heard_transcript)
     if str(slots.get("operation_kind") or item.operation_kind) in ("new_lead", "update_order_details"):
         parse_initial_items_slot(slots)
 
@@ -770,7 +777,8 @@ async def _process_goal_intent_item(
     if item.is_ambiguous or missing:
         if not choices_serialized and not item.is_ambiguous and len(missing) == 1:
             choices_serialized = _build_default_missing_slot_choices(sb, missing[0], op)
-        prompt_q = item.clarification_question or _default_missing_question(op, missing)
+        labor_q = labor_ai.get_labor_missing_question(slots, missing) if op in labor_ai.LABOR_OPS else None
+        prompt_q = labor_q or item.clarification_question or _default_missing_question(op, missing)
         goal_row = _upsert_goal_row(
             sb,
             goal_id=existing_goal_id,
@@ -822,7 +830,7 @@ async def _process_goal_intent_item(
             goal_id=existing_goal_id,
             owner_person_id=goal_owner_id,
             source_channel=source_channel,
-            domain_scope="inventory" if op in inventory_ai.INVENTORY_OPS else ("production" if op in ("pipeline_stage_move", "material_stage_move", "item_upsert_or_move", "item_material_upsert", "update_order_details") else domain_scope),
+            domain_scope=("inventory_opening" if domain_scope == "inventory_opening" else "inventory") if op in inventory_ai.INVENTORY_OPS else ("production" if op in ("pipeline_stage_move", "material_stage_move", "item_upsert_or_move", "item_material_upsert", "update_order_details") else domain_scope),
             telegram_chat_id=telegram_chat_id,
             ui_context=ui_context,
             goal_type=_map_op_to_db_goal_type(op),
@@ -858,7 +866,7 @@ async def _process_goal_intent_item(
         goal_id=existing_goal_id,
         owner_person_id=goal_owner_id,
         source_channel=source_channel,
-        domain_scope="inventory" if op in inventory_ai.INVENTORY_OPS else ("munim" if op in ("customer_receipt", "customer_payment", "vendor_payment", "expense", "float_transfer", "supplier_draft_bill", "customer_draft_invoice") else domain_scope),
+        domain_scope=("inventory_opening" if domain_scope == "inventory_opening" else "inventory") if op in inventory_ai.INVENTORY_OPS else ("munim" if op in ("customer_receipt", "customer_payment", "vendor_payment", "expense", "float_transfer", "supplier_draft_bill", "customer_draft_invoice", *labor_ai.LABOR_OPS) else domain_scope),
         telegram_chat_id=telegram_chat_id,
         ui_context=ui_context,
         goal_type=_map_op_to_db_goal_type(op),

@@ -293,16 +293,22 @@ def update_person_record(
     *,
     person_id: str,
     full_name: str | None = None,
+    hindi_name: str | None = None,
     person_type: str | None = None,
     role_tags: list[str] | None = None,
     phone: str | None = None,
     email: str | None = None,
     aliases: list[str] | None = None,
     payout_aliases: list[str] | None = None,
+    monthly_salary_inr: float | None = None,
+    can_login_prod: bool | None = None,
+    can_login_munim: bool | None = None,
+    can_login_attendance: bool | None = None,
+    track_attendance: bool | None = None,
     is_active: bool | None = None,
     replace_lists: bool = False,
 ) -> dict[str, Any]:
-    """Update a Person / Mistri record (phone, role_tags, voice aliases, bank payout aliases)."""
+    """Update a Person / Mistri record (phone, role_tags, voice aliases, bank payout aliases, salary & portal flags)."""
     rows = sb.table("people").select("*").eq("id", person_id).limit(1).execute().data or []
     if not rows:
         return {"ok": False, "error_kind": "validation_400", "error": {"message": "Person not found."}}
@@ -310,12 +316,18 @@ def update_person_record(
 
     prior_snapshot = {
         "full_name": cur.get("full_name"),
+        "hindi_name": cur.get("hindi_name"),
         "person_type": cur.get("person_type"),
         "role_tags": list(cur.get("role_tags") or []),
         "phone": cur.get("phone"),
         "email": cur.get("email"),
         "aliases": list(cur.get("aliases") or []),
         "payout_aliases": list(cur.get("payout_aliases") or []),
+        "monthly_salary_inr": cur.get("monthly_salary_inr"),
+        "can_login_prod": cur.get("can_login_prod"),
+        "can_login_munim": cur.get("can_login_munim"),
+        "can_login_attendance": cur.get("can_login_attendance"),
+        "track_attendance": cur.get("track_attendance"),
         "is_active": cur.get("is_active", True),
     }
 
@@ -325,6 +337,11 @@ def update_person_record(
     if full_name is not None and full_name.strip() and full_name.strip() != (cur.get("full_name") or ""):
         patch["full_name"] = full_name.strip()
         changes_desc.append(f"Name → *{patch['full_name']}*")
+    if hindi_name is not None:
+        clean_hn = hindi_name.strip() or None
+        if clean_hn != (cur.get("hindi_name") or None):
+            patch["hindi_name"] = clean_hn
+            changes_desc.append(f"Hindi Name → `{clean_hn or '-'}`")
     if person_type in ("operator", "salaried_karigar", "contractor_mistri") and person_type != cur.get("person_type"):
         patch["person_type"] = person_type
         if person_type == "operator":
@@ -364,6 +381,20 @@ def update_person_record(
         if new_pa != list(cur.get("payout_aliases") or []):
             patch["payout_aliases"] = new_pa
             changes_desc.append(f"Bank Proxy → *{', '.join(new_pa) or '-'}*")
+    if monthly_salary_inr is not None:
+        new_sal = round(max(float(monthly_salary_inr), 0.0), 2)
+        if abs(new_sal - float(cur.get("monthly_salary_inr") or 0.0)) >= 0.005:
+            patch["monthly_salary_inr"] = new_sal
+            changes_desc.append(f"Salary → *₹{new_sal:,.0f}/mo*")
+    for flag_col, flag_val, flag_lbl in (
+        ("can_login_prod", can_login_prod, "Production"),
+        ("can_login_munim", can_login_munim, "Munim"),
+        ("can_login_attendance", can_login_attendance, "Attendance"),
+        ("track_attendance", track_attendance, "Track Attendance"),
+    ):
+        if flag_val is not None and bool(flag_val) != bool(cur.get(flag_col)):
+            patch[flag_col] = bool(flag_val)
+            changes_desc.append(f"{flag_lbl} Access → `{'Yes' if flag_val else 'No'}`")
     if is_active is not None and bool(is_active) != bool(cur.get("is_active", True)):
         patch["is_active"] = bool(is_active)
         changes_desc.append("Archived" if not is_active else "Restored")
@@ -378,6 +409,12 @@ def update_person_record(
 
     updated_rows = sb.table("people").update(patch).eq("id", person_id).execute().data or [cur]
     updated = updated_rows[0]
+    try:
+        from app.routers.domains.common import invalidate_actor_flags_cache
+
+        invalidate_actor_flags_cache()
+    except Exception:
+        pass
     return {
         "ok": True,
         "person_id": person_id,

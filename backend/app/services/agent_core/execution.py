@@ -10,7 +10,7 @@ import re
 import sys
 from typing import Any
 
-from app.services import goal_intelligence, inventory_ai, step_executors, zoho
+from app.services import goal_intelligence, inventory_ai, labor_ai, step_executors, zoho
 from app.services.agent_core.financial_amendments import (
     apply_financial_slot_patch_adjustments,
     build_financial_guard_choices,
@@ -49,7 +49,7 @@ from app.services.goal_primitives import (
 logger = logging.getLogger(__name__)
 _GOAL_BALANCE_SYNC_OPS = frozenset({
     "customer_receipt", "customer_payment", "vendor_payment",
-    "expense", "float_transfer", "void_prior_goal", "inventory_load",
+    "expense", "float_transfer", "void_prior_goal", "inventory_load", "site_labor_allocation",
 })
 
 
@@ -588,6 +588,10 @@ async def _run_single_step(
         return await inventory_ai.run_inventory_goal_step(
             sb, goal_id=goal_id, step_index=step_index, op=op, slots=slots, actor_person_id=actor_person_id, source_channel=src
         )
+    if op in labor_ai.LABOR_OPS:
+        return await labor_ai.run_labor_goal_step(
+            sb, goal_id=goal_id, step_index=step_index, slots=slots, actor_person_id=actor_person_id, source_channel=src
+        )
 
     return {"ok": False, "error_kind": "validation_400", "error": {"message": f"Unsupported step '{op}'."}}
 
@@ -659,7 +663,9 @@ async def apply_slot_patch_and_resume(
     )
     if explicit_op:
         merged_slots["operation_kind"] = explicit_op
-    _sanitize_and_resolve_slot_ids(sb, merged_slots)
+    _sanitize_and_resolve_slot_ids(
+        sb, merged_slots, user_text=correction_note, heard_transcript=g.get("heard_transcript")
+    )
     await asyncio.to_thread(
         goal_intelligence.maybe_distill_procedural_memory,
         sb,
@@ -675,7 +681,8 @@ async def apply_slot_patch_and_resume(
 
     still_missing = _compute_missing_slots_for_op(op, merged_slots)
     if g.get("status") == "gathering_info" and still_missing:
-        next_prompt = _default_missing_question(op, still_missing)
+        labor_q = labor_ai.get_labor_missing_question(merged_slots, still_missing) if op in labor_ai.LABOR_OPS else None
+        next_prompt = labor_q or _default_missing_question(op, still_missing)
         next_choices = (
             _build_default_missing_slot_choices(sb, still_missing[0], op)
             if len(still_missing) == 1
@@ -772,7 +779,9 @@ def edit_open_goal_slots(
     g = rows[0]
     prior_slots = dict(g.get("collected_slots") or {})
     merged_slots = _sanitize_gemini_nulls({**prior_slots, **slot_patch})
-    _sanitize_and_resolve_slot_ids(sb, merged_slots)
+    _sanitize_and_resolve_slot_ids(
+        sb, merged_slots, user_text=correction_note, heard_transcript=g.get("heard_transcript")
+    )
     memory_res = goal_intelligence.maybe_distill_procedural_memory(
         sb,
         prior_summary=str(g.get("summary_title") or ""),

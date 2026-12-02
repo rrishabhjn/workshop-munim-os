@@ -10,6 +10,46 @@ export let supabase =
     : null;
 
 let initPromise = null;
+let pendingCount = 0;
+let mutationCount = 0;
+const pendingListeners = new Set();
+
+function notifyPending() {
+  const snapshot = { pendingCount, mutationCount };
+  pendingListeners.forEach((fn) => {
+    try {
+      fn(snapshot);
+    } catch {
+      // ignore subscriber failure
+    }
+  });
+}
+
+export function subscribePendingRequests(listener) {
+  pendingListeners.add(listener);
+  listener({ pendingCount, mutationCount });
+  return () => pendingListeners.delete(listener);
+}
+
+export function parseErrorMessage(err, fallback = "Something went wrong.") {
+  const raw = String(err?.message || (typeof err === "string" ? err : "") || "").trim();
+  if (!raw) return fallback;
+  let msg = raw;
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw);
+      msg =
+        parsed?.detail ||
+        parsed?.message ||
+        parsed?.error?.message ||
+        raw;
+    } catch {
+      msg = raw;
+    }
+  }
+  const cleaned = String(msg).replace(/[*`]/g, "").trim();
+  return cleaned || fallback;
+}
 
 export function getSupabaseClient() {
   return supabase;
@@ -55,22 +95,34 @@ async function getAuthHeaders() {
 }
 
 export async function apiFetch(path, options = {}) {
-  const authHeaders = await getAuthHeaders();
-  const isFormData = options.body instanceof FormData;
-  const headers = {
-    ...authHeaders,
-    ...(isFormData ? {} : { "Content-Type": "application/json" }),
-    ...(options.headers || {}),
-  };
+  const method = String(options.method || "GET").toUpperCase();
+  const isMutation = method !== "GET" && method !== "HEAD";
+  pendingCount += 1;
+  if (isMutation) mutationCount += 1;
+  notifyPending();
 
-  const resp = await fetch(path, { ...options, headers });
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(errText || `HTTP ${resp.status}`);
+  try {
+    const authHeaders = await getAuthHeaders();
+    const isFormData = options.body instanceof FormData;
+    const headers = {
+      ...authHeaders,
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
+      ...(options.headers || {}),
+    };
+
+    const resp = await fetch(path, { ...options, headers });
+    if (!resp.ok) {
+      const errText = await resp.text();
+      throw new Error(errText || `HTTP ${resp.status}`);
+    }
+    const ct = resp.headers.get("content-type") || "";
+    if (ct.includes("application/json")) {
+      return resp.json();
+    }
+    return resp.text();
+  } finally {
+    pendingCount = Math.max(0, pendingCount - 1);
+    if (isMutation) mutationCount = Math.max(0, mutationCount - 1);
+    notifyPending();
   }
-  const ct = resp.headers.get("content-type") || "";
-  if (ct.includes("application/json")) {
-    return resp.json();
-  }
-  return resp.text();
 }

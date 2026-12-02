@@ -41,7 +41,7 @@ def _build_compact_grounding(
 ) -> tuple[str, dict[str, str]]:
     """Build O(1) compact static + open-goals context with parallel Supabase reads."""
     today_ist = datetime.now(IST).date().isoformat()
-    include_order_items = domain_scope != "munim" or bool(ui_context and ui_context.get("viewing_project_id"))
+    include_order_items = domain_scope not in ("munim", "inventory_opening") or bool(ui_context and ui_context.get("viewing_project_id"))
 
     def _q_accounts() -> list[dict[str, Any]]:
         return (
@@ -148,12 +148,34 @@ def _build_compact_grounding(
 
         return build_today_completed_financial_tray(sb, max_goals=10)
 
+    def _q_inv_ctx() -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+        if domain_scope not in ("inventory", "inventory_opening"):
+            return [], None
+        from app.services.step_executors.inventory_opening import compute_opening_pending_summary
+
+        skus = (
+            sb.table("inventory_items")
+            .select("id,name,unit,category,on_hand_qty,aliases")
+            .eq("is_active", True)
+            .order("name")
+            .limit(120)
+            .execute()
+            .data
+            or []
+        )
+        summary = compute_opening_pending_summary(sb)
+        return skus, {
+            "batch_count": summary["batch_count"],
+            "movement_count": summary["movement_count"],
+            "net_opening_value_inr": summary["net_opening_value_inr"],
+        }
+
     if hasattr(sb, "store"):
-        accounts, people, rules, raw_open_rows, active_orders_raw, ui_prj, recent_turns, today_fin = (
-            _q_accounts(), _q_people(), _q_rules(), _q_goals(), _q_orders(), _q_ui_prj(), _q_recent(), _q_today_fin(),
+        accounts, people, rules, raw_open_rows, active_orders_raw, ui_prj, recent_turns, today_fin, (inv_skus, opening_summary) = (
+            _q_accounts(), _q_people(), _q_rules(), _q_goals(), _q_orders(), _q_ui_prj(), _q_recent(), _q_today_fin(), _q_inv_ctx(),
         )
     else:
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=9) as pool:
             f_acc = pool.submit(_q_accounts)
             f_ppl = pool.submit(_q_people)
             f_rul = pool.submit(_q_rules)
@@ -162,8 +184,9 @@ def _build_compact_grounding(
             f_uip = pool.submit(_q_ui_prj)
             f_rec = pool.submit(_q_recent)
             f_tdf = pool.submit(_q_today_fin)
-            accounts, people, rules, raw_open_rows, active_orders_raw, ui_prj, recent_turns, today_fin = (
-                f_acc.result(), f_ppl.result(), f_rul.result(), f_gol.result(), f_ord.result(), f_uip.result(), f_rec.result(), f_tdf.result(),
+            f_inv = pool.submit(_q_inv_ctx)
+            accounts, people, rules, raw_open_rows, active_orders_raw, ui_prj, recent_turns, today_fin, (inv_skus, opening_summary) = (
+                f_acc.result(), f_ppl.result(), f_rul.result(), f_gol.result(), f_ord.result(), f_uip.result(), f_rec.result(), f_tdf.result(), f_inv.result(),
             )
 
     acc_code_to_id = {a["code"]: a["id"] for a in accounts}
@@ -240,6 +263,7 @@ def _build_compact_grounding(
         "recent_completed_financial_today": today_fin,
         "recent_conversation_turns": recent_turns,
         "currently_open_ui_order": ui_prj,
+        **({"existing_inventory_skus": inv_skus, "opening_pending_summary": opening_summary} if domain_scope in ("inventory", "inventory_opening") else {}),
     }
     return json.dumps(ctx, ensure_ascii=False, default=str), acc_code_to_id
 
@@ -261,7 +285,7 @@ def _build_system_instruction(grounding_json: str) -> str:
         "(e.g. 'last 5 transactions', 'how much advance did Rajesh Ji take'), ALWAYS call `list_recent_transactions`.\n"
         "1b. PURE TOOL-BASED ACTIONS & STATEFUL DRAFTS (`D1`, `D2`): Action tools "
         "(`stage_new_order`, `upsert_order_items`, `move_order_or_material_stage`, `upsert_item_materials`, "
-        "`stage_financial_entry`, `resolve_open_goal`, `manage_directory_or_order`) are the ONLY way to stage, update, or commit data. "
+        "`stage_financial_entry`, `stage_site_labor_allocation`, `resolve_open_goal`, `manage_directory_or_order`) are the ONLY way to stage, update, or commit data. "
         "Never claim something was saved or staged without calling an action tool and receiving `ok: true`! "
         "Each tool returns `draft_id` (`D1`, `D2`, ...). To fix or refine an earlier draft in the same turn, ALWAYS pass `draft_id='D1'` to update in-place "
         "(never create a second duplicate draft!). Only set `confirm_separate_duplicate_entry=true` if the user explicitly requested two identical-amount payments. "
@@ -303,7 +327,14 @@ def _build_system_instruction(grounding_json: str) -> str:
         "   - Itemized Supplier Material/Product Bills (ply, laminate, hardware, foam, fabric, fibre, mattresses, adhesives — photo, PDF, or text): ALWAYS default to `stage_inventory_action(action_kind='load')` (NOT `supplier_draft_bill`!). Default lines to `destination='stock'` unless a Customer Order is named (`destination='order'` + `project_id`), and pass `phone`/`gstin` if visible on the bill. On GST/freight tax invoices, NEVER create inventory lines for 'GST', 'CGST', 'SGST', 'Freight', or 'Round Off' — fold GST, freight, and round-off proportionally into each physical material line's landed `unit_rate_inr` / `total_inr` so the line sum matches the invoice Grand Total. Infer `settlement_mode`: unpaid/'due'/no payment cue -> `'vendor_udhaar'`; explicit account -> `'paid_now'` with `payment_account_code`; paid/UPI/cash without named account -> `'paid_now'` omitting `payment_account_code` (pauses with 1-tap buttons); unpriced challan -> `'rate_pending'`. Pass `matched_item_material_id` from `search_projects_and_items.open_materials` when fulfilling an open order line. Use `action_kind='attribute'` to pull stock onto an order, and `action_kind='count_adjust'` for physical count adjustments.\n"
         "   - Non-Inventory / Service Payables (transport, freight, labor/contractor, rent, utilities, food, or lump-sum payables without physical stock items) -> `entry_kind='supplier_draft_bill'` (if unpaid/due) or `entry_kind='expense'` (if paid).\n"
         "   - Use `vendor_payment` / `customer_payment` ONLY if the user explicitly says 'settled bill' / 'udhaar chukaya' / 'against pending invoice'.\n"
+        "   - Site Labor COGS Attribution (non-cash): ONLY when told salaried staff worked days/hours on a Customer Order site (e.g. 'Lalit Ji & Rajan worked 4 days at Abhijit Ji site'), call `stage_site_labor_allocation` (creates Zoho Journal Dr. Labor / Cr. Salaries Allocated to Projects). Keep cash salary/advance payouts ('paid Lalit Ji 5000') in `stage_financial_entry(entry_kind='expense', expense_category='salary_wages')`.\n"
         "   - Always populate `amount_inr` (number), `payment_account_code` (for inflows/expenses/transfers), and `party_name`; preserve extra context in `notes`. Never put a Supabase UUID into `zoho_contact_id`.\n"
+        "4b. OPENING INVENTORY MODE (STOCK-ONLY — ZERO PAYMENTS, ZERO VENDORS):\n"
+        "   - When `domain_scope == 'inventory_opening'` OR the user states 'opening stock' / 'opening inventory' / 'inventory only' / 'without payment or vendor': "
+        "ALWAYS call `stage_inventory_action(action_kind='load', settlement_mode='opening_balance')` with EVERY line `destination='stock'`. "
+        "NEVER call `stage_financial_entry`, `vendor_udhaar`, `paid_now`, or customer order tools! Fold GST, freight, and round-off proportionally into each physical item's landed `unit_rate_inr` / `total_inr` matching the Invoice Grand Total. "
+        "Reuse canonical SKU names from `existing_inventory_skus` when matching; pass supplier name in `party_name`, `invoice_no`, and `txn_date` as reference metadata only. "
+        "Combine multi-page photos of ONE bill into a single `load` call, or make separate `stage_inventory_action` calls if multiple photos show distinct bills.\n"
         "5. PRODUCTION LIFECYCLE STAGES & ITEM RAW MATERIALS:\n"
         "   - Project `pipeline_stage_move`: `lead` -> `design` -> `estimating` -> `quoted_awaiting_advance` -> `site_sizing_boq` -> `execution` -> `completed`.\n"
         "   - Ansh `material_stage_move`: `check_stock` -> `ordered_pending` -> `all_in_shop`.\n"

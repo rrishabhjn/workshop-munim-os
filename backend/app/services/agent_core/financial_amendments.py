@@ -8,7 +8,7 @@ import re
 import sys
 from typing import Any
 
-from app.services import goal_intelligence, inventory_ai, step_executors, zoho
+from app.services import goal_intelligence, inventory_ai, labor_ai, step_executors, zoho
 from app.services.goal_primitives import format_inr
 
 _IST = timezone(timedelta(hours=5, minutes=30))
@@ -88,10 +88,13 @@ def is_goal_undoable_today_ist(
     is_inv = slots.get("operation_kind") in inventory_ai.INVENTORY_OPS or any(
         s.get("operation") in inventory_ai.INVENTORY_OPS for s in (goal_row.get("steps") or [])
     )
+    is_labor = slots.get("operation_kind") in labor_ai.LABOR_OPS or any(
+        s.get("operation") in labor_ai.LABOR_OPS for s in (goal_row.get("steps") or [])
+    )
     has_non_fin_undo = bool(goal_row.get("undo_event_ids")) or any(
         bool((s.get("result") or {}).get("entity_undo")) for s in (goal_row.get("steps") or [])
     )
-    if is_financial_goal_row(goal_row) or is_inv:
+    if is_financial_goal_row(goal_row) or is_inv or is_labor:
         now_dt = (now_utc or datetime.now(timezone.utc)).astimezone(_IST)
         res_dt = _parse_utc(goal_row.get("resolved_at")) or _parse_utc(goal_row.get("updated_at"))
         if res_dt is None:
@@ -418,6 +421,15 @@ async def run_async_financial_or_stage_undo(
         sb.table("agent_goals").update({"status": "undone"}).eq("id", goal_id).execute()
         await zoho.best_effort_sync_after_mutation(sb)
         return {"ok": True, "reverted": inv_reverted}
+    if any(s.get("operation") in labor_ai.LABOR_OPS for s in (g.get("steps") or [])):
+        if not is_goal_undoable_today_ist(g):
+            return {"ok": False, "error": "Site Labor Undo sirf same-day IST tak available hai; web Site Labor tab se Void karein."}
+        lab_reverted, errors = await labor_ai.undo_labor_goal_steps(sb, g, actor_person_id=actor_person_id)
+        if errors:
+            return {"ok": False, "error": "; ".join(errors)}
+        sb.table("agent_goals").update({"status": "undone"}).eq("id", goal_id).execute()
+        await zoho.best_effort_sync_after_mutation(sb)
+        return {"ok": True, "reverted": lab_reverted}
     return sync_undo_fn(sb, goal_id=goal_id, actor_person_id=actor_person_id)
 
 

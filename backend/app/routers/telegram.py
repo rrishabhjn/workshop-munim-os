@@ -24,7 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 
 from app.config import Settings, get_settings
 from app.db import get_supabase_admin
-from app.services import agent_core, decisions_triage, goal_intelligence, telegram_api
+from app.services import agent_core, attendance_ocr, decisions_triage, goal_intelligence, inventory_ai, telegram_api
 from app.services.goal_primitives import (
     format_voice_receipt_header,
     merge_buffered_telegram_burst,
@@ -119,6 +119,8 @@ def _resolve_domain_channel(chat_id: int | str, settings: Settings) -> str:
     cid = str(chat_id).strip()
     if settings.telegram_attendance_chat_id and cid == settings.telegram_attendance_chat_id.strip():
         return "attendance"
+    if settings.effective_inventory_chat_id and cid == settings.effective_inventory_chat_id:
+        return "inventory_opening"
     if settings.effective_production_chat_id and cid == settings.effective_production_chat_id:
         return "production"
     if settings.effective_munim_chat_id and cid == settings.effective_munim_chat_id:
@@ -473,9 +475,19 @@ async def _process_claimed_telegram_burst(
     domain_channel = claimed_rows[0].get("domain_channel") or _resolve_domain_channel(chat_id, settings)
 
     if domain_channel == "attendance":
-        sb.table("telegram_inbox_buffer").update(
-            {"status": "ignored", "processed_at": datetime.now(timezone.utc).isoformat()}
-        ).in_("id", row_ids).execute()
+        try:
+            await attendance_ocr.handle_telegram_attendance_burst(
+                sb,
+                claimed_rows=claimed_rows,
+                chat_id=chat_id,
+                user_id=user_id,
+                settings=settings,
+            )
+        except Exception as exc:
+            logger.exception("Attendance telegram burst error: %s", exc)
+            sb.table("telegram_inbox_buffer").update(
+                {"status": "failed", "processed_at": datetime.now(timezone.utc).isoformat()}
+            ).in_("id", row_ids).execute()
         return
 
     reply_to_on_err: int | None = None
@@ -504,7 +516,7 @@ async def _process_claimed_telegram_burst(
 
         sender_name = (first_msg.get("from") or {}).get("first_name") or "Operator"
         actor_person_id, actor_label = _resolve_person_by_telegram(sb, user_id, sender_name)
-        scope = "munim" if domain_channel == "munim" else "production"
+        scope = "munim" if domain_channel == "munim" else ("inventory_opening" if domain_channel == "inventory_opening" else "production")
 
         raw_open_goals = (
             sb.table("agent_goals")
@@ -582,73 +594,80 @@ async def _process_claimed_telegram_burst(
             ).in_("id", row_ids).execute()
             return
 
-        turn_res = await agent_core.run_agent_turn(
-            sb,
-            owner_person_id=actor_person_id,
-            actor_label=actor_label,
-            source_channel="telegram",
-            domain_scope=scope,
-            text=combined_text or None,
-            audio_bytes=audio_bytes,
-            audio_mime_type="audio/ogg",
-            extra_audio_files=extra_audio_files,
-            media_files=media_files or None,
-            telegram_chat_id=chat_id,
-            reply_to_bot_msg_id=merged["reply_to_message_id"],
+        media_batches: list[list[tuple[bytes, str]] | None] = (
+            inventory_ai.partition_opening_media_batches(media_files)
+            if (scope == "inventory_opening" and media_files)
+            else [media_files or None]
         )
-
-        heard_hdr = format_voice_receipt_header(turn_res.get("heard_transcript"))
-        if unsupported_docs:
-            heard_hdr = f"{heard_hdr}⚠️ _Unsupported file skipped ({', '.join(unsupported_docs[:2])}); only PDF/JPG/PNG supported._\n"
         reply_to = merged["latest_message_id"]
 
-        # Rec #3: Strip inline buttons from superseded / resolved Telegram cards before posting updated cards
-        superseded_mids: list[int] = [int(x) for x in (turn_res.get("retired_bot_msg_ids") or []) if x]
-        for g_out in turn_res.get("goals") or []:
-            if g_out.get("superseded_bot_msg_id"):
-                superseded_mids.append(int(g_out["superseded_bot_msg_id"]))
-        for old_mid in dict.fromkeys(superseded_mids):
-            try:
-                await telegram_api.edit_message_text(
-                    chat_id=chat_id,
-                    message_id=old_mid,
-                    text="⤵️ _Updated below_",
-                    reply_markup={"inline_keyboard": []},
-                )
-            except Exception as exc:
-                logger.warning("Could not retire superseded Telegram card msg=%s: %s", old_mid, exc)
-
-        if not turn_res.get("goals"):
-            await telegram_api.send_message(
-                chat_id=chat_id,
-                text=f"{heard_hdr}{turn_res.get('reply_text') or 'Done.'}",
-                reply_to_message_id=reply_to,
+        for batch_idx, batch_media in enumerate(media_batches):
+            turn_res = await agent_core.run_agent_turn(
+                sb,
+                owner_person_id=actor_person_id,
+                actor_label=actor_label,
+                source_channel="telegram",
+                domain_scope=scope,
+                text=combined_text or None,
+                audio_bytes=audio_bytes if batch_idx == 0 else None,
+                audio_mime_type="audio/ogg",
+                extra_audio_files=extra_audio_files if batch_idx == 0 else None,
+                media_files=batch_media,
+                telegram_chat_id=chat_id,
+                reply_to_bot_msg_id=merged["reply_to_message_id"],
             )
-        else:
-            for idx, g_out in enumerate(turn_res["goals"]):
-                prefix = heard_hdr if idx == 0 else ""
-                st = g_out.get("status")
-                if st == "completed":
-                    body = f"{prefix}✅ *Updated*\n{g_out.get('receipt') or g_out.get('summary_title')}"
-                elif st == "gathering_info":
-                    body = f"{prefix}❓ *{g_out.get('summary_title') or 'Quick Check'}*\n{g_out.get('prompt')}"
-                elif st == "needs_error_fix":
-                    body = f"{prefix}{g_out.get('prompt')}"
-                else:
-                    body = f"{prefix}{g_out.get('prompt') or g_out.get('summary_title')}"
 
-                kb = _build_goal_keyboard(g_out)
-                sent = await telegram_api.send_message(
+            heard_hdr = format_voice_receipt_header(turn_res.get("heard_transcript")) if batch_idx == 0 else ""
+            if unsupported_docs and batch_idx == 0:
+                heard_hdr = f"{heard_hdr}⚠️ _Unsupported file skipped ({', '.join(unsupported_docs[:2])}); only PDF/JPG/PNG supported._\n"
+
+            # Rec #3: Strip inline buttons from superseded / resolved Telegram cards before posting updated cards
+            superseded_mids: list[int] = [int(x) for x in (turn_res.get("retired_bot_msg_ids") or []) if x]
+            for g_out in turn_res.get("goals") or []:
+                if g_out.get("superseded_bot_msg_id"):
+                    superseded_mids.append(int(g_out["superseded_bot_msg_id"]))
+            for old_mid in dict.fromkeys(superseded_mids):
+                try:
+                    await telegram_api.edit_message_text(
+                        chat_id=chat_id,
+                        message_id=old_mid,
+                        text="⤵️ _Updated below_",
+                        reply_markup={"inline_keyboard": []},
+                    )
+                except Exception as exc:
+                    logger.warning("Could not retire superseded Telegram card msg=%s: %s", old_mid, exc)
+
+            if not turn_res.get("goals"):
+                await telegram_api.send_message(
                     chat_id=chat_id,
-                    text=body,
-                    reply_markup=kb,
-                    reply_to_message_id=reply_to if idx == 0 else None,
+                    text=f"{heard_hdr}{turn_res.get('reply_text') or 'Done.'}",
+                    reply_to_message_id=reply_to,
                 )
-                bot_mid = (sent.get("result") or {}).get("message_id")
-                if bot_mid and g_out.get("goal_id"):
-                    sb.table("agent_goals").update({"telegram_bot_msg_id": bot_mid}).eq(
-                        "id", g_out["goal_id"]
-                    ).execute()
+            else:
+                for idx, g_out in enumerate(turn_res["goals"]):
+                    prefix = heard_hdr if idx == 0 else ""
+                    st = g_out.get("status")
+                    if st == "completed":
+                        body = f"{prefix}✅ *Updated*\n{g_out.get('receipt') or g_out.get('summary_title')}"
+                    elif st == "gathering_info":
+                        body = f"{prefix}❓ *{g_out.get('summary_title') or 'Quick Check'}*\n{g_out.get('prompt')}"
+                    elif st == "needs_error_fix":
+                        body = f"{prefix}{g_out.get('prompt')}"
+                    else:
+                        body = f"{prefix}{g_out.get('prompt') or g_out.get('summary_title')}"
+
+                    kb = _build_goal_keyboard(g_out)
+                    sent = await telegram_api.send_message(
+                        chat_id=chat_id,
+                        text=body,
+                        reply_markup=kb,
+                        reply_to_message_id=reply_to if idx == 0 else None,
+                    )
+                    bot_mid = (sent.get("result") or {}).get("message_id")
+                    if bot_mid and g_out.get("goal_id"):
+                        sb.table("agent_goals").update({"telegram_bot_msg_id": bot_mid}).eq(
+                            "id", g_out["goal_id"]
+                        ).execute()
 
         sb.table("telegram_inbox_buffer").update(
             {"status": "processed", "processed_at": datetime.now(timezone.utc).isoformat()}
@@ -714,16 +733,20 @@ async def telegram_webhook(
     user_id, chat_id = _extract_user_and_chat(update)
     domain_channel = _resolve_domain_channel(chat_id or 0, settings)
 
-    # Strict internal operator allowlist (Attendance channel held separately for Wave 2)
-    if (
-        domain_channel != "attendance"
-        and settings.allowed_telegram_id_set
+    if domain_channel == "attendance":
+        sb = get_supabase_admin()
+        ok_att, _ = attendance_ocr.is_telegram_user_authorized_for_attendance(sb, user_id, settings)
+        if not ok_att:
+            logger.warning("Ignored unauthorized Telegram attendance user_id=%s", user_id)
+            return {"ok": True, "ignored": "unauthorized_user"}
+    elif (
+        settings.allowed_telegram_id_set
         and user_id not in settings.allowed_telegram_id_set
     ):
         logger.warning("Ignored unauthorized Telegram user_id=%s", user_id)
         return {"ok": True, "ignored": "unauthorized_user"}
-
-    sb = get_supabase_admin()
+    else:
+        sb = get_supabase_admin()
 
     # 1. Idempotent update_id dedup (covers messages AND callback_query retries)
     try:

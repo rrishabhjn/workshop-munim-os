@@ -1,13 +1,28 @@
+import logging
 from pathlib import Path
-from fastapi import FastAPI
+import time
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
+from app.logging_config import (
+    bind_request_context,
+    configure_logging,
+    parse_cloud_trace_id,
+    reset_request_context,
+    sanitize_request_id,
+)
 from app.routers import cron, domains, telegram
 
 settings = get_settings()
+configure_logging(
+    app_env=settings.app_env,
+    gcp_project_id=settings.gcp_project_id,
+)
+logger = logging.getLogger("workshop_munim.http")
 
 app = FastAPI(
     title="Workshop Munim OS API",
@@ -16,12 +31,76 @@ app = FastAPI(
     redoc_url=None,
 )
 
+
+@app.middleware("http")
+async def request_observability_middleware(request: Request, call_next):
+    """Attach correlation ID / Cloud Trace context, structured access log, and safe 500 JSON ref."""
+    req_id = sanitize_request_id(request.headers.get("x-request-id"))
+    trace_id = parse_cloud_trace_id(request.headers.get("x-cloud-trace-context"))
+    token, _ = bind_request_context(req_id, trace_id)
+    request.state.request_id = req_id
+    t0 = time.perf_counter()
+
+    try:
+        try:
+            response = await call_next(request)
+        except Exception:
+            duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            logger.exception(
+                "Unhandled server error",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": 500,
+                    "duration_ms": duration_ms,
+                },
+            )
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "detail": f"Internal server error (ref: {req_id})",
+                    "request_id": req_id,
+                },
+                headers={"X-Request-ID": req_id},
+            )
+
+        duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        response.headers["X-Request-ID"] = req_id
+        if not (request.url.path == "/health" and response.status_code < 400):
+            level = (
+                logging.ERROR
+                if response.status_code >= 500
+                else (logging.WARNING if response.status_code >= 400 else logging.INFO)
+            )
+            logger.log(
+                level,
+                "http_request",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "duration_ms": duration_ms,
+                },
+            )
+        return response
+    finally:
+        reset_request_context(token)
+
+
+# Register CORSMiddleware AFTER observability middleware so CORS wraps outermost (even on 500s).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.app_base_url, "http://localhost:5173"],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Telegram-Init-Data",
+        "X-Request-ID",
+        "X-Cron-Secret",
+    ],
+    expose_headers=["X-Request-ID"],
 )
 
 
@@ -44,7 +123,7 @@ app.include_router(telegram.router)
 app.include_router(domains.router)
 app.include_router(cron.router)
 
-# Serve built React PWA / Telegram Mini App (/production, /inventory, and /munim deep links supported)
+# Serve built React PWA / Telegram Mini App (/production, /inventory, /attendance, and /munim deep links)
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if FRONTEND_DIST.exists():
     @app.get("/")
@@ -52,6 +131,8 @@ if FRONTEND_DIST.exists():
     @app.get("/production/{rest_of_path:path}")
     @app.get("/inventory")
     @app.get("/inventory/{rest_of_path:path}")
+    @app.get("/attendance")
+    @app.get("/attendance/{rest_of_path:path}")
     @app.get("/munim")
     @app.get("/munim/{rest_of_path:path}")
     async def spa_domain_routes(rest_of_path: str = "") -> FileResponse:

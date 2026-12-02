@@ -12,7 +12,12 @@ from app.services.draft_cart import (
     goal_item_dedup_key,
 )
 from app.services.goal_primitives import make_zoho_reference_number, normalize_financial_entry_kind
-from app.services.inventory_ai import INVENTORY_ACTION_TOOLS_SCHEMA, build_inventory_candidates_from_tool
+from app.services.inventory_ai import (
+    INVENTORY_ACTION_TOOLS_SCHEMA,
+    build_inventory_candidates_from_tool,
+    guard_opening_action_tool_call,
+)
+from app.services.labor_ai import LABOR_ACTION_TOOLS_SCHEMA, build_labor_candidates_from_tool
 
 ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
@@ -213,7 +218,7 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
             "properties": {
                 "goal_id": {"type": "string", "description": "Exact goal_id UUID from open_goals_tray"},
                 "entry_kind": {"type": "string", "description": "Override entry_kind if user changed it (expense/customer_receipt/supplier_draft_bill/customer_draft_invoice/float_transfer)"},
-                "settlement_mode": {"type": "string", "enum": ["paid_now", "vendor_udhaar", "manual", "rate_pending"]},
+                "settlement_mode": {"type": "string", "enum": ["paid_now", "vendor_udhaar", "manual", "opening_balance", "rate_pending"]},
                 "expense_category": {"type": "string"},
                 "area_landmark": {"type": "string"},
                 "item_name": {"type": "string"},
@@ -263,6 +268,40 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                             "specs_notes": {"type": "string"},
                         },
                         "required": ["item_name"],
+                    },
+                },
+                "labor_lines": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "person_name": {"type": "string"},
+                            "days": {"type": "number"},
+                            "extra_hours": {"type": "number"},
+                            "override_daily_rate_inr": {"type": "number"},
+                            "override_total_inr": {"type": "number"},
+                            "save_monthly_salary_inr": {"type": "number"},
+                        },
+                        "required": ["person_name", "days"],
+                    },
+                },
+                "inventory_lines": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "destination": {"type": "string", "enum": ["stock", "order"]},
+                            "material_name": {"type": "string"},
+                            "inventory_item_id": {"type": "string"},
+                            "quantity": {"type": "number"},
+                            "unit": {"type": "string"},
+                            "unit_rate_inr": {"type": "number"},
+                            "total_inr": {"type": "number"},
+                            "project_id": {"type": "string"},
+                            "item_name": {"type": "string"},
+                            "matched_item_material_id": {"type": "string"},
+                        },
+                        "required": ["material_name", "quantity"],
                     },
                 },
             },
@@ -347,6 +386,7 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
         },
     },
     *INVENTORY_ACTION_TOOLS_SCHEMA,
+    *LABOR_ACTION_TOOLS_SCHEMA,
 ]
 
 _ACTION_META_KEYS = frozenset(
@@ -477,7 +517,7 @@ def preflight_goal_item_missing_slots(
         prior_missing_slots=prior_missing_slots if existing_goal_id else None,
         is_ambiguous=item.is_ambiguous,
     )
-    _sanitize_and_resolve_slot_ids(sb, slots)
+    _sanitize_and_resolve_slot_ids(sb, slots, user_text=user_text, heard_transcript=heard_transcript)
     if slots.get("payment_account_code") and slots["payment_account_code"] in acc_code_to_id:
         slots["payment_account_id"] = acc_code_to_id[slots["payment_account_code"]]
     if slots.get("to_payment_account_code") and slots["to_payment_account_code"] in acc_code_to_id:
@@ -621,13 +661,13 @@ def _build_candidates_from_tool(
             op_kind = normalize_financial_entry_kind(
                 str(args["entry_kind"]), args.get("notes"), args.get("party_name"), user_text, heard_transcript
             )
-        special_keys = {"entry_kind", "materials", "items", "production_mistri", "assembly_mistri", "sizing_mistri"}
+        special_keys = {"entry_kind", "materials", "items", "production_mistri", "assembly_mistri", "sizing_mistri", "labor_lines", "inventory_lines"}
         patch_fields = {
             k: v
             for k, v in args.items()
             if k not in _ACTION_META_KEYS and k not in special_keys and v is not None
         }
-        for carry_key in ("order_link_confirmed", "skip_order_link", "is_explicit_advance"):
+        for carry_key in ("order_link_confirmed", "skip_order_link", "is_explicit_advance", "settlement_mode"):
             if carry_key in prior_slots and carry_key not in patch_fields:
                 patch_fields[carry_key] = prior_slots[carry_key]
         if patch_fields.get("project_id"):
@@ -636,6 +676,10 @@ def _build_candidates_from_tool(
             patch_fields["material_lines_json"] = json.dumps(args["materials"], ensure_ascii=False)
         if args.get("items"):
             patch_fields["initial_items_json"] = json.dumps(args["items"], ensure_ascii=False)
+        if args.get("labor_lines"):
+            patch_fields["labor_lines_json"] = json.dumps(args["labor_lines"], ensure_ascii=False)
+        if args.get("inventory_lines"):
+            patch_fields["inventory_lines_json"] = json.dumps(args["inventory_lines"], ensure_ascii=False)
         if args.get("production_mistri"):
             patch_fields["production_mistri_id"] = args["production_mistri"]
         if args.get("assembly_mistri"):
@@ -697,6 +741,9 @@ def _build_candidates_from_tool(
     if name == "stage_inventory_action":
         return [GoalIntentItem(**kw) for kw in build_inventory_candidates_from_tool(args)]
 
+    if name == "stage_site_labor_allocation":
+        return [GoalIntentItem(**kw) for kw in build_labor_candidates_from_tool(args)]
+
     # manage_directory_or_order
     op = str(args.get("operation_kind") or "update_order_details")
     allowed_fields = {
@@ -729,6 +776,7 @@ async def execute_action_tool(
     reply_to_bot_msg_id: int | None = None,
     telegram_chat_id: int | None = None,
     pinned_goal_id: str | None = None,
+    domain_scope: str | None = None,
 ) -> str:
     """Validate, link entities, and stage an action draft into TurnDraftCart."""
     if cart is not None and arguments.get("heard_transcript"):
@@ -736,12 +784,23 @@ async def execute_action_tool(
         if ht:
             cart.heard_transcript = ht
 
+    effective_heard = (cart.heard_transcript if cart is not None else None) or heard_transcript
+    guard_err = guard_opening_action_tool_call(
+        name,
+        arguments,
+        domain_scope=domain_scope,
+        user_text=user_text,
+        heard_transcript=effective_heard,
+    )
+    if guard_err:
+        return guard_err
+
     candidates = _build_candidates_from_tool(
         sb,
         name,
         arguments,
         user_text=user_text,
-        heard_transcript=(cart.heard_transcript if cart is not None else None) or heard_transcript,
+        heard_transcript=effective_heard,
     )
     if not candidates:
         return json.dumps({"ok": False, "staged": False, "error": "No items supplied to action tool."})
@@ -754,7 +813,6 @@ async def execute_action_tool(
     missing_report: list[dict[str, Any]] = []
     matched_parties: list[str] = []
 
-    effective_heard = (cart.heard_transcript if cart is not None else None) or heard_transcript
     for idx, cand in enumerate(candidates):
         await enrich_candidate_entities(sb, cand, user_text=user_text, heard_transcript=effective_heard)
         if cart is not None:

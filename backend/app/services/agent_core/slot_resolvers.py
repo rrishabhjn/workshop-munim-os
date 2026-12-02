@@ -7,7 +7,7 @@ import re
 from typing import Any
 import uuid
 
-from app.services import inventory_ai, step_executors
+from app.services import inventory_ai, labor_ai, step_executors
 from app.services.agent_core.schemas import _NULL_STRINGS
 from app.services.goal_primitives import (
     MATERIAL_TRACK_STAGES,
@@ -50,6 +50,7 @@ def _map_op_to_db_goal_type(op: str) -> str:
         "customer_draft_invoice": "financial_txn",
         "add_person_or_vendor": "entity_onboarding",
         "inventory_load": "inventory_load", "inventory_attribution": "inventory_attribution", "inventory_count_adjust": "inventory_adjust",
+        "site_labor_allocation": "site_labor",
     }
     return mapping.get(op, "stage_update")
 
@@ -427,7 +428,13 @@ def _resolve_entity_id_by_name(sb: Any, table: str, name_col: str, raw: str | No
     return None
 
 
-def _sanitize_and_resolve_slot_ids(sb: Any, slots: dict[str, Any]) -> None:
+def _sanitize_and_resolve_slot_ids(
+    sb: Any,
+    slots: dict[str, Any],
+    *,
+    user_text: str | None = None,
+    heard_transcript: str | None = None,
+) -> None:
     """Resolve accidental project codes / human names in UUID slots and normalize dates/stages."""
     op = str(slots.get("operation_kind") or "")
     for eid_col, tbl in (("vendor_id", "vendors"), ("customer_id", "customers"), ("person_id", "people")):
@@ -549,6 +556,13 @@ def _sanitize_and_resolve_slot_ids(sb: Any, slots: dict[str, Any]) -> None:
             if tc_key in code_map:
                 slots["to_payment_account_code"], slots["to_payment_account_id"] = code_map[tc_key]
     inventory_ai.resolve_inventory_slots(sb, slots, _resolve_project_id_by_hint)
+    labor_ai.resolve_labor_slots(
+        sb,
+        slots,
+        _resolve_project_id_by_hint,
+        user_text=user_text,
+        heard_transcript=heard_transcript,
+    )
 
 
 def _backfill_material_slots_from_text(
@@ -776,6 +790,8 @@ def _compute_missing_slots_for_op(op: str, slots: dict[str, Any]) -> list[str]:
     """Compute required missing slots deterministically for a given operation kind."""
     if op in inventory_ai.INVENTORY_OPS:
         return inventory_ai.compute_inventory_missing_slots(op, slots)
+    if op in labor_ai.LABOR_OPS:
+        return labor_ai.compute_labor_missing_slots(op, slots)
     missing: list[str] = []
     if op == "new_lead":
         if not slots.get("customer_id"):
@@ -841,56 +857,7 @@ def _compute_missing_slots_for_op(op: str, slots: dict[str, Any]) -> list[str]:
     return missing
 
 
-def _format_quick_account_label(code: str, display_name: str, account_kind: str) -> str:
-    c_low = code.strip().lower()
-    raw_name = re.sub(r"\s*\([^)]*\)", "", display_name or "").strip()
-    if account_kind == "cash_galla" or c_low == "cash_galla":
-        icon = "💵"
-        short = raw_name or "Cash Galla"
-    elif account_kind == "supervisor_float" or c_low.startswith("float_"):
-        icon = "👛"
-        short = re.sub(r"\s+(?:wallet|float)$", "", raw_name, flags=re.IGNORECASE).strip() or raw_name or c_low
-    else:
-        icon = "🏦"
-        short = raw_name or c_low.upper()
-    return f"{icon} {short}"[:22].strip()
-
-
-def _build_default_missing_slot_choices(
-    sb: Any, missing_slot: str, op: str
-) -> list[dict[str, Any]]:
-    """Build 1-tap quick-pick choices for single-slot prompts with predictable workshop defaults."""
-    if missing_slot == "area_landmark":
-        return [
-            {"choice_id": f"area_{city.lower()}", "label": f"📍 {city}", "slot_patch_json": json.dumps({"area_landmark": city})}
-            for city in ("Beawar", "Jaipur", "Ajmer", "Chittorgarh")
-        ]
-
-    if missing_slot in ("payment_account_code", "to_payment_account_code"):
-        acc_rows = sb.table("payment_accounts").select("code,display_name,account_kind,sort_order").eq("is_active", True).order("sort_order").execute().data or []
-        pref_rank = {
-            c: idx
-            for idx, c in enumerate(
-                ("cash_galla", "axis", "rgb", "float_rohit", "float_kamlesh", "ccrgb", "float_ansh")
-            )
-        }
-        ordered = sorted(
-            [a for a in acc_rows if a.get("code")],
-            key=lambda a: (pref_rank.get(str(a["code"]).strip().lower(), len(pref_rank)), int(a.get("sort_order") or 999), str(a["code"])),
-        )
-        return [
-            {
-                "choice_id": f"acc_{a['code']}",
-                "label": _format_quick_account_label(str(a["code"]), str(a.get("display_name") or a["code"]), str(a.get("account_kind") or "")),
-                "slot_patch_json": json.dumps({missing_slot: str(a["code"])}),
-            }
-            for a in ordered[:4]
-        ]
-
-    if missing_slot == "to_stage" and op == "material_stage_move":
-        return [
-            {"choice_id": f"mat_{sc}", "label": lbl, "slot_patch_json": json.dumps({"to_stage": sc})}
-            for sc, lbl in (("check_stock", "📦 Check Stock"), ("ordered_pending", "🚚 Ordered"), ("all_in_shop", "✅ All In Shop"))
-        ]
-
-    return []
+from app.services.agent_core.formatting import (  # noqa: E402,F401
+    _build_default_missing_slot_choices,
+    _format_quick_account_label,
+)

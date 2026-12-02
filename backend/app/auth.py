@@ -1,6 +1,8 @@
+import base64
 import hashlib
 import hmac
 import json
+import threading
 import time
 from dataclasses import dataclass
 from urllib.parse import parse_qsl
@@ -9,6 +11,7 @@ from fastapi import Depends, Header, HTTPException, status
 
 from app.config import Settings, get_settings
 from app.db import get_supabase_admin
+from app.logging_config import set_log_actor
 
 
 @dataclass(frozen=True)
@@ -98,10 +101,46 @@ def verify_telegram_init_data(
     )
 
 
+_BEARER_CACHE_LOCK = threading.Lock()
+_BEARER_CACHE: dict[str, tuple[float, CurrentUser]] = {}
+_BEARER_CACHE_TTL_SEC = 3600.0
+_BEARER_CACHE_MAX_ENTRIES = 256
+
+
+def clear_auth_cache() -> None:
+    """Clear the verified Bearer token cache (intended for tests)."""
+    with _BEARER_CACHE_LOCK:
+        _BEARER_CACHE.clear()
+
+
+def _jwt_exp_epoch(token: str) -> float | None:
+    """Decode unverified JWT payload `exp` purely to bound local cache TTL."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        seg = parts[1]
+        seg += "=" * (-len(seg) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(seg.encode("ascii")).decode("utf-8"))
+        exp = payload.get("exp")
+        return float(exp) if isinstance(exp, (int, float)) else None
+    except Exception:
+        return None
+
+
 def verify_supabase_bearer_token(
     token: str, settings: Settings
 ) -> CurrentUser:
-    """Verify Supabase Auth JWT and check allowlisted email."""
+    """Verify Supabase Auth JWT and check allowlisted email (cached up to JWT expiry / 1h on success)."""
+    cache_key = hashlib.sha256(
+        f"{token}|{','.join(sorted(settings.allowed_email_set))}".encode("utf-8")
+    ).hexdigest()
+    now = time.time()
+    with _BEARER_CACHE_LOCK:
+        cached = _BEARER_CACHE.get(cache_key)
+        if cached and now < cached[0]:
+            return cached[1]
+
     sb = get_supabase_admin()
     try:
         user_resp = sb.auth.get_user(token)
@@ -139,29 +178,52 @@ def verify_supabase_bearer_token(
         (getattr(user, "user_metadata", None) or {}).get("full_name")
         or email
     )
-    return CurrentUser(
+    current_user = CurrentUser(
         auth_type="supabase",
         identifier=email,
         display_name=display_name,
     )
 
+    now_after = time.time()
+    jwt_exp = _jwt_exp_epoch(token)
+    ttl = (
+        min(_BEARER_CACHE_TTL_SEC, jwt_exp - now_after - 5.0)
+        if jwt_exp is not None
+        else _BEARER_CACHE_TTL_SEC
+    )
+    if ttl > 0:
+        with _BEARER_CACHE_LOCK:
+            if len(_BEARER_CACHE) >= _BEARER_CACHE_MAX_ENTRIES:
+                expired_keys = [k for k, (exp_ts, _) in _BEARER_CACHE.items() if now_after >= exp_ts]
+                for k in expired_keys:
+                    _BEARER_CACHE.pop(k, None)
+                while len(_BEARER_CACHE) >= _BEARER_CACHE_MAX_ENTRIES:
+                    _BEARER_CACHE.pop(next(iter(_BEARER_CACHE)), None)
+            _BEARER_CACHE[cache_key] = (now_after + ttl, current_user)
 
-async def get_current_user(
+    return current_user
+
+
+def get_current_user(
     x_telegram_init_data: str | None = Header(default=None),
     authorization: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
 ) -> CurrentUser:
     """Authenticate either Telegram Mini App initData or Supabase Bearer JWT."""
     if x_telegram_init_data:
-        return verify_telegram_init_data(
+        current_user = verify_telegram_init_data(
             init_data=x_telegram_init_data,
             bot_token=settings.telegram_bot_token,
             allowed_ids=settings.allowed_telegram_id_set,
         )
+        set_log_actor(current_user.identifier)
+        return current_user
 
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization.split(" ", 1)[1].strip()
-        return verify_supabase_bearer_token(token, settings)
+        current_user = verify_supabase_bearer_token(token, settings)
+        set_log_actor(current_user.identifier)
+        return current_user
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

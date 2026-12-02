@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Archive, Pencil, UserPlus, X } from "lucide-react";
-import { apiFetch } from "../lib/api";
+import { Archive, Loader2, Pencil, UserPlus, X } from "lucide-react";
+import { apiFetch, parseErrorMessage } from "../lib/api";
+import { toast } from "../lib/toast";
 
 function csvToArray(val) {
   return (val || "")
@@ -74,9 +75,12 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
         });
       }
       resetForm();
+      toast.success(editingId ? `Updated ${payload.full_name}` : `Added ${payload.full_name} to roster`);
       await onSaved();
     } catch (error) {
-      setErr(error.message || "Failed saving person");
+      const msg = parseErrorMessage(error, "Failed saving person");
+      setErr(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
@@ -90,9 +94,12 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
         body: JSON.stringify({ is_active: false }),
       });
       if (editingId === personId) resetForm();
+      toast.success("Archived from roster");
       await onSaved();
     } catch (error) {
-      setErr(error.message || "Failed archiving person");
+      const msg = parseErrorMessage(error, "Failed archiving person");
+      setErr(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
@@ -208,13 +215,16 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
             <button
               type="submit"
               disabled={saving}
-              className="w-full min-h-[44px] rounded-xl bg-amber-900 text-white font-semibold text-sm shadow-sm disabled:opacity-50"
+              className="w-full min-h-[44px] rounded-xl bg-amber-900 text-white font-semibold text-sm shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
-              {saving
-                ? "Saving..."
-                : editingId
-                ? "Save Roster Changes"
-                : "+ Add to Roster"}
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {saving
+                  ? "Saving..."
+                  : editingId
+                  ? "Save Roster Changes"
+                  : "+ Add to Roster"}
+              </span>
             </button>
           </form>
 

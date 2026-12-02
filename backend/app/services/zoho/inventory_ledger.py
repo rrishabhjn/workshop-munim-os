@@ -94,30 +94,37 @@ async def _pick_or_create_inventory_asset_account(
 
 
 def _pick_opening_or_variance_account(accounts: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Pick an Equity / Opening / Stock Adjustment / Expense offset account for manual journals."""
+    """Pick a non-system Equity / Opening / Stock Adjustment / Expense offset account for manual journals."""
     pkg = _pkg()
-    active = [a for a in (accounts or []) if a.get("is_active", True) and a.get("account_type") != "stock"]
-    for kw in (
+    active_all = [a for a in (accounts or []) if a.get("is_active", True) and a.get("account_type") != "stock"]
+    non_system = [a for a in active_all if not a.get("is_system_account")]
+    pools = (non_system, active_all) if non_system else (active_all,)
+    keywords = (
         "opening balance offset",
+        "pre-cutover offset",
         "owner's equity",
         "capital stock",
         "investments",
+        "retained earnings",
         "stock adjustment",
         "inventory adjustment",
         "opening balance",
-        "retained earnings",
         "other expenses",
-    ):
-        hit = next(
-            (a for a in active if kw in (a.get("account_name") or "").strip().lower()),
-            None,
-        )
-        if hit:
-            return hit
-    eq = next((a for a in active if a.get("account_type") == "equity"), None)
-    if eq:
-        return eq
-    return pkg._pick_zoho_expense_account(accounts, "raw_materials") or (active[0] if active else None)
+    )
+    for pool in pools:
+        for kw in keywords:
+            hit = next(
+                (a for a in pool if kw in (a.get("account_name") or "").strip().lower()),
+                None,
+            )
+            if hit:
+                return hit
+        eq = next((a for a in pool if a.get("account_type") == "equity"), None)
+        if eq:
+            return eq
+    return pkg._pick_zoho_expense_account(accounts, "raw_materials") or (
+        non_system[0] if non_system else (active_all[0] if active_all else None)
+    )
 
 
 async def push_inventory_journal_to_zoho(
@@ -193,6 +200,10 @@ async def push_inventory_journal_to_zoho(
                 debit_acc = cogs_acc or var_acc
                 credit_acc = inv_asset
                 debit_tags = line_tags if direction == "attribute_to_customer" else {}
+            elif direction == "opening_balance_credit":
+                debit_acc = var_acc or cogs_acc
+                credit_acc = inv_asset
+                debit_tags = {}
             else:
                 debit_acc = inv_asset
                 credit_acc = var_acc or cogs_acc

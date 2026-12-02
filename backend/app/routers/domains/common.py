@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import sys
+import threading
+import time
 from typing import Any
 import uuid
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.auth import CurrentUser
+from app.services.parallel_reads import run_parallel
 
 
 def _pkg() -> Any:
@@ -17,33 +20,155 @@ def _pkg() -> Any:
     return sys.modules[__package__]
 
 
-def _resolve_actor_access(sb: Any, user: CurrentUser) -> tuple[str | None, str, bool]:
-    """Map authenticated CurrentUser to (people.id, full_name, can_login_munim)."""
+_ACTOR_CACHE_LOCK = threading.Lock()
+_ACTOR_FLAGS_CACHE: dict[tuple[int, str, str], tuple[float, tuple[str | None, str, bool, bool, bool]]] = {}
+_ACTOR_FLAGS_TTL_SEC = 30.0
+
+_LOOKUPS_CACHE_LOCK = threading.Lock()
+_LOOKUPS_CACHE: dict[int, tuple[float, dict[str, list[dict[str, Any]]]]] = {}
+_LOOKUPS_TTL_SEC = 300.0
+
+MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_AUDIO_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_ATTENDANCE_UPLOAD_FILES = 4
+
+
+async def read_upload_limited(
+    upload: UploadFile,
+    *,
+    max_bytes: int,
+    label: str = "File",
+) -> bytes:
+    """Read an UploadFile in 256 KB chunks, aborting early with HTTP 413 if over max_bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 256 * 1024
+    while True:
+        chunk = await upload.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            mb = max_bytes / (1024 * 1024)
+            limit_str = f"{mb:g}"
+            raise HTTPException(
+                status_code=413,
+                detail=f"{label} exceeds the {limit_str} MB upload limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def invalidate_actor_flags_cache() -> None:
+    """Clear short-TTL actor-flags cache after roster/permission mutations."""
+    with _ACTOR_CACHE_LOCK:
+        _ACTOR_FLAGS_CACHE.clear()
+
+
+def clear_domain_caches() -> None:
+    """Clear all domain router in-memory caches (intended for tests)."""
+    invalidate_actor_flags_cache()
+    with _LOOKUPS_CACHE_LOCK:
+        _LOOKUPS_CACHE.clear()
+
+
+def get_cached_production_lookups(sb: Any) -> dict[str, list[dict[str, Any]]]:
+    """Load the 5 static lookup tables in parallel with a 5-min TTL cache (bypassed on FakeSupabase)."""
+    use_cache = not hasattr(sb, "store")
+    sb_key = id(sb)
+    now = time.time()
+    if use_cache:
+        with _LOOKUPS_CACHE_LOCK:
+            cached = _LOOKUPS_CACHE.get(sb_key)
+            if cached and now < cached[0]:
+                return cached[1]
+
+    lookups = run_parallel(
+        {
+            "pipeline_stages": lambda: (
+                sb.table("project_pipeline_stages").select("*").order("sort_order").execute().data or []
+            ),
+            "material_stages": lambda: (
+                sb.table("material_track_stages").select("*").order("sort_order").execute().data or []
+            ),
+            "payment_stages": lambda: (
+                sb.table("payment_track_stages").select("*").order("sort_order").execute().data or []
+            ),
+            "item_stages": lambda: (
+                sb.table("workshop_stages").select("*").order("sort_order").execute().data or []
+            ),
+            "material_categories": lambda: (
+                sb.table("material_categories").select("*").order("sort_order").execute().data or []
+            ),
+        }
+    )
+    if use_cache:
+        with _LOOKUPS_CACHE_LOCK:
+            _LOOKUPS_CACHE[sb_key] = (time.time() + _LOOKUPS_TTL_SEC, lookups)
+    return lookups
+
+
+def _resolve_actor_flags(
+    sb: Any, user: CurrentUser
+) -> tuple[str | None, str, bool, bool, bool]:
+    """Map authenticated CurrentUser to (people.id, full_name, can_prod, can_munim, can_attendance)."""
+    use_cache = not hasattr(sb, "store")
+    cache_key = (id(sb), user.auth_type, user.identifier.strip().lower())
+    now = time.time()
+    if use_cache:
+        with _ACTOR_CACHE_LOCK:
+            cached = _ACTOR_FLAGS_CACHE.get(cache_key)
+            if cached and now < cached[0]:
+                return cached[1]
+
+    select_cols = "id,full_name,can_login_prod,can_login_munim,can_login_attendance"
+    rows: list[dict[str, Any]] = []
     if user.auth_type == "telegram" and user.identifier.isdigit():
         rows = (
             sb.table("people")
-            .select("id,full_name,can_login_munim")
+            .select(select_cols)
             .eq("telegram_user_id", int(user.identifier))
             .limit(1)
             .execute()
             .data
             or []
         )
-        if rows:
-            return str(rows[0]["id"]), str(rows[0]["full_name"]), rows[0].get("can_login_munim") is not False
     else:
         rows = (
             sb.table("people")
-            .select("id,full_name,can_login_munim")
+            .select(select_cols)
             .ilike("email", user.identifier)
             .limit(1)
             .execute()
             .data
             or []
         )
-        if rows:
-            return str(rows[0]["id"]), str(rows[0]["full_name"]), rows[0].get("can_login_munim") is not False
-    return None, user.display_name, False
+    if rows:
+        row = rows[0]
+        can_munim = row.get("can_login_munim") is not False
+        can_prod = (row.get("can_login_prod") is not False) or can_munim
+        can_attendance = bool(row.get("can_login_attendance") is True or can_munim)
+        result: tuple[str | None, str, bool, bool, bool] = (
+            str(row["id"]),
+            str(row["full_name"]),
+            can_prod,
+            can_munim,
+            can_attendance,
+        )
+    else:
+        result = (None, user.display_name, True, False, False)
+
+    if use_cache:
+        with _ACTOR_CACHE_LOCK:
+            _ACTOR_FLAGS_CACHE[cache_key] = (time.time() + _ACTOR_FLAGS_TTL_SEC, result)
+    return result
+
+
+def _resolve_actor_access(sb: Any, user: CurrentUser) -> tuple[str | None, str, bool]:
+    """Map authenticated CurrentUser to (people.id, full_name, can_login_munim)."""
+    actor_id, actor_name, _, can_munim, _ = _resolve_actor_flags(sb, user)
+    return actor_id, actor_name, can_munim
 
 
 def _filter_needs_info_rows(
@@ -58,8 +183,8 @@ def _filter_needs_info_rows(
 def _enforce_goal_munim_rbac(
     sb: Any, user: CurrentUser, goal_id: str
 ) -> tuple[str | None, str, bool]:
-    """Block Production-only operators from reading or acting on Munim finance goals."""
-    actor_id, actor_name, can_munim = _resolve_actor_access(sb, user)
+    """Block attendance-only clerks completely and Production-only operators from Munim finance goals."""
+    actor_id, actor_name, can_munim = _require_prod_access(sb, user)
     if not can_munim:
         rows = (
             sb.table("agent_goals")
@@ -82,6 +207,28 @@ def _resolve_actor_person(sb: Any, user: CurrentUser) -> tuple[str | None, str]:
     """Map authenticated CurrentUser (email or telegram_user_id) to canonical people.id."""
     actor_id, actor_name, _ = _resolve_actor_access(sb, user)
     return actor_id, actor_name
+
+
+def _require_prod_access(sb: Any, user: CurrentUser) -> tuple[str | None, str, bool]:
+    """Reject attendance-only clerks or operators with Production access disabled."""
+    actor_id, actor_name, can_prod, can_munim, _ = _resolve_actor_flags(sb, user)
+    if not can_prod and not can_munim:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Production portal access is disabled for your account.",
+        )
+    return actor_id, actor_name, can_munim
+
+
+def _require_attendance_access(sb: Any, user: CurrentUser) -> tuple[str | None, str, bool]:
+    """Allow attendance clerks (can_login_attendance=True) or Munim/Owner accounts."""
+    actor_id, actor_name, _, can_munim, can_attendance = _resolve_actor_flags(sb, user)
+    if not can_attendance and not can_munim:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Attendance portal access is disabled for your account.",
+        )
+    return actor_id, actor_name, can_munim
 
 
 def _require_munim_access(sb: Any, user: CurrentUser) -> tuple[str | None, str]:
@@ -184,6 +331,7 @@ class BulkMaterialStatusRequest(BaseModel):
 
 class PersonCreateRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=120)
+    hindi_name: str | None = None
     person_type: str = "salaried_karigar"
     role_tags: list[str] = Field(default_factory=list)
     aliases: list[str] = Field(default_factory=list)
@@ -191,18 +339,29 @@ class PersonCreateRequest(BaseModel):
     email: str | None = None
     telegram_user_id: int | None = None
     phone: str | None = None
+    monthly_salary_inr: float | None = Field(default=None, ge=0)
+    can_login_prod: bool | None = None
+    can_login_munim: bool | None = None
+    can_login_attendance: bool | None = None
+    track_attendance: bool | None = None
     is_default_purchase: bool = False
     is_default_qc: bool = False
 
 
 class PersonPatchRequest(BaseModel):
     full_name: str | None = None
+    hindi_name: str | None = None
     person_type: str | None = None
     role_tags: list[str] | None = None
     aliases: list[str] | None = None
     payout_aliases: list[str] | None = None
     email: str | None = None
     phone: str | None = None
+    monthly_salary_inr: float | None = Field(default=None, ge=0)
+    can_login_prod: bool | None = None
+    can_login_munim: bool | None = None
+    can_login_attendance: bool | None = None
+    track_attendance: bool | None = None
     is_active: bool | None = None
 
 

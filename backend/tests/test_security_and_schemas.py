@@ -111,10 +111,12 @@ async def test_zoho_request_retries_once_on_401():
 def test_gemini_response_schemas_accepted_by_google_genai():
     from google.genai import Client, _transformers as t
     from app.services.agent_tools import INTERACTION_TOOLS_SCHEMA
+    from app.services.attendance_ocr import RegisterPageExtraction
 
     dummy_client = Client(api_key="test-key")._api_client
     t.t_schema(dummy_client, SupplierBillExtraction)
-    assert len(INTERACTION_TOOLS_SCHEMA) == 15
+    t.t_schema(dummy_client, RegisterPageExtraction)
+    assert len(INTERACTION_TOOLS_SCHEMA) == 16
     for tool in INTERACTION_TOOLS_SCHEMA:
         t.t_schema(dummy_client, tool["parameters"])
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -40,6 +41,15 @@ def goal_item_dedup_key(it: Any, slots: dict[str, Any] | None = None) -> str:
         return f"new_lead:{who}"
     if op in ("pipeline_stage_move", "material_stage_move", "update_order_details") and _v("project_id"):
         return f"{op}:{_v('project_id')}:{_v('to_stage') or ''}"
+    if op == "site_labor_allocation":
+        return f"site_labor_allocation:{_v('project_id') or ''}:{_v('txn_date') or ''}"
+    if op == "inventory_load":
+        lines_raw = str(_v("inventory_lines_json") or "")
+        lines_digest = hashlib.sha1(lines_raw.encode("utf-8")).hexdigest()[:8] if lines_raw else ""
+        mode_s = str(_v("settlement_mode") or "").strip().lower()
+        inv_s = str(_v("invoice_no") or "").strip().lower()
+        who = str(_v("party_name") or "").strip().lower()
+        return f"inventory_load:{mode_s}:{who}:{inv_s}:{lines_digest}"
     if op in _FIN_FAMILY:
         who = str(_v("party_name") or "").strip().lower()
         amt = _v("amount_inr")
@@ -290,7 +300,11 @@ async def enrich_candidate_entities(
                 cand.party_name = "Loan Principal" if item_cat == "loan_principal" else "Loan Interest"
             return
 
-    if op in ("expense", "vendor_payment", "supplier_draft_bill", "inventory_load") and cand.party_name:
+    if op == "inventory_load" and str(getattr(cand, "settlement_mode", "") or "").lower() == "opening_balance":
+        cand.vendor_id = None
+        cand.zoho_contact_id = None
+        cand.is_new_payee = False
+    elif op in ("expense", "vendor_payment", "supplier_draft_bill", "inventory_load") and cand.party_name:
         m = await zoho.match_existing_payee(sb, cand.party_name)
         if m.get("status") == "matched":
             cand.party_name = m["canonical_name"]

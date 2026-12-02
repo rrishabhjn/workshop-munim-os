@@ -1,3 +1,4 @@
+import asyncio
 from datetime import date, datetime, timedelta
 import hmac
 from typing import Any
@@ -20,18 +21,8 @@ def _verify_cron_secret(header_val: str | None, expected: str) -> None:
         )
 
 
-@router.post("/morning-brief")
-async def morning_brief(
-    x_cron_secret: str | None = Header(default=None),
-    settings: Settings = Depends(get_settings),
-) -> dict[str, Any]:
-    """08:30 IST Anti-Spam Daily Brief for Production + Munim (including Needs Info footer)."""
-    _verify_cron_secret(x_cron_secret, settings.cron_auth_secret)
-    sb = get_supabase_admin()
-
-    today = datetime.now(IST).date()
+def _collect_morning_brief_snapshot(sb: Any, today: date) -> tuple[list, list, list, list, int, list, list]:
     three_days = (today + timedelta(days=3)).isoformat()
-
     upcoming_projects = (
         sb.table("projects")
         .select("project_code,customer_name,promised_delivery_date,pipeline_stage")
@@ -46,10 +37,6 @@ async def morning_brief(
     wdw = step_executors.enrich_whos_doing_what_rows(
         sb, sb.table("v_whos_doing_what").select("*").execute().data or []
     )
-    stale_items = [w for w in wdw if int(w.get("days_in_stage") or 0) >= 3]
-    ansh_pending = [w for w in wdw if w.get("work_kind") == "material_track"]
-    packed_gate = [w for w in wdw if w.get("stage_code") == "packed_ready"]
-
     inv_items = (
         sb.table("inventory_items")
         .select("name,on_hand_qty,min_stock_qty")
@@ -73,13 +60,14 @@ async def morning_brief(
         or []
     )
     rate_pending_cnt = sum(1 for m in rate_pending_rows if not m.get("is_undone"))
-    inv_line = (
-        f"\n• *Inventory Radar:* {len(low_stock_names)} low stock, {rate_pending_cnt} rate pending"
-        if (low_stock_names or rate_pending_cnt)
-        else ""
+    needs_info = (
+        sb.table("v_needs_info_queue")
+        .select("goal_id,summary_title,status,domain_scope")
+        .limit(10)
+        .execute()
+        .data
+        or []
     )
-
-    needs_info = sb.table("v_needs_info_queue").select("goal_id,summary_title,status,domain_scope").limit(10).execute().data or []
     pnl_rows = (
         sb.table("v_project_pnl")
         .select("customer_name,balance_pending")
@@ -91,6 +79,35 @@ async def morning_brief(
         .execute()
         .data
         or []
+    )
+    return upcoming_projects, wdw, low_stock_names, rate_pending_cnt, needs_info, pnl_rows
+
+
+@router.post("/morning-brief")
+async def morning_brief(
+    x_cron_secret: str | None = Header(default=None),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """08:30 IST Anti-Spam Daily Brief for Production + Munim (including Needs Info footer)."""
+    _verify_cron_secret(x_cron_secret, settings.cron_auth_secret)
+    sb = get_supabase_admin()
+
+    today = datetime.now(IST).date()
+    (
+        upcoming_projects,
+        wdw,
+        low_stock_names,
+        rate_pending_cnt,
+        needs_info,
+        pnl_rows,
+    ) = await asyncio.to_thread(_collect_morning_brief_snapshot, sb, today)
+    stale_items = [w for w in wdw if int(w.get("days_in_stage") or 0) >= 3]
+    ansh_pending = [w for w in wdw if w.get("work_kind") == "material_track"]
+    packed_gate = [w for w in wdw if w.get("stage_code") == "packed_ready"]
+    inv_line = (
+        f"\n• *Inventory Radar:* {len(low_stock_names)} low stock, {rate_pending_cnt} rate pending"
+        if (low_stock_names or rate_pending_cnt)
+        else ""
     )
 
     due_summary = (
@@ -166,6 +183,14 @@ async def morning_brief(
     return {"ok": True, "sent_targets": sent_targets}
 
 
+def _run_nightly_sheets_and_cleanup(sb: Any) -> dict[str, Any]:
+    sheet_res = sheets_backup.export_readonly_sheet_snapshot(sb)
+    cutoff = (date.today() - timedelta(days=30)).isoformat()
+    sb.table("telegram_webhook_dedup").delete().lt("received_at", f"{cutoff}T00:00:00Z").execute()
+    sb.table("telegram_inbox_buffer").delete().in_("status", ["processed", "ignored", "failed"]).lt("created_at", f"{cutoff}T00:00:00Z").execute()
+    return sheet_res
+
+
 @router.post("/nightly-sync")
 async def nightly_sync(
     x_cron_secret: str | None = Header(default=None),
@@ -176,10 +201,7 @@ async def nightly_sync(
     sb = get_supabase_admin()
     pulse_res = await zoho.sync_owner_pulse_snapshot(sb)
     prj_sync_res = await zoho.sync_project_financial_caches(sb)
-    sheet_res = sheets_backup.export_readonly_sheet_snapshot(sb)
-    cutoff = (date.today() - timedelta(days=30)).isoformat()
-    sb.table("telegram_webhook_dedup").delete().lt("received_at", f"{cutoff}T00:00:00Z").execute()
-    sb.table("telegram_inbox_buffer").delete().in_("status", ["processed", "ignored", "failed"]).lt("created_at", f"{cutoff}T00:00:00Z").execute()
+    sheet_res = await asyncio.to_thread(_run_nightly_sheets_and_cleanup, sb)
     return {
         "ok": True,
         "zoho_pulse": pulse_res,

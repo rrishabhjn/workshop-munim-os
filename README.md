@@ -220,6 +220,8 @@ See [`docs/PROVISIONING.md`](docs/PROVISIONING.md) for Secret Manager bindings, 
 
 | Doc | What's inside |
 | :--- | :--- |
+| [`docs/ENGINEERING_DESIGN.md`](docs/ENGINEERING_DESIGN.md) | Whole-repo architecture principles, boundaries, known gaps & enforcement map |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Local dev setup, feature placement map, coding rules & deployment steps |
 | [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) | End-to-end product & technical design |
 | [`docs/INVENTORY_MODULE.md`](docs/INVENTORY_MODULE.md) | Inventory & procurement spec |
 | [`docs/PROVISIONING.md`](docs/PROVISIONING.md) | GCP, Supabase, Zoho & Telegram setup |

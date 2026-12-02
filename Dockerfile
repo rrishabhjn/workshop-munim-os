@@ -2,7 +2,7 @@
 FROM node:22-alpine AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
-RUN npm install
+RUN npm ci
 COPY frontend/ ./
 ARG VITE_SUPABASE_URL=""
 ARG VITE_SUPABASE_PUBLISHABLE_KEY=""
@@ -21,8 +21,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
 
-COPY backend/app ./backend/app
-COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser
 
+COPY --chown=appuser:appuser backend/app ./backend/app
+COPY --chown=appuser:appuser --from=frontend-builder /app/frontend/dist ./frontend/dist
+
+USER appuser
 WORKDIR /app/backend
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --timeout-graceful-shutdown 15"]

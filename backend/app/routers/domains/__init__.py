@@ -23,6 +23,16 @@ from .agent import (
     router as agent_router,
     undo_agent_goal,
 )
+from .attendance import (
+    commit_attendance_upload,
+    create_attendance_worker,
+    get_attendance_month_view,
+    get_attendance_upload_draft,
+    mark_today_attendance_batch,
+    router as attendance_router,
+    update_single_attendance_cell,
+    upload_register_photos,
+)
 from .common import (
     BulkMaterialStatusRequest,
     CustomerCreateRequest,
@@ -42,8 +52,11 @@ from .common import (
     UndoEventsRequest,
     VendorCreateRequest,
     VendorPatchRequest,
+    _require_attendance_access,
     _require_munim_access,
+    _require_prod_access,
     _resolve_actor_access,
+    _resolve_actor_flags,
     _resolve_actor_person,
     _validate_goal_id_or_400,
 )
@@ -62,6 +75,7 @@ from .munim import (
     add_customer_to_directory,
     add_person_to_roster,
     add_vendor_to_directory,
+    get_current_actor_profile,
     get_media_signed_url,
     get_munim_ledger,
     get_munim_overview,
@@ -71,6 +85,14 @@ from .munim import (
     router as munim_router,
     search_archive,
     trigger_zoho_pulse_sync,
+)
+from .site_labor import (
+    get_munim_site_labor_overview,
+    post_munim_site_labor,
+    router as site_labor_router,
+    tag_attendance_days_to_site,
+    toggle_attendance_month_lock,
+    void_munim_site_labor,
 )
 from .production import (
     add_item_raw_material,
@@ -95,6 +117,8 @@ from .production import (
 router = APIRouter(prefix="/api", tags=["domains"])
 router.include_router(production_router)
 router.include_router(munim_router)
+router.include_router(site_labor_router)
+router.include_router(attendance_router)
 router.include_router(inventory_router)
 router.include_router(agent_router)
 
@@ -117,8 +141,11 @@ __all__ = [
     "UndoEventsRequest",
     "VendorCreateRequest",
     "VendorPatchRequest",
+    "_require_attendance_access",
     "_require_munim_access",
+    "_require_prod_access",
     "_resolve_actor_access",
+    "_resolve_actor_flags",
     "_resolve_actor_person",
     "_validate_goal_id_or_400",
     "add_customer_to_directory",
@@ -131,7 +158,9 @@ __all__ = [
     "attribute_stock_to_order",
     "bulk_update_order_materials_status",
     "choose_agent_goal_option",
+    "commit_attendance_upload",
     "confirm_agent_goal",
+    "create_attendance_worker",
     "create_inventory_sku",
     "create_order_flat_item",
     "create_production_order",
@@ -140,15 +169,20 @@ __all__ = [
     "edit_agent_goal",
     "enter_rate_on_pending_movement",
     "execute_web_agent_turn",
+    "get_attendance_month_view",
+    "get_attendance_upload_draft",
+    "get_current_actor_profile",
     "get_inventory_overview",
     "get_media_signed_url",
     "get_munim_ledger",
     "get_munim_overview",
+    "get_munim_site_labor_overview",
     "get_order_timeline",
     "get_production_overview",
     "get_supabase_admin",
     "list_needs_info_queue",
     "load_inventory_batch",
+    "mark_today_attendance_batch",
     "move_order_material_stage",
     "move_order_pipeline_stage",
     "park_agent_goal_for_clerk",
@@ -158,15 +192,21 @@ __all__ = [
     "patch_person_in_roster",
     "patch_production_order",
     "patch_vendor_in_directory",
+    "post_munim_site_labor",
     "reply_to_agent_goal",
     "router",
     "search_archive",
     "step_executors",
     "storage",
+    "tag_attendance_days_to_site",
+    "toggle_attendance_month_lock",
     "trigger_zoho_pulse_sync",
     "undo_agent_goal",
     "undo_inventory_ledger_movement",
     "undo_production_events",
     "update_order_flat_item",
+    "update_single_attendance_cell",
+    "upload_register_photos",
+    "void_munim_site_labor",
     "zoho",
 ]

@@ -6,10 +6,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.services.goal_primitives import IST
+from app.services.parallel_reads import run_parallel
 from app.services.step_executors.inventory_matching import (
     match_inventory_sku,
     normalize_inventory_unit,
 )
+from app.services.step_executors.inventory_opening import compute_opening_pending_summary
 from app.services.step_executors.materials import infer_material_category
 
 
@@ -28,8 +30,21 @@ def _is_same_day_ist(created_at_raw: Any) -> bool:
 
 def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
     """Build complete data payload for /api/inventory/overview (flat tables, KPIs & To Buy)."""
-    raw_items = sb.table("inventory_items").select("*").eq("is_active", True).order("name").execute().data or []
-    categories = sb.table("material_categories").select("*").order("sort_order").execute().data or []
+    wave = run_parallel(
+        {
+            "raw_items": lambda: sb.table("inventory_items").select("*").eq("is_active", True).order("name").execute().data or [],
+            "categories": lambda: sb.table("material_categories").select("*").order("sort_order").execute().data or [],
+            "projects": lambda: sb.table("projects").select("id,project_code,customer_name,project_type,status").execute().data or [],
+            "order_items": lambda: sb.table("project_items").select("id,project_id,item_name").execute().data or [],
+            "all_mats": lambda: sb.table("item_materials").select("*").execute().data or [],
+            "vendors": lambda: sb.table("vendors").select("id,canonical_name,vendor_kind").eq("is_active", True).execute().data or [],
+            "accounts": lambda: sb.table("payment_accounts").select("id,code,display_name,account_kind").eq("is_active", True).execute().data or [],
+            "raw_movs": lambda: sb.table("inventory_movements").select("*").order("created_at", desc=True).limit(120).execute().data or [],
+            "opening_rows": lambda: sb.table("inventory_movements").select("*").eq("zoho_sync_status", "opening_pending").order("created_at", desc=False).execute().data or [],
+        }
+    )
+    raw_items = wave["raw_items"]
+    categories = wave["categories"]
     cat_labels = {c["code"]: c["label"] for c in categories}
 
     enriched_items: list[dict[str, Any]] = []
@@ -56,23 +71,17 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
         if is_low:
             low_stock_skus.append(row)
 
+    all_projects = wave["projects"]
     active_orders = [
         p
-        for p in (
-            sb.table("projects")
-            .select("id,project_code,customer_name,project_type,status")
-            .eq("status", "active")
-            .execute()
-            .data
-            or []
-        )
-        if p.get("project_type") != "general_stock"
+        for p in all_projects
+        if p.get("status") == "active" and p.get("project_type") != "general_stock"
     ]
     orders_map = {o["id"]: o for o in active_orders}
-    order_items = sb.table("project_items").select("id,project_id,item_name").execute().data or []
+    order_items = wave["order_items"]
     item_names = {oi["id"]: oi["item_name"] for oi in order_items}
 
-    all_mats = sb.table("item_materials").select("*").execute().data or []
+    all_mats = wave["all_mats"]
     to_buy_map: dict[tuple[str, str, str], dict[str, Any]] = {}
     for m in all_mats:
         st = m.get("status")
@@ -152,21 +161,21 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
             "order_lines": [],
         })
 
-    vendors = {
-        v["id"]: v
-        for v in (sb.table("vendors").select("id,canonical_name,vendor_kind").eq("is_active", True).execute().data or [])
-    }
-    accounts = {
-        a["id"]: a
-        for a in (
-            sb.table("payment_accounts").select("id,code,display_name,account_kind").eq("is_active", True).execute().data or []
-        )
-    }
-    all_orders_map = {
-        p["id"]: p for p in (sb.table("projects").select("id,project_code,customer_name").execute().data or [])
+    vendors = {v["id"]: v for v in wave["vendors"]}
+    accounts = {a["id"]: a for a in wave["accounts"]}
+    all_orders_map = {p["id"]: p for p in all_projects}
+
+    opening_summary = compute_opening_pending_summary(sb, raw_rows=wave["opening_rows"])
+    opening_payload = {
+        "movement_count": opening_summary["movement_count"],
+        "batch_count": opening_summary["batch_count"],
+        "gross_loaded_inr": opening_summary["gross_loaded_inr"],
+        "adjustments_inr": opening_summary["adjustments_inr"],
+        "net_opening_value_inr": opening_summary["net_opening_value_inr"],
+        "sku_breakdown": opening_summary["sku_breakdown"],
     }
 
-    raw_movs = sb.table("inventory_movements").select("*").order("created_at", desc=True).limit(120).execute().data or []
+    raw_movs = wave["raw_movs"]
     movements: list[dict[str, Any]] = []
     rate_pending_count = 0
     for mv in raw_movs:
@@ -176,6 +185,16 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
         prj = all_orders_map.get(mv.get("project_id"))
         vend = vendors.get(mv.get("vendor_id"))
         acc = accounts.get(mv.get("payment_account_id"))
+        meta = mv.get("metadata") or {}
+        is_consolidated_opening = (
+            mv.get("settlement_mode") == "opening_balance"
+            and mv.get("zoho_sync_status") in ("synced", "stubbed")
+        )
+        can_undo = (
+            not mv.get("is_undone")
+            and not is_consolidated_opening
+            and (mv.get("zoho_sync_status") == "opening_pending" or _is_same_day_ist(mv.get("created_at")))
+        )
         movements.append({
             **mv,
             "category_label": cat_labels.get(mv.get("category"), mv.get("category") or "Ply / Wood"),
@@ -183,18 +202,24 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
             "customer_name": prj.get("customer_name") if prj else None,
             "vendor_name": vend.get("canonical_name") if vend else None,
             "account_name": acc.get("display_name") if acc else None,
-            "can_undo": (not mv.get("is_undone")) and _is_same_day_ist(mv.get("created_at")),
+            "opening_supplier_name": meta.get("opening_supplier_name"),
+            "opening_invoice_date": meta.get("opening_invoice_date"),
+            "can_undo": can_undo,
         })
 
     return {
         "items": enriched_items,
         "to_buy": to_buy_rows,
         "movements": movements,
+        "opening_balance": opening_payload,
         "kpis": {
             "total_stock_value_inr": total_val,
             "sku_count": len(enriched_items),
             "low_stock_count": len(low_stock_skus),
             "rate_pending_count": rate_pending_count,
+            "opening_pending_count": opening_payload["batch_count"],
+            "opening_pending_movement_count": opening_payload["movement_count"],
+            "opening_pending_value_inr": opening_payload["net_opening_value_inr"],
         },
         "categories": categories,
         "active_orders": [
