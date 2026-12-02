@@ -54,6 +54,7 @@ export default function MunimPortal({ munimData, onRefresh }) {
     account = ledgerAccount,
     q = ledgerAppliedSearch,
     entryType = ledgerType,
+    force = false,
   } = {}) {
     setLedgerLoading(true);
     setLedgerError("");
@@ -62,6 +63,7 @@ export default function MunimPortal({ munimData, onRefresh }) {
       if (account) qs.set("account", account);
       if (q && q.trim()) qs.set("q", q.trim());
       if (entryType) qs.set("entry_type", entryType);
+      if (force) qs.set("force", "1");
       const res = await apiFetch(`/api/munim/ledger?${qs.toString()}`);
       setLedgerRows(res?.transactions || []);
     } catch (err) {

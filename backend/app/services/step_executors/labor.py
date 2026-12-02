@@ -345,7 +345,7 @@ async def execute_site_labor_batch(
         )
         if not z_res.get("ok"):
             if created_allocs:
-                await zoho.best_effort_sync_after_mutation(sb)
+                zoho.invalidate_zoho_ledger_cache()
             return z_res
 
         alloc_id = str(uuid.uuid4())
@@ -399,7 +399,7 @@ async def execute_site_labor_batch(
         if p_ln["exceeds_30_days"]:
             warnings.append(f"⚠️ {p_ln['person_name']} now has {p_ln['projected_month_days']:g} site days in {month_ym} (>30).")
 
-    await zoho.best_effort_sync_after_mutation(sb)
+    zoho.invalidate_zoho_ledger_cache()
 
     worker_bits = ", ".join(
         f"*{a_ln['person_name']}* ({a_ln['days']:g}d"
@@ -471,5 +471,5 @@ async def void_labor_allocation(
             sb.table("worker_attendance").update({"attributed_allocation_id": None, "updated_at": now_iso}).in_("id", [r["id"] for r in linked]).execute()
 
     _adjust_project_cost_cache(sb, cur.get("project_id"), -float(cur.get("total_inr") or 0.0))
-    await zoho.best_effort_sync_after_mutation(sb)
+    zoho.invalidate_zoho_ledger_cache()
     return {"ok": True, "allocation_id": allocation_id, "receipt": f"↩️ Voided Site Labor Journal ({format_inr(float(cur.get('total_inr') or 0))})."}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -154,35 +155,49 @@ async def ensure_project_zoho_bridge(
     if not tag_option_id:
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                if not tag_id:
-                    tags_resp = await pkg._zoho_request(client, "GET", "/reportingtags")
-                    if tags_resp.is_success:
-                        tags_json = tags_resp.json()
-                        all_tags = tags_json.get("reporting_tags") or tags_json.get("tags") or []
-                        project_tag = next(
-                            (
-                                t
-                                for t in all_tags
-                                if t.get("is_active", True)
-                                and "project" in (t.get("tag_name") or "").lower()
-                            ),
-                            None,
-                        )
-                        if project_tag and project_tag.get("tag_id"):
-                            tag_id = str(project_tag["tag_id"])
+                req_id = id(pkg._zoho_request)
+                org_id = str(getattr(settings, "zoho_org_id", "") or "")
+                ck = (org_id, str(tag_id or ""), req_id)
+                cached_tag = pkg._REPORTING_TAG_CACHE.get(ck)
+                now_mono = time.monotonic()
+                opts: list[dict[str, Any]] = []
+                if cached_tag and now_mono < cached_tag[0]:
+                    tag_id = tag_id or cached_tag[1]
+                    opts = list(cached_tag[2])
+                else:
+                    if not tag_id:
+                        tags_resp = await pkg._zoho_request(client, "GET", "/reportingtags")
+                        if tags_resp.is_success:
+                            tags_json = tags_resp.json()
+                            all_tags = tags_json.get("reporting_tags") or tags_json.get("tags") or []
+                            project_tag = next(
+                                (
+                                    t
+                                    for t in all_tags
+                                    if t.get("is_active", True)
+                                    and "project" in (t.get("tag_name") or "").lower()
+                                ),
+                                None,
+                            )
+                            if project_tag and project_tag.get("tag_id"):
+                                tag_id = str(project_tag["tag_id"])
+
+                    if tag_id:
+                        tag_resp = await pkg._zoho_request(client, "GET", f"/reportingtags/{tag_id}")
+                        if tag_resp.is_success:
+                            tag_json = tag_resp.json()
+                            tag_obj = tag_json.get("reporting_tag") or tag_json.get("tag") or tag_json
+                            opts = list(tag_obj.get("tag_options") or tag_json.get("tag_options") or [])
+                        if not opts:
+                            opts_resp = await pkg._zoho_request(client, "GET", f"/reportingtags/{tag_id}/options/all")
+                            if opts_resp.is_success:
+                                opts = list(opts_resp.json().get("tag_options") or [])
+                        if opts:
+                            exp_ts = time.monotonic() + 1800.0
+                            pkg._REPORTING_TAG_CACHE[(org_id, "", req_id)] = (exp_ts, tag_id, list(opts))
+                            pkg._REPORTING_TAG_CACHE[(org_id, str(tag_id), req_id)] = (exp_ts, tag_id, list(opts))
 
                 if tag_id:
-                    tag_resp = await pkg._zoho_request(client, "GET", f"/reportingtags/{tag_id}")
-                    opts: list[dict[str, Any]] = []
-                    if tag_resp.is_success:
-                        tag_json = tag_resp.json()
-                        tag_obj = tag_json.get("reporting_tag") or tag_json.get("tag") or tag_json
-                        opts = list(tag_obj.get("tag_options") or tag_json.get("tag_options") or [])
-                    if not opts:
-                        opts_resp = await pkg._zoho_request(client, "GET", f"/reportingtags/{tag_id}/options/all")
-                        if opts_resp.is_success:
-                            opts = list(opts_resp.json().get("tag_options") or [])
-
                     existing_opt = next(
                         (
                             o
@@ -217,6 +232,7 @@ async def ensure_project_zoho_bridge(
                                 json_body={"tag_options": merged_opts},
                             )
                         if add_resp.is_success:
+                            pkg._REPORTING_TAG_CACHE.clear()
                             add_json = add_resp.json()
                             created_opt = add_json.get("tag_option")
                             if not created_opt:

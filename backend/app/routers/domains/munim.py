@@ -83,6 +83,7 @@ async def get_munim_ledger(
     entry_type: str = Query(default=""),
     date_from: str = Query(default=""),
     date_to: str = Query(default=""),
+    force: bool = Query(default=False),
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     pkg = _pkg()
@@ -96,19 +97,21 @@ async def get_munim_ledger(
         entry_type=entry_type,
         date_from=date_from,
         date_to=date_to,
+        force_refresh=force,
     )
     return {"transactions": rows, "zoho_enabled": pkg.zoho.get_settings().zoho_enabled}
 
 
 @router.post("/munim/sync-zoho")
 async def trigger_zoho_pulse_sync(
+    force: bool = Query(default=False),
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
     await asyncio.to_thread(_require_munim_access, sb, user)
     pulse = await pkg.zoho.sync_owner_pulse_snapshot(sb)
-    project_caches = await pkg.zoho.sync_project_financial_caches(sb)
+    project_caches = await pkg.zoho.sync_project_financial_caches(sb, force=force)
     return {**pulse, "project_caches": project_caches}
 
 

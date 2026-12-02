@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -173,18 +174,25 @@ def _upsert_entity_alias(
 
 
 async def search_zoho_contacts(name: str, contact_type: str) -> list[dict[str, Any]]:
-    """Search Zoho Books contacts by name; return exact match alone if one exists, else up to 5."""
+    """Search Zoho Books contacts by name; cache non-empty hits 10m and return exact or up to 5."""
     pkg = _pkg()
     settings = pkg.get_settings()
-    if not settings.zoho_enabled or not name.strip():
+    clean_name = name.strip()
+    if not settings.zoho_enabled or not clean_name:
         return []
+    ctype_low = contact_type.strip().lower()
+    cache_key = (str(settings.zoho_org_id or ""), ctype_low, clean_name.lower(), id(pkg._zoho_request))
+    cached = pkg._CONTACT_SEARCH_CACHE.get(cache_key)
+    now = time.monotonic()
+    if cached and now < cached[0]:
+        return list(cached[1])
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await pkg._zoho_request(
                 client,
                 "GET",
                 "/contacts",
-                params={"contact_name_contains": name.strip(), "contact_type": contact_type},
+                params={"contact_name_contains": clean_name, "contact_type": contact_type},
             )
             if not resp.is_success:
                 return []
@@ -193,16 +201,17 @@ async def search_zoho_contacts(name: str, contact_type: str) -> list[dict[str, A
         logger.warning("Zoho search_zoho_contacts failed: %s", exc)
         return []
 
-    target_lower = name.strip().lower()
-    suffixed_lower = f"{target_lower} ({contact_type.strip().lower()})"
+    target_lower = clean_name.lower()
+    suffixed_lower = f"{target_lower} ({ctype_low})"
     exact = [
         c
         for c in contacts
         if (c.get("contact_name") or "").strip().lower() in (target_lower, suffixed_lower)
     ]
-    if len(exact) == 1:
-        return exact
-    return contacts[:5]
+    result = exact if len(exact) == 1 else contacts[:5]
+    if result:
+        pkg._CONTACT_SEARCH_CACHE[cache_key] = (now + 600.0, list(result))
+    return result
 
 
 async def create_zoho_contact(
@@ -258,9 +267,11 @@ async def create_zoho_contact(
                         if lookup_resp.is_success:
                             for existing in lookup_resp.json().get("contacts", []):
                                 if (existing.get("contact_name") or "").strip().lower() == disambiguated_name.lower():
+                                    pkg._CONTACT_SEARCH_CACHE.clear()
                                     return {"ok": True, "contact": existing}
             if not resp.is_success:
                 return {"ok": False, "error": f"Zoho Contact error {resp.status_code}: {resp.text[:140]}"}
+            pkg._CONTACT_SEARCH_CACHE.clear()
             return {"ok": True, "contact": resp.json().get("contact", {})}
     except httpx.HTTPError as exc:
         logger.warning("Zoho create_zoho_contact failed: %s", exc)
@@ -493,6 +504,30 @@ def _core_name_tokens(raw: str | None) -> tuple[str, ...]:
     return tuple(t for t in tokens if len(t) > 1 and t not in ROLE_STOPWORDS)
 
 
+def _merge_zoho_hits(
+    pool: list[dict[str, Any]], z_hits: list[dict[str, Any]], extra_fn: Any
+) -> None:
+    for z in z_hits:
+        zid = str(z.get("contact_id") or "").strip()
+        zname = str(z.get("contact_name") or "").strip()
+        if not zname:
+            continue
+        existing = next(
+            (
+                it
+                for it in pool
+                if (zid and it["zoho_contact_id"] == zid)
+                or it["canonical_name"].lower() == zname.lower()
+            ),
+            None,
+        )
+        if existing:
+            if zid and not existing["zoho_contact_id"]:
+                existing["zoho_contact_id"] = zid
+            continue
+        pool.append({"canonical_name": zname, "zoho_contact_id": zid or None, "all_names": [zname], **extra_fn(zname)})
+
+
 async def match_existing_payee(sb: Any, raw_name: str | None) -> dict[str, Any]:
     """Read-only deterministic matcher across Supabase vendors, people, payout_aliases & Zoho Vendors."""
     raw = (raw_name or "").strip()
@@ -545,40 +580,6 @@ async def match_existing_payee(sb: Any, raw_name: str | None) -> dict[str, Any]:
                 }
             )
 
-    pkg = _pkg()
-    if pkg.get_settings().zoho_enabled and core_tokens:
-        z_hits = await pkg.search_zoho_contacts(" ".join(core_tokens), "vendor")
-        for z in z_hits:
-            zid = str(z.get("contact_id") or "").strip()
-            zname = str(z.get("contact_name") or "").strip()
-            if not zname:
-                continue
-            existing = next(
-                (
-                    it
-                    for it in pool
-                    if (zid and it["zoho_contact_id"] == zid)
-                    or it["canonical_name"].lower() == zname.lower()
-                ),
-                None,
-            )
-            if existing:
-                if zid and not existing["zoho_contact_id"]:
-                    existing["zoho_contact_id"] = zid
-                continue
-            pool.append(
-                {
-                    "canonical_name": zname,
-                    "vendor_id": None,
-                    "person_id": None,
-                    "zoho_contact_id": zid or None,
-                    "source": "zoho",
-                    "source_label": "Zoho Vendor",
-                    "all_names": [zname],
-                    "role_blob": zname.lower(),
-                }
-            )
-
     def _to_matched(it: dict[str, Any], role_hint: str | None = None) -> dict[str, Any]:
         via = raw if raw_low != it["canonical_name"].lower() and not role_hint else None
         return {
@@ -592,62 +593,68 @@ async def match_existing_payee(sb: Any, raw_name: str | None) -> dict[str, Any]:
             "role_hint": role_hint,
         }
 
-    exact_hits = [it for it in pool if any(n.lower() == raw_low for n in it["all_names"])]
-    if len(exact_hits) == 1:
-        return _to_matched(exact_hits[0])
-
-    candidates = exact_hits if len(exact_hits) >= 2 else []
     raw_roles = set(re.findall(r"[a-z0-9]+", raw_low)) & (ROLE_STOPWORDS - _HONORIFIC_STOPWORDS)
-    if not candidates and core_tokens:
-        for it in pool:
-            for nm in it["all_names"]:
-                c_toks = _core_name_tokens(nm)
-                if c_toks == core_tokens or (len(c_toks) >= len(core_tokens) and c_toks[: len(core_tokens)] == core_tokens):
-                    candidates.append(it)
-                    break
 
-    if len(candidates) > 1 and raw_roles:
-        narrowed = [it for it in candidates if any(rk in it["role_blob"] for rk in raw_roles)]
-        if narrowed:
-            candidates = narrowed
-
-    if len(candidates) == 1:
-        hint = ", ".join(sorted(raw_roles)).title() if raw_roles else None
-        return _to_matched(candidates[0], role_hint=hint)
-
-    if len(candidates) >= 2:
-        choices: list[dict[str, Any]] = []
-        for idx, it in enumerate(candidates[:3]):
-            patch_obj: dict[str, Any] = {
-                "party_name": it["canonical_name"],
-                "is_ambiguous": False,
-                "is_new_payee": False,
-            }
-            if it["zoho_contact_id"]:
-                patch_obj["zoho_contact_id"] = it["zoho_contact_id"]
-            if it["vendor_id"]:
-                patch_obj["vendor_id"] = it["vendor_id"]
-            if it["person_id"]:
-                patch_obj["person_id"] = it["person_id"]
+    def _eval_payee_pool(curr_pool: list[dict[str, Any]]) -> dict[str, Any] | None:
+        exact_hits = [it for it in curr_pool if any(n.lower() == raw_low for n in it["all_names"])]
+        if len(exact_hits) == 1:
+            return _to_matched(exact_hits[0])
+        candidates = exact_hits if len(exact_hits) >= 2 else []
+        if not candidates and core_tokens:
+            for it in curr_pool:
+                for nm in it["all_names"]:
+                    c_toks = _core_name_tokens(nm)
+                    if c_toks == core_tokens or (len(c_toks) >= len(core_tokens) and c_toks[: len(core_tokens)] == core_tokens):
+                        candidates.append(it)
+                        break
+        if len(candidates) > 1 and raw_roles:
+            narrowed = [it for it in candidates if any(rk in it["role_blob"] for rk in raw_roles)]
+            if narrowed:
+                candidates = narrowed
+        if len(candidates) == 1:
+            hint = ", ".join(sorted(raw_roles)).title() if raw_roles else None
+            return _to_matched(candidates[0], role_hint=hint)
+        if len(candidates) >= 2:
+            choices: list[dict[str, Any]] = []
+            for idx, it in enumerate(candidates[:3]):
+                patch_obj: dict[str, Any] = {"party_name": it["canonical_name"], "is_ambiguous": False, "is_new_payee": False}
+                for fk in ("zoho_contact_id", "vendor_id", "person_id"):
+                    if it[fk]:
+                        patch_obj[fk] = it[fk]
+                choices.append(
+                    {
+                        "choice_id": f"payee_{idx}",
+                        "label": f"{it['canonical_name']} ({it['source_label']})"[:42],
+                        "slot_patch_json": json.dumps(patch_obj, ensure_ascii=False),
+                    }
+                )
             choices.append(
                 {
-                    "choice_id": f"payee_{idx}",
-                    "label": f"{it['canonical_name']} ({it['source_label']})"[:42],
-                    "slot_patch_json": json.dumps(patch_obj, ensure_ascii=False),
+                    "choice_id": "payee_new",
+                    "label": f"🆕 New: {raw[:32]}",
+                    "slot_patch_json": json.dumps({"party_name": raw, "is_ambiguous": False, "is_new_payee": True}, ensure_ascii=False),
                 }
             )
-        choices.append(
-            {
-                "choice_id": "payee_new",
-                "label": f"🆕 New: {raw[:32]}",
-                "slot_patch_json": json.dumps({"party_name": raw, "is_ambiguous": False, "is_new_payee": True}, ensure_ascii=False),
+            return {
+                "status": "ambiguous",
+                "choices": choices,
+                "question": f"Multiple payees match *{raw}* — kaunsa select karein?",
             }
+        return None
+
+    if (local_hit := _eval_payee_pool(pool)) is not None:
+        return local_hit
+
+    pkg = _pkg()
+    if pkg.get_settings().zoho_enabled and core_tokens:
+        z_hits = await pkg.search_zoho_contacts(" ".join(core_tokens), "vendor")
+        _merge_zoho_hits(
+            pool,
+            z_hits,
+            lambda zn: {"vendor_id": None, "person_id": None, "source": "zoho", "source_label": "Zoho Vendor", "role_blob": zn.lower()},
         )
-        return {
-            "status": "ambiguous",
-            "choices": choices,
-            "question": f"Multiple payees match *{raw}* — kaunsa select karein?",
-        }
+        if (zoho_hit := _eval_payee_pool(pool)) is not None:
+            return zoho_hit
 
     return {"status": "new", "canonical_name": raw}
 
@@ -796,37 +803,6 @@ async def match_existing_customer(sb: Any, raw_name: str | None) -> dict[str, An
                 }
             )
 
-    pkg = _pkg()
-    if pkg.get_settings().zoho_enabled and core_tokens:
-        z_hits = await pkg.search_zoho_contacts(" ".join(core_tokens), "customer")
-        for z in z_hits:
-            zid = str(z.get("contact_id") or "").strip()
-            zname = str(z.get("contact_name") or "").strip()
-            if not zname:
-                continue
-            existing = next(
-                (
-                    it
-                    for it in pool
-                    if (zid and it["zoho_contact_id"] == zid)
-                    or it["canonical_name"].lower() == zname.lower()
-                ),
-                None,
-            )
-            if existing:
-                if zid and not existing["zoho_contact_id"]:
-                    existing["zoho_contact_id"] = zid
-                continue
-            pool.append(
-                {
-                    "canonical_name": zname,
-                    "customer_id": None,
-                    "zoho_contact_id": zid or None,
-                    "area": "",
-                    "all_names": [zname],
-                }
-            )
-
     def _to_matched(it: dict[str, Any]) -> dict[str, Any]:
         return {
             "status": "matched",
@@ -835,53 +811,57 @@ async def match_existing_customer(sb: Any, raw_name: str | None) -> dict[str, An
             "zoho_contact_id": it["zoho_contact_id"],
         }
 
-    exact_hits = [it for it in pool if any(n.lower() == raw_low for n in it["all_names"])]
-    if len(exact_hits) == 1:
-        return _to_matched(exact_hits[0])
-
-    candidates = exact_hits if len(exact_hits) >= 2 else []
-    if not candidates and core_tokens:
-        for it in pool:
-            for nm in it["all_names"]:
-                c_toks = _core_name_tokens(nm)
-                if c_toks == core_tokens or (len(c_toks) >= len(core_tokens) and c_toks[: len(core_tokens)] == core_tokens):
-                    candidates.append(it)
-                    break
-
-    if len(candidates) == 1:
-        return _to_matched(candidates[0])
-
-    if len(candidates) >= 2:
-        choices: list[dict[str, Any]] = []
-        for idx, it in enumerate(candidates[:3]):
-            area_tag = f" ({it['area']})" if it.get("area") else ""
-            patch_obj: dict[str, Any] = {
-                "party_name": it["canonical_name"],
-                "is_ambiguous": False,
-                "is_new_payee": False,
-            }
-            if it["customer_id"]:
-                patch_obj["customer_id"] = it["customer_id"]
-            if it["zoho_contact_id"]:
-                patch_obj["zoho_contact_id"] = it["zoho_contact_id"]
+    def _eval_customer_pool(curr_pool: list[dict[str, Any]]) -> dict[str, Any] | None:
+        exact_hits = [it for it in curr_pool if any(n.lower() == raw_low for n in it["all_names"])]
+        if len(exact_hits) == 1:
+            return _to_matched(exact_hits[0])
+        candidates = exact_hits if len(exact_hits) >= 2 else []
+        if not candidates and core_tokens:
+            for it in curr_pool:
+                for nm in it["all_names"]:
+                    c_toks = _core_name_tokens(nm)
+                    if c_toks == core_tokens or (len(c_toks) >= len(core_tokens) and c_toks[: len(core_tokens)] == core_tokens):
+                        candidates.append(it)
+                        break
+        if len(candidates) == 1:
+            return _to_matched(candidates[0])
+        if len(candidates) >= 2:
+            choices: list[dict[str, Any]] = []
+            for idx, it in enumerate(candidates[:3]):
+                area_tag = f" ({it['area']})" if it.get("area") else ""
+                patch_obj: dict[str, Any] = {"party_name": it["canonical_name"], "is_ambiguous": False, "is_new_payee": False}
+                for fk in ("customer_id", "zoho_contact_id"):
+                    if it[fk]:
+                        patch_obj[fk] = it[fk]
+                choices.append(
+                    {
+                        "choice_id": f"cust_{idx}",
+                        "label": f"{it['canonical_name']}{area_tag}"[:42],
+                        "slot_patch_json": json.dumps(patch_obj, ensure_ascii=False),
+                    }
+                )
             choices.append(
                 {
-                    "choice_id": f"cust_{idx}",
-                    "label": f"{it['canonical_name']}{area_tag}"[:42],
-                    "slot_patch_json": json.dumps(patch_obj, ensure_ascii=False),
+                    "choice_id": "cust_new",
+                    "label": f"🆕 New: {raw[:32]}",
+                    "slot_patch_json": json.dumps({"party_name": raw, "is_ambiguous": False, "is_new_payee": True}, ensure_ascii=False),
                 }
             )
-        choices.append(
-            {
-                "choice_id": "cust_new",
-                "label": f"🆕 New: {raw[:32]}",
-                "slot_patch_json": json.dumps({"party_name": raw, "is_ambiguous": False, "is_new_payee": True}, ensure_ascii=False),
+            return {
+                "status": "ambiguous",
+                "choices": choices,
+                "question": f"Multiple customers match *{raw}* — kaunsa select karein?",
             }
-        )
-        return {
-            "status": "ambiguous",
-            "choices": choices,
-            "question": f"Multiple customers match *{raw}* — kaunsa select karein?",
-        }
+        return None
+
+    if (local_hit := _eval_customer_pool(pool)) is not None:
+        return local_hit
+
+    pkg = _pkg()
+    if pkg.get_settings().zoho_enabled and core_tokens:
+        z_hits = await pkg.search_zoho_contacts(" ".join(core_tokens), "customer")
+        _merge_zoho_hits(pool, z_hits, lambda _zn: {"customer_id": None, "area": ""})
+        if (zoho_hit := _eval_customer_pool(pool)) is not None:
+            return zoho_hit
 
     return {"status": "new", "canonical_name": raw}

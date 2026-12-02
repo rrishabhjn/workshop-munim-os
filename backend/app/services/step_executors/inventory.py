@@ -838,6 +838,7 @@ async def undo_inventory_movement(
         if not r.get("is_undone")
     ]
     z_deleted: set[str] = set()
+    cash_deleted = False
     for r in batch_rows:
         zid = str(r.get("zoho_txn_id") or "").strip()
         ztype = str(r.get("zoho_txn_type") or "").strip()
@@ -846,6 +847,8 @@ async def undo_inventory_movement(
             if not z_res.get("ok"):
                 return {"ok": False, "error": z_res.get("error") or "Failed to reverse Zoho entry."}
             z_deleted.add(zid)
+            if ztype in ("expense", "vendor_payment", "customer_payment", "transfer_fund"):
+                cash_deleted = True
 
     now_iso = datetime.now(timezone.utc).isoformat()
     for r in reversed(batch_rows):
@@ -881,7 +884,9 @@ async def undo_inventory_movement(
             "is_undone": True, "undone_at": now_iso, "undone_by_person_id": actor_person_id
         }).eq("id", r["id"]).execute()
 
-    if z_deleted:
+    if cash_deleted:
         await zoho.best_effort_sync_after_mutation(sb)
+    elif z_deleted:
+        zoho.invalidate_zoho_ledger_cache()
 
     return {"ok": True, "reverted_count": len(batch_rows), "receipt": f"↩️ Reverted {len(batch_rows)} inventory entry(s)."}

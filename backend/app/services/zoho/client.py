@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 import time
 from typing import Any
@@ -10,10 +11,24 @@ import weakref
 
 import httpx
 
+logger = logging.getLogger("workshop_munim.zoho")
+
 _token_cache: dict[str, Any] = {"access_token": None, "expires_at": 0.0}
 _TOKEN_CACHE = _token_cache
 _TOKEN_LOCK = asyncio.Lock()
 _COA_CACHE: dict[tuple[str, int], tuple[float, list[dict[str, Any]], Any]] = {}
+_CONTACT_SEARCH_CACHE: dict[tuple[str, str, str, int], tuple[float, list[dict[str, Any]]]] = {}
+_REPORTING_TAG_CACHE: dict[tuple[str, str, int], tuple[float, str, list[dict[str, Any]]]] = {}
+_LEDGER_ENDPOINT_CACHE: dict[tuple[str, str, int], tuple[float, list[dict[str, Any]]]] = {}
+
+_LEDGER_MUTATION_MODULES = frozenset(
+    {"expenses", "customerpayments", "vendorpayments", "banktransactions", "bills", "invoices", "journals"}
+)
+
+
+def invalidate_zoho_ledger_cache() -> None:
+    """Clear short-lived Zoho ledger endpoint caches after local or Zoho writes."""
+    _pkg()._LEDGER_ENDPOINT_CACHE.clear()
 
 
 def _pkg() -> Any:
@@ -100,7 +115,7 @@ async def _get_chart_of_accounts(client: httpx.AsyncClient) -> list[dict[str, An
         ref = weakref.ref(req_fn)
     except TypeError:
         ref = None
-    pkg._COA_CACHE[cache_key] = (now + 300.0, accounts, ref)
+    pkg._COA_CACHE[cache_key] = (now + 3600.0, accounts, ref)
     return list(accounts)
 
 
@@ -117,6 +132,9 @@ async def _zoho_request(
     settings = pkg.get_settings()
     merged_params = {"organization_id": settings.zoho_org_id, **(params or {})}
     url = f"{settings.zoho_books_api_base}/{path.lstrip('/')}"
+    zoho_module = path.lstrip("/").split("/", 1)[0] or "unknown"
+    method_up = method.upper()
+    t0 = time.monotonic()
 
     for attempt in range(2):
         token = await pkg._get_access_token(force_refresh=(attempt == 1))
@@ -125,7 +143,25 @@ async def _zoho_request(
             method, url, headers=headers, params=merged_params, json=json_body
         )
         if resp.status_code != 401:
-            return resp
+            break
+
+    logger.info(
+        "zoho_api_call",
+        extra={
+            "zoho_module": zoho_module,
+            "zoho_method": method_up,
+            "zoho_path": path,
+            "status_code": resp.status_code,
+            "duration_ms": round((time.monotonic() - t0) * 1000, 1),
+        },
+    )
+    if method_up in ("POST", "PUT", "DELETE") and resp.is_success:
+        if zoho_module == "contacts":
+            pkg._CONTACT_SEARCH_CACHE.clear()
+        elif zoho_module == "reportingtags":
+            pkg._REPORTING_TAG_CACHE.clear()
+        elif zoho_module in _LEDGER_MUTATION_MODULES:
+            pkg._LEDGER_ENDPOINT_CACHE.clear()
     return resp
 
 

@@ -67,7 +67,7 @@ export default function MunimLedgerTab({
           <button
             type="button"
             disabled={ledgerLoading}
-            onClick={() => loadLedger()}
+            onClick={() => loadLedger({ force: true })}
             className="min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-700 flex items-center justify-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${ledgerLoading ? "animate-spin" : ""}`} />

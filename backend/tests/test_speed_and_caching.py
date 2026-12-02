@@ -22,9 +22,9 @@ from app.routers.domains.common import (
     get_cached_production_lookups,
     invalidate_actor_flags_cache,
 )
-from app.services import attendance_ocr, attendance_parser
+from app.services import agent_tools, attendance_ocr, attendance_parser, step_executors, zoho
 from app.services.parallel_reads import run_parallel
-from tests.conftest import seed_phase2_sb
+from tests.conftest import FakeSupabase, seed_phase2_sb
 
 
 def _make_jwt(exp: int, sub: str = "u1") -> str:
@@ -585,3 +585,205 @@ async def test_attendance_write_validation_strict_new_and_allows_historical_edit
                 assert bad_deleted.status_code == 400
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+def _live_zoho_cfg() -> Settings:
+    return Settings(
+        zoho_org_id="org-opt",
+        zoho_client_id="cid",
+        zoho_client_secret="csec",
+        zoho_refresh_token="rtok",
+        zoho_project_custom_field="cf_project_code",
+    )
+
+
+@pytest.mark.asyncio
+async def test_zoho_contacts_supabase_first_and_search_cache():
+    sb = FakeSupabase(
+        {
+            "vendors": [{"id": "v-1", "canonical_name": "Patel Plywood", "aliases": ["Patel Ply"], "specialty": "Ply", "zoho_contact_id": "zv-1", "is_active": True}],
+            "people": [{"id": "p-1", "full_name": "Shreyansh", "person_type": "operator", "role_tags": [], "aliases": [], "payout_aliases": [], "metadata": {}, "is_active": True}],
+            "customers": [{"id": "c-1", "full_name": "Ambure Ji", "area_landmark": "Jaipur", "aliases": [], "zoho_contact_id": "zc-1", "is_active": True}],
+            "projects": [{"id": "prj-1", "project_code": "PRJ-41", "customer_id": "c-1", "customer_name": "Ambure Ji", "project_type": "customer", "status": "active", "quoted_total": 100000}],
+        }
+    )
+    zoho_search_calls: list[tuple[str, str]] = []
+
+    async def fake_req(_client, method: str, path: str, *, params=None, json_body=None):
+        if method == "GET" and path == "/contacts":
+            q = (params or {}).get("contact_name_contains", "")
+            ct = (params or {}).get("contact_type", "")
+            zoho_search_calls.append((q, ct))
+            if "legacy" in q.lower():
+                return httpx.Response(200, json={"contacts": [{"contact_id": "z-leg", "contact_name": "Legacy Timber Co"}]})
+            return httpx.Response(200, json={"contacts": []})
+        if method == "POST" and path == "/contacts":
+            return httpx.Response(201, json={"contact": {"contact_id": "z-new", "contact_name": json_body["contact_name"]}})
+        raise AssertionError(f"Unexpected Zoho request {method} {path}")
+
+    with (
+        patch("app.services.zoho.get_settings", return_value=_live_zoho_cfg()),
+        patch("app.services.zoho._zoho_request", side_effect=fake_req),
+    ):
+        # Local Supabase matches make ZERO Zoho contact calls
+        p_hit = await zoho.match_existing_payee(sb, "Patel Ply")
+        c_hit = await zoho.match_existing_customer(sb, "Ambure Ji")
+        t_cust = json.loads(await agent_tools.execute_read_tool(sb, "search_customers", {"query": "Ambure"}))
+        t_vend = json.loads(await agent_tools.execute_read_tool(sb, "search_people_and_vendors", {"query": "Patel"}))
+        assert p_hit["status"] == "matched" and c_hit["status"] == "matched"
+        assert len(t_cust["customers"]) == 1 and len(t_vend["vendors"]) == 1
+        assert zoho_search_calls == []
+
+        # 0 local matches fall back to Zoho & cache non-empty results (misses are never cached)
+        leg1 = await zoho.match_existing_payee(sb, "Legacy Timber")
+        leg2 = await zoho.match_existing_payee(sb, "Legacy Timber")
+        assert leg1["zoho_contact_id"] == "z-leg" and leg2["zoho_contact_id"] == "z-leg"
+        assert len(zoho_search_calls) == 1
+
+        miss1 = await zoho.search_zoho_contacts("UnknownGhost", "vendor")
+        miss2 = await zoho.search_zoho_contacts("UnknownGhost", "vendor")
+        assert miss1 == [] and miss2 == [] and len(zoho_search_calls) == 3
+
+        # Creating a contact clears the contact search cache
+        await zoho.create_zoho_contact("Legacy Two", "vendor")
+        await zoho.match_existing_payee(sb, "Legacy Timber")
+        assert len(zoho_search_calls) == 4
+
+
+@pytest.mark.asyncio
+async def test_zoho_pulse_timestamp_and_non_cash_ledger_invalidation():
+    stale_dt = "2026-11-01T00:00:00+00:00"
+    sb = FakeSupabase(
+        {
+            "payment_accounts": [
+                {"id": "acc-cash", "code": "cash_galla", "display_name": "Cash Galla", "account_kind": "cash_galla", "zoho_account_id": "za-cash", "cached_balance_inr": 5000.0, "balance_synced_at": stale_dt, "is_active": True, "sort_order": 1},
+            ],
+            "inventory_items": [{"id": "sku-1", "name": "18mm Ply", "unit": "sheets", "on_hand_qty": 10.0, "avg_unit_cost_inr": 1000.0, "is_active": True}],
+            "inventory_movements": [
+                {"id": "mov-open", "batch_id": "b-open", "inventory_item_id": "sku-1", "movement_type": "load", "settlement_mode": "opening_balance", "quantity": 5.0, "zoho_sync_status": "opening_pending", "zoho_txn_type": "journal", "zoho_txn_id": "zj-op", "created_at": stale_dt, "is_undone": False, "metadata": {"undo_snapshot": {"sku_id": "sku-1", "before_sku": {"on_hand_qty": 5.0, "avg_unit_cost_inr": 1000.0}}}},
+            ],
+            "projects": [],
+            "item_materials": [],
+        }
+    )
+    bank_calls = [0]
+
+    async def fake_req(_client, method: str, path: str, **_kw):
+        if method == "GET" and path == "/bankaccounts":
+            bank_calls[0] += 1
+            return httpx.Response(200, json={"bankaccounts": [{"account_id": "za-cash", "account_name": "Cash Galla", "account_type": "cash", "balance": 5000.0, "is_active": True}]})
+        raise AssertionError(f"Unexpected {method} {path}")
+
+    with (
+        patch("app.services.zoho.get_settings", return_value=_live_zoho_cfg()),
+        patch("app.services.zoho._zoho_request", side_effect=fake_req),
+    ):
+        res = await zoho.sync_owner_pulse_snapshot(sb)
+        assert res["ok"] is True and bank_calls[0] == 1
+        # Even with 0 balance change, balance_synced_at is stamped
+        assert sb.store["payment_accounts"][0]["balance_synced_at"] == "now()"
+
+        # Non-cash opening inventory undo does NOT hit /bankaccounts
+        undo_res = await step_executors.undo_inventory_movement(sb, "mov-open", actor_person_id="p-1")
+        assert undo_res["ok"] is True and bank_calls[0] == 1
+
+        # Simulate warm timestamp persisted in Postgres across cold start (clearing RAM cache)
+        from datetime import datetime, timezone
+        sb.store["payment_accounts"][0]["balance_synced_at"] = datetime.now(timezone.utc).isoformat()
+        zoho.sync._LAST_PULSE_SYNC_MONO.clear()
+        await zoho.ensure_fresh_owner_pulse(sb)
+        assert bank_calls[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_zoho_ledger_narrowing_cache_force_and_reporting_tags(caplog):
+    sb = FakeSupabase(
+        {
+            "payment_accounts": [{"id": "acc-1", "code": "cash_galla", "display_name": "Cash Galla", "account_kind": "cash_galla", "zoho_account_id": "za-1", "cached_balance_inr": 1000.0, "is_active": True}],
+            "people": [{"id": "p-shr", "full_name": "Shreyansh", "email": "shr@test.com", "person_type": "operator", "can_login_munim": True, "is_active": True}],
+            "vendors": [],
+            "customers": [],
+            "projects": [
+                {"id": "prj-a", "project_code": "PRJ-101", "customer_name": "A", "status": "active"},
+                {"id": "prj-b", "project_code": "PRJ-102", "customer_name": "B", "status": "active"},
+            ],
+        }
+    )
+    paths_hit: list[str] = []
+
+    async def fake_req(_client, method: str, path: str, **_kw):
+        paths_hit.append(f"{method} {path}")
+        if path == "/bills":
+            return httpx.Response(200, json={"bills": [{"bill_id": "b-1", "date": "2026-12-01", "total": 500.0, "vendor_name": "V1", "status": "open"}]})
+        if path == "/expenses":
+            return httpx.Response(200, json={"expenses": [{"expense_id": "e-1", "date": "2026-12-01", "total": 100.0, "paid_through_account_name": "Cash Galla"}]})
+        if path == "/banktransactions":
+            return httpx.Response(200, json={"banktransactions": [{"transaction_id": "bt-1", "transaction_type": "expense", "debit_or_credit": "credit", "date": "2026-12-01", "amount": 200.0, "account_name": "Cash Galla", "offset_account_name": "Loan"}]})
+        if path == "/vendorpayments":
+            return httpx.Response(200, json={"vendorpayments": []})
+        if path == "/customerpayments":
+            return httpx.Response(200, json={"customerpayments": []})
+        if path == "/invoices":
+            return httpx.Response(200, json={"invoices": []})
+        if path == "/journals":
+            return httpx.Response(200, json={"journals": []})
+        if path == "/reportingtags":
+            return httpx.Response(200, json={"reporting_tags": [{"tag_id": "tag-prj", "tag_name": "Project", "is_active": True}]})
+        if path == "/reportingtags/tag-prj":
+            return httpx.Response(200, json={"reporting_tag": {"tag_options": [{"tag_option_id": "opt-101", "tag_option_name": "PRJ-101 - A"}, {"tag_option_id": "opt-102", "tag_option_name": "PRJ-102 - B"}]}})
+        if path == "/bankaccounts":
+            return httpx.Response(200, json={"bankaccounts": [{"account_id": "za-1", "account_name": "Cash Galla", "account_type": "cash", "balance": 1000.0, "is_active": True}]})
+        if path == "/chartofaccounts":
+            return httpx.Response(200, json={"chartofaccounts": [{"account_id": "coa-1", "account_name": "Labor", "account_type": "cost_of_goods_sold", "is_active": True}]})
+        raise AssertionError(f"Unexpected {method} {path}")
+
+    app.dependency_overrides[auth_mod.get_current_user] = lambda: CurrentUser(identifier="shr@test.com", auth_type="google", display_name="Shreyansh")
+    try:
+        with (
+            patch("app.services.zoho.get_settings", return_value=_live_zoho_cfg()),
+            patch("app.services.zoho._zoho_request", side_effect=fake_req),
+            patch("app.routers.domains.get_supabase_admin", return_value=sb),
+        ):
+            # Narrowing by entry_type + 2-min endpoint cache + force_refresh
+            bills = await zoho.list_recent_ledger_transactions(sb, entry_type="bill")
+            assert len(bills) == 1 and paths_hit == ["GET /bills"]
+            await zoho.list_recent_ledger_transactions(sb, entry_type="bill")
+            assert paths_hit == ["GET /bills"]
+
+            exps = await zoho.list_recent_ledger_transactions(sb, entry_type="expense")
+            assert len(exps) == 2 and sorted(paths_hit[1:]) == ["GET /banktransactions", "GET /expenses"]
+
+            await zoho.list_recent_ledger_transactions(sb, entry_type="bill", force_refresh=True)
+            assert paths_hit[-1] == "GET /bills" and len(paths_hit) == 4
+
+            # Reporting tag options cached 30m across multiple projects
+            paths_hit.clear()
+            b1 = await zoho.ensure_project_zoho_bridge(sb, "prj-a")
+            b2 = await zoho.ensure_project_zoho_bridge(sb, "prj-b")
+            assert b1["zoho_tag_option_id"] == "opt-101" and b2["zoho_tag_option_id"] == "opt-102"
+            assert paths_hit == ["GET /reportingtags", "GET /reportingtags/tag-prj"]
+
+            # sync-zoho cooldown skips repeated P&L scans unless ?force=true
+            paths_hit.clear()
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                r1 = await client.post("/api/munim/sync-zoho")
+                r2 = await client.post("/api/munim/sync-zoho")
+                r3 = await client.post("/api/munim/sync-zoho?force=true")
+                assert r1.status_code == 200 and r1.json()["project_caches"].get("skipped_cooldown") is not True
+                assert r2.status_code == 200 and r2.json()["project_caches"].get("skipped_cooldown") is True
+                assert r3.status_code == 200 and r3.json()["project_caches"].get("skipped_cooldown") is not True
+
+        # Verify 1h CoA cache TTL + zoho_api_call structured telemetry log
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            with (
+                patch("app.services.zoho.get_settings", return_value=_live_zoho_cfg()),
+                patch("app.services.zoho._get_access_token", AsyncMock(return_value="tok")),
+                patch.object(httpx.AsyncClient, "request", AsyncMock(return_value=httpx.Response(200, json={"chartofaccounts": [{"account_id": "coa-1"}]}))),
+                caplog.at_level("INFO", logger="workshop_munim.zoho"),
+            ):
+                await zoho._get_chart_of_accounts(client)
+        assert any(rec.message == "zoho_api_call" and getattr(rec, "zoho_module", "") == "chartofaccounts" for rec in caplog.records)
+        ttl_rem = next(iter(zoho._COA_CACHE.values()))[0] - time.time()
+        assert 3500.0 <= ttl_rem <= 3605.0
+    finally:
+        app.dependency_overrides.pop(auth_mod.get_current_user, None)

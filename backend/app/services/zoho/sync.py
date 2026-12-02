@@ -18,6 +18,7 @@ from app.services.zoho.contacts import NON_PAYEE_WORDS
 
 logger = logging.getLogger(__name__)
 _LAST_PULSE_SYNC_MONO: dict[tuple[str, int], float] = {}
+_LAST_PNL_SYNC_MONO: dict[tuple[str, int], float] = {}
 _SYNC_BATCH_CTX: ContextVar[dict[str, bool] | None] = ContextVar("_SYNC_BATCH_CTX", default=None)
 
 
@@ -25,7 +26,9 @@ def _pkg() -> Any:
     return sys.modules[__package__]
 
 
-async def sync_project_financial_caches(sb: Any) -> dict[str, Any]:
+async def sync_project_financial_caches(
+    sb: Any, *, force: bool = True, cooldown_seconds: float = 180.0
+) -> dict[str, Any]:
     """Nightly 02:00 IST & manual refresh of zoho_invoiced_cache / zoho_bills_cache.
 
     Aggregates non-void Zoho invoices & bills per active project using Zoho Standard Plan
@@ -35,6 +38,12 @@ async def sync_project_financial_caches(sb: Any) -> dict[str, Any]:
     settings = pkg.get_settings()
     if not settings.zoho_enabled:
         return {"synced": 0, "stubbed": True, "reason": "Zoho credentials not configured"}
+
+    org_key = (str(getattr(settings, "zoho_org_id", "") or ""), id(sb))
+    if not force:
+        last_pnl = _LAST_PNL_SYNC_MONO.get(org_key)
+        if last_pnl is not None and (time.monotonic() - last_pnl) < cooldown_seconds:
+            return {"synced": 0, "stubbed": False, "skipped_cooldown": True}
 
     projects = (
         sb.table("projects")
@@ -115,6 +124,7 @@ async def sync_project_financial_caches(sb: Any) -> dict[str, Any]:
         sb.table("projects").update(patch).eq("id", prj["id"]).execute()
         synced += 1
 
+    _LAST_PNL_SYNC_MONO[org_key] = time.monotonic()
     return {"synced": synced, "stubbed": False}
 
 
@@ -126,6 +136,8 @@ async def sync_owner_pulse_snapshot(sb: Any) -> dict[str, Any]:
         return {"ok": True, "stubbed": True, "accounts_synced": 0}
 
     synced = 0
+    updated_rows = 0
+    first_matched_id: str | None = None
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await pkg._zoho_request(client, "GET", "/bankaccounts")
@@ -153,6 +165,8 @@ async def sync_owner_pulse_snapshot(sb: Any) -> dict[str, Any]:
                 if match:
                     zid = str(match["account_id"])
                     claimed_zoho_ids.add(zid)
+                    if first_matched_id is None:
+                        first_matched_id = str(la["id"])
                     new_bal = round(float(match.get("balance") or 0), 2)
                     old_bal = round(float(la.get("cached_balance_inr") or 0), 2)
                     needs_write = (
@@ -168,7 +182,10 @@ async def sync_owner_pulse_snapshot(sb: Any) -> dict[str, Any]:
                                 "balance_synced_at": "now()",
                             }
                         ).eq("id", la["id"]).execute()
+                        updated_rows += 1
                     synced += 1
+            if synced > 0 and updated_rows == 0 and first_matched_id:
+                sb.table("payment_accounts").update({"balance_synced_at": "now()"}).eq("id", first_matched_id).execute()
     except httpx.HTTPError as exc:
         logger.warning("sync_owner_pulse_snapshot failed: %s", exc)
         return {"ok": False, "error": str(exc)}
@@ -205,6 +222,7 @@ async def best_effort_sync_after_mutation(sb: Any) -> None:
     pkg = _pkg()
     if sb is None or not pkg.get_settings().zoho_enabled:
         return
+    pkg.invalidate_zoho_ledger_cache()
     ctx = _SYNC_BATCH_CTX.get()
     if ctx is not None:
         ctx["dirty"] = True
@@ -265,6 +283,7 @@ async def list_recent_ledger_transactions(
     entry_type: str = "",
     date_from: str = "",
     date_to: str = "",
+    force_refresh: bool = False,
 ) -> list[dict[str, Any]]:
     """Fetch read-only chronological ledger entries from live Zoho Books (or local completed goals when Zoho is stubbed)."""
     pkg = _pkg()
@@ -340,30 +359,60 @@ async def list_recent_ledger_transactions(
 
     raw_rows: list[dict[str, Any]] = []
     if settings.zoho_enabled:
-        try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                reqs = [
-                    pkg._zoho_request(client, "GET", "/expenses", params={"per_page": 100}),
-                    pkg._zoho_request(client, "GET", "/customerpayments", params={"per_page": 100}),
-                    pkg._zoho_request(client, "GET", "/vendorpayments", params={"per_page": 100}),
-                    pkg._zoho_request(client, "GET", "/banktransactions", params={"per_page": 100}),
-                ]
-                if et_clean in ("", "bill"):
-                    reqs.append(pkg._zoho_request(client, "GET", "/bills", params={"per_page": 60}))
-                if et_clean in ("", "invoice", "bill"):
-                    reqs.append(pkg._zoho_request(client, "GET", "/invoices", params={"per_page": 60}))
-                resps = await asyncio.gather(*reqs, return_exceptions=True)
+        ep_specs = {
+            "expenses": ("/expenses", "expenses", 100),
+            "customerpayments": ("/customerpayments", "customerpayments", 100),
+            "vendorpayments": ("/vendorpayments", "vendorpayments", 100),
+            "banktransactions": ("/banktransactions", "banktransactions", 100),
+            "bills": ("/bills", "bills", 60),
+            "invoices": ("/invoices", "invoices", 60),
+        }
+        wanted_by_type = {
+            "": ("expenses", "customerpayments", "vendorpayments", "banktransactions", "bills", "invoices"),
+            "expense": ("expenses", "banktransactions"),
+            "customer_receipt": ("customerpayments", "banktransactions"),
+            "vendor_payment": ("vendorpayments",),
+            "float_transfer": ("banktransactions",),
+            "bill": ("bills",),
+            "invoice": ("invoices",),
+        }
+        wanted_eps = wanted_by_type.get(et_clean, wanted_by_type[""])
+        org_id = str(getattr(settings, "zoho_org_id", "") or "")
+        req_id = id(pkg._zoho_request)
+        now_mono = time.monotonic()
+        ep_data: dict[str, list[dict[str, Any]]] = {}
+        missing_eps: list[str] = []
+        for ep in wanted_eps:
+            ck = (org_id, ep, req_id)
+            cached = None if force_refresh else pkg._LEDGER_ENDPOINT_CACHE.get(ck)
+            if cached and now_mono < cached[0]:
+                ep_data[ep] = cached[1]
+            else:
+                missing_eps.append(ep)
 
-            def _items(idx: int, key: str) -> list[dict[str, Any]]:
-                if idx >= len(resps) or isinstance(resps[idx], Exception):
-                    return []
-                r = resps[idx]
-                return (r.json().get(key) or []) if getattr(r, "is_success", False) else []
+        try:
+            if missing_eps:
+                async with httpx.AsyncClient(timeout=12.0) as client:
+                    resps = await asyncio.gather(
+                        *(
+                            pkg._zoho_request(client, "GET", ep_specs[ep][0], params={"per_page": ep_specs[ep][2]})
+                            for ep in missing_eps
+                        ),
+                        return_exceptions=True,
+                    )
+                cache_exp = time.monotonic() + 120.0
+                for ep, r in zip(missing_eps, resps):
+                    if not isinstance(r, Exception) and getattr(r, "is_success", False):
+                        rows_ep = r.json().get(ep_specs[ep][1]) or []
+                        ep_data[ep] = rows_ep
+                        pkg._LEDGER_ENDPOINT_CACHE[(org_id, ep, req_id)] = (cache_exp, rows_ep)
+                    else:
+                        ep_data[ep] = []
 
             seen_ids: set[str] = set()
             seen_transfers: set[tuple[str, float]] = set()
 
-            for x in _items(0, "expenses"):
+            for x in ep_data.get("expenses", []):
                 eid = str(x.get("expense_id") or "")
                 if eid:
                     seen_ids.add(eid)
@@ -387,7 +436,7 @@ async def list_recent_ledger_transactions(
                     }
                 )
 
-            for x in _items(1, "customerpayments"):
+            for x in ep_data.get("customerpayments", []):
                 pid = str(x.get("payment_id") or "")
                 if pid:
                     seen_ids.add(pid)
@@ -411,7 +460,7 @@ async def list_recent_ledger_transactions(
                     }
                 )
 
-            for x in _items(2, "vendorpayments"):
+            for x in ep_data.get("vendorpayments", []):
                 vpid = str(x.get("payment_id") or "")
                 if vpid:
                     seen_ids.add(vpid)
@@ -434,7 +483,7 @@ async def list_recent_ledger_transactions(
                     }
                 )
 
-            for x in _items(3, "banktransactions"):
+            for x in ep_data.get("banktransactions", []):
                 tid = str(x.get("transaction_id") or "")
                 if not tid or tid in seen_ids:
                     continue
@@ -483,51 +532,47 @@ async def list_recent_ledger_transactions(
                     }
                 )
 
-            bill_idx = 4 if et_clean in ("", "bill") else -1
-            inv_idx = (5 if et_clean in ("", "bill") else 4) if et_clean in ("", "invoice", "bill") else -1
-            if bill_idx >= 0:
-                for x in _items(bill_idx, "bills"):
-                    bid = str(x.get("bill_id") or "")
-                    raw_rows.append(
-                        {
-                            "id": bid,
-                            "date": str(x.get("date") or ""),
-                            "created_time": str(x.get("created_time") or ""),
-                            "entry_type": "bill",
-                            "direction": "bill",
-                            "amount_inr": round(float(x.get("total") or x.get("bcy_total") or 0), 2),
-                            "account_name": "",
-                            "_account_id": "",
-                            "category_or_offset": f"Supplier Bill ({x.get('status') or 'draft'})",
-                            "party_name": str(x.get("vendor_name") or "").strip(),
-                            "customer_name": "",
-                            "description": f"Bill #{x.get('bill_number') or ''} {x.get('notes') or ''}".strip(),
-                            "reference_number": str(x.get("reference_number") or x.get("bill_number") or ""),
-                            "status": str(x.get("status") or "draft"),
-                        }
-                    )
-            if inv_idx >= 0:
-                for x in _items(inv_idx, "invoices"):
-                    iid = str(x.get("invoice_id") or "")
-                    cname = str(x.get("customer_name") or "").strip()
-                    raw_rows.append(
-                        {
-                            "id": iid,
-                            "date": str(x.get("date") or ""),
-                            "created_time": str(x.get("created_time") or ""),
-                            "entry_type": "invoice",
-                            "direction": "invoice",
-                            "amount_inr": round(float(x.get("total") or x.get("bcy_total") or 0), 2),
-                            "account_name": "",
-                            "_account_id": "",
-                            "category_or_offset": f"Customer Invoice ({x.get('status') or 'draft'})",
-                            "party_name": cname,
-                            "customer_name": cname,
-                            "description": f"Inv #{x.get('invoice_number') or ''} {x.get('notes') or ''}".strip(),
-                            "reference_number": str(x.get("reference_number") or x.get("invoice_number") or ""),
-                            "status": str(x.get("status") or "draft"),
-                        }
-                    )
+            for x in ep_data.get("bills", []):
+                bid = str(x.get("bill_id") or "")
+                raw_rows.append(
+                    {
+                        "id": bid,
+                        "date": str(x.get("date") or ""),
+                        "created_time": str(x.get("created_time") or ""),
+                        "entry_type": "bill",
+                        "direction": "bill",
+                        "amount_inr": round(float(x.get("total") or x.get("bcy_total") or 0), 2),
+                        "account_name": "",
+                        "_account_id": "",
+                        "category_or_offset": f"Supplier Bill ({x.get('status') or 'draft'})",
+                        "party_name": str(x.get("vendor_name") or "").strip(),
+                        "customer_name": "",
+                        "description": f"Bill #{x.get('bill_number') or ''} {x.get('notes') or ''}".strip(),
+                        "reference_number": str(x.get("reference_number") or x.get("bill_number") or ""),
+                        "status": str(x.get("status") or "draft"),
+                    }
+                )
+            for x in ep_data.get("invoices", []):
+                iid = str(x.get("invoice_id") or "")
+                cname = str(x.get("customer_name") or "").strip()
+                raw_rows.append(
+                    {
+                        "id": iid,
+                        "date": str(x.get("date") or ""),
+                        "created_time": str(x.get("created_time") or ""),
+                        "entry_type": "invoice",
+                        "direction": "invoice",
+                        "amount_inr": round(float(x.get("total") or x.get("bcy_total") or 0), 2),
+                        "account_name": "",
+                        "_account_id": "",
+                        "category_or_offset": f"Customer Invoice ({x.get('status') or 'draft'})",
+                        "party_name": cname,
+                        "customer_name": cname,
+                        "description": f"Inv #{x.get('invoice_number') or ''} {x.get('notes') or ''}".strip(),
+                        "reference_number": str(x.get("reference_number") or x.get("invoice_number") or ""),
+                        "status": str(x.get("status") or "draft"),
+                    }
+                )
         except httpx.HTTPError as exc:
             logger.warning("list_recent_ledger_transactions Zoho fetch failed: %s", exc)
             return []

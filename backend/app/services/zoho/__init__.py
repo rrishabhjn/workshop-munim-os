@@ -9,12 +9,16 @@ from app.services.zoho.bridge import (
 )
 from app.services.zoho.client import (
     _COA_CACHE,
+    _CONTACT_SEARCH_CACHE,
+    _LEDGER_ENDPOINT_CACHE,
+    _REPORTING_TAG_CACHE,
     _TOKEN_CACHE,
     _get_access_token,
     _get_chart_of_accounts,
     _list_all_zoho_docs,
     _token_cache,
     _zoho_request,
+    invalidate_zoho_ledger_cache,
 )
 from app.services.zoho.contacts import (
     NON_PAYEE_WORDS,
@@ -65,6 +69,9 @@ from app.services.zoho.sync import (
 
 __all__ = [
     "_COA_CACHE",
+    "_CONTACT_SEARCH_CACHE",
+    "_LEDGER_ENDPOINT_CACHE",
+    "_REPORTING_TAG_CACHE",
     "_TOKEN_CACHE",
     "CONTRA_SALARY_ACCOUNT_NAME",
     "NON_PAYEE_WORDS",
@@ -97,6 +104,7 @@ __all__ = [
     "extract_project_matched_doc_amount",
     "find_matching_active_orders",
     "get_settings",
+    "invalidate_zoho_ledger_cache",
     "list_recent_ledger_transactions",
     "match_existing_customer",
     "match_existing_order_or_customer",

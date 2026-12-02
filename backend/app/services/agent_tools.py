@@ -212,7 +212,11 @@ async def _tool_search_customers(
         or []
     )
 
-    zoho_matches = await zoho.search_zoho_contacts(q, "customer")
+    zoho_matches = (
+        await zoho.search_zoho_contacts(q, "customer")
+        if not cust_rows and not prj_rows
+        else []
+    )
     return {
         "customers": cust_rows[:8],
         "matching_projects": prj_rows[:8],
@@ -335,7 +339,11 @@ async def _tool_search_people_and_vendors(sb: Any, query: str) -> dict[str, Any]
         or q_low in (v.get("specialty") or "").lower()
     ]
 
-    zoho_vendors = await zoho.search_zoho_contacts(query, "vendor") if q_low else []
+    zoho_vendors = (
+        await zoho.search_zoho_contacts(query, "vendor")
+        if (q_low and not matched_people and not matched_vendors)
+        else []
+    )
     return {
         "people": matched_people[:10],
         "vendors": matched_vendors[:10],

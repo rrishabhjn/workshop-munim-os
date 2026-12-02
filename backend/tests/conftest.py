@@ -9,6 +9,7 @@ import pytest
 
 from app.config import get_settings
 from app.services import zoho as _zoho_svc
+from app.services.zoho import sync as _zoho_sync
 
 _OFFLINE_CLEAR_ENV_KEYS = (
     "ZOHO_ORG_ID",
@@ -25,20 +26,26 @@ _OFFLINE_CLEAR_ENV_KEYS = (
 )
 
 
+def _clear_test_caches() -> None:
+    get_settings.cache_clear()
+    _zoho_svc._COA_CACHE.clear()
+    _zoho_svc._CONTACT_SEARCH_CACHE.clear()
+    _zoho_svc._REPORTING_TAG_CACHE.clear()
+    _zoho_svc._LEDGER_ENDPOINT_CACHE.clear()
+    _zoho_sync._LAST_PULSE_SYNC_MONO.clear()
+    _zoho_sync._LAST_PNL_SYNC_MONO.clear()
+    _zoho_svc._token_cache["access_token"] = None
+    _zoho_svc._token_cache["expires_at"] = 0.0
+
+
 @pytest.fixture(autouse=True)
 def _isolate_offline_settings(monkeypatch):
     """Ensure offline unit tests never read live .env credentials or reuse stale Zoho caches."""
     for key in _OFFLINE_CLEAR_ENV_KEYS:
         monkeypatch.setenv(key, "")
-    get_settings.cache_clear()
-    _zoho_svc._COA_CACHE.clear()
-    _zoho_svc._token_cache["access_token"] = None
-    _zoho_svc._token_cache["expires_at"] = 0.0
+    _clear_test_caches()
     yield
-    get_settings.cache_clear()
-    _zoho_svc._COA_CACHE.clear()
-    _zoho_svc._token_cache["access_token"] = None
-    _zoho_svc._token_cache["expires_at"] = 0.0
+    _clear_test_caches()
 
 
 class FakeQuery:

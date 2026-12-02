@@ -330,7 +330,7 @@ async def post_opening_balance_to_zoho(
         ).eq("id", r["id"]).eq("zoho_sync_status", "opening_pending").execute()
 
     if not zoho_res.get("stubbed"):
-        await zoho.best_effort_sync_after_mutation(sb)
+        zoho.invalidate_zoho_ledger_cache()
 
     return {
         "ok": True,
