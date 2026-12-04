@@ -1,10 +1,11 @@
-import { Inbox, X } from "lucide-react";
+import { Inbox, Loader2, X } from "lucide-react";
 import AgentGoalCard from "./AgentGoalCard";
 
 export default function NeedsInfoDrawer({
   showNeedsInfo,
   onCloseNeedsInfo,
   needsInfo,
+  checkingDuplicates = false,
   drawerStagedGoals,
   errorMsg,
   goalCardProps,
@@ -13,7 +14,19 @@ export default function NeedsInfoDrawer({
 
   const mergedDrawerGoals = (needsInfo || []).map((n) => {
     const id = n.goal_id || n.id;
-    return drawerStagedGoals[id] ? { ...n, ...drawerStagedGoals[id] } : n;
+    const staged = drawerStagedGoals[id];
+    if (!staged) return n;
+    return {
+      ...n,
+      ...staged,
+      owner_name: staged.owner_name ?? n.owner_name,
+      created_at: staged.created_at ?? n.created_at,
+      source_channel: staged.source_channel ?? n.source_channel,
+      possible_duplicate:
+        staged.possible_duplicate !== undefined
+          ? staged.possible_duplicate
+          : n.possible_duplicate,
+    };
   });
   const seenDrawerIds = new Set(mergedDrawerGoals.map((n) => n.goal_id || n.id));
   for (const [id, st] of Object.entries(drawerStagedGoals)) {
@@ -33,6 +46,12 @@ export default function NeedsInfoDrawer({
               <p className="text-xs text-stone-500">
                 Open clarifications &amp; parked Zoho validation fixes (never auto-expires)
               </p>
+              {checkingDuplicates && (
+                <div className="flex items-center gap-1.5 text-[11px] text-amber-800 font-medium mt-1">
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  <span>Checking Zoho &amp; recent entries for duplicates...</span>
+                </div>
+              )}
             </div>
           </div>
           <button
@@ -55,7 +74,12 @@ export default function NeedsInfoDrawer({
             </p>
           ) : (
             mergedDrawerGoals.map((n) => (
-              <AgentGoalCard key={n.goal_id || n.id} g={n} {...goalCardProps} />
+              <AgentGoalCard
+                key={n.goal_id || n.id}
+                g={n}
+                showDrawerContext={true}
+                {...goalCardProps}
+              />
             ))
           )}
         </div>

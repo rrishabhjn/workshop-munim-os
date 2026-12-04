@@ -758,6 +758,9 @@ export default function App() {
           needsInfo={needsInfoList}
           showNeedsInfo={showNeedsInfo}
           onCloseNeedsInfo={() => setShowNeedsInfo(false)}
+          onNeedsInfoUpdated={(fresh) =>
+            applyProdData((prev) => (prev ? { ...prev, needs_info: fresh } : prev))
+          }
           undoToast={null}
           onDismissUndoToast={() => {}}
           onTriggerUndoEvents={handleUndoEvents}

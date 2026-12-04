@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, Paperclip, Send, Square, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import AgentResponseSheet from "./agent/AgentResponseSheet";
@@ -11,6 +11,7 @@ export default function AgentCommandBar({
   needsInfo,
   showNeedsInfo,
   onCloseNeedsInfo,
+  onNeedsInfoUpdated,
   undoToast,
   onDismissUndoToast,
   onTriggerUndoEvents,
@@ -30,6 +31,8 @@ export default function AgentCommandBar({
   const [editNote, setEditNote] = useState("");
   const [replyDrafts, setReplyDrafts] = useState({});
   const [drawerStagedGoals, setDrawerStagedGoals] = useState({});
+  const [liveNeedsInfo, setLiveNeedsInfo] = useState(null);
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -42,6 +45,38 @@ export default function AgentCommandBar({
   const mediaStreamRef = useRef(null);
   const audioChunksRef = useRef([]);
   const recIntervalRef = useRef(null);
+  const onNeedsInfoUpdatedRef = useRef(onNeedsInfoUpdated);
+  onNeedsInfoUpdatedRef.current = onNeedsInfoUpdated;
+
+  const refreshDrawerNeedsInfo = useCallback(async (isCancelled = () => false) => {
+    setCheckingDuplicates(true);
+    try {
+      const fresh = await apiFetch("/api/agent/needs-info?include_zoho=1");
+      if (!isCancelled() && Array.isArray(fresh)) {
+        setLiveNeedsInfo(fresh);
+        onNeedsInfoUpdatedRef.current?.(fresh);
+      }
+    } catch {
+      // Fail open silently: keep showing already-loaded Needs Info list
+    } finally {
+      if (!isCancelled()) {
+        setCheckingDuplicates(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showNeedsInfo) {
+      setLiveNeedsInfo(null);
+      setCheckingDuplicates(false);
+      return;
+    }
+    let cancelled = false;
+    refreshDrawerNeedsInfo(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [showNeedsInfo, refreshDrawerNeedsInfo]);
 
   function stopVoiceResources() {
     if (recIntervalRef.current) {
@@ -314,6 +349,7 @@ export default function AgentCommandBar({
           });
         }
         await onAfterAgentMutation();
+        if (showNeedsInfo) await refreshDrawerNeedsInfo();
         return;
       }
 
@@ -343,6 +379,9 @@ export default function AgentCommandBar({
           6000
         );
         Promise.resolve(onAfterAgentMutation()).catch(() => {});
+        if (showNeedsInfo) {
+          Promise.resolve(refreshDrawerNeedsInfo()).catch(() => {});
+        }
         return;
       }
 
@@ -362,6 +401,7 @@ export default function AgentCommandBar({
         );
       }
       await onAfterAgentMutation();
+      if (showNeedsInfo) await refreshDrawerNeedsInfo();
     } catch (err) {
       setErrorMsg(err.message || "Action failed");
     } finally {
@@ -450,6 +490,7 @@ export default function AgentCommandBar({
         );
       }
       await onAfterAgentMutation();
+      if (showNeedsInfo) await refreshDrawerNeedsInfo();
     } catch (err) {
       setErrorMsg(err.message || "Edit failed");
     } finally {
@@ -505,6 +546,7 @@ export default function AgentCommandBar({
         setErrorMsg(res.reply_text);
       }
       await onAfterAgentMutation();
+      if (showNeedsInfo) await refreshDrawerNeedsInfo();
     } catch (err) {
       setErrorMsg(err.message || "Reply failed");
     } finally {
@@ -544,7 +586,8 @@ export default function AgentCommandBar({
       <NeedsInfoDrawer
         showNeedsInfo={showNeedsInfo}
         onCloseNeedsInfo={onCloseNeedsInfo}
-        needsInfo={needsInfo}
+        needsInfo={liveNeedsInfo ?? needsInfo}
+        checkingDuplicates={checkingDuplicates}
         drawerStagedGoals={drawerStagedGoals}
         errorMsg={errorMsg}
         goalCardProps={goalCardProps}

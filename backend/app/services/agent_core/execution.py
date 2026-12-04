@@ -282,6 +282,8 @@ async def confirm_and_execute_goal(
         meta_done = {
             **(claimed.get("metadata") or {}),
             "verified_checks": verification.get("checks_run", 0),
+            "approved_by_person_id": actor_person_id,
+            "approved_by_name": actor_label,
         }
         sb.table("agent_goals").update(
             {

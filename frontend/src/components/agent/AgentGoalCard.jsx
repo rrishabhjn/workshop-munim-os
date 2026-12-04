@@ -1,7 +1,18 @@
-import { Check, Pencil, Undo2 } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, Check, Pencil, Undo2 } from "lucide-react";
+import { formatDate, formatDateTimeLocal } from "../../lib/format";
+
+function formatChannelLabel(raw) {
+  if (!raw) return "";
+  if (raw === "telegram") return "Telegram";
+  if (raw === "web_command_bar" || raw === "web") return "Web";
+  if (raw === "system") return "System";
+  return String(raw);
+}
 
 export default function AgentGoalCard({
   g,
+  showDrawerContext = false,
   editingGoalId,
   setEditingGoalId,
   editDraft,
@@ -17,10 +28,16 @@ export default function AgentGoalCard({
   handleGoalAction,
   submitGoalInlineReply,
 }) {
+  const [confirmDupArmed, setConfirmDupArmed] = useState(false);
+
   const gid = g.goal_id || g.id;
   const choices = g.choices || g.repair_options || [];
   const slots = g.collected_slots || {};
   const isEditing = editingGoalId === gid;
+  const dup = showDrawerContext ? g.possible_duplicate : null;
+  const channelLabel = formatChannelLabel(g.source_channel);
+  const showTriggerLine =
+    showDrawerContext && Boolean(g.owner_name || g.created_at || channelLabel);
   const isFinancial =
     slots.amount_inr !== undefined ||
     Boolean(slots.payment_account_code) ||
@@ -37,16 +54,57 @@ export default function AgentGoalCard({
     slots.rough_scope !== undefined ||
     slots.quoted_total !== undefined;
 
+  function onConfirmClick() {
+    if (dup && !confirmDupArmed) {
+      setConfirmDupArmed(true);
+      return;
+    }
+    setConfirmDupArmed(false);
+    handleGoalAction(gid, "confirm", null, g);
+  }
+
   return (
     <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2 text-xs">
       <div className="flex items-center justify-between gap-2">
         <span className="font-bold text-stone-900">
           {g.summary_title || g.goal_type || "Action"}
         </span>
-        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 font-semibold">
+        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 font-semibold shrink-0">
           {g.status}
         </span>
       </div>
+
+      {showTriggerLine && (
+        <div className="text-[11px] text-stone-500">
+          By {g.owner_name || "Operator"}
+          {g.created_at ? ` · ${formatDateTimeLocal(g.created_at)}` : ""}
+          {channelLabel ? ` · ${channelLabel}` : ""}
+        </div>
+      )}
+
+      {dup && (
+        <div className="bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-2 space-y-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <span className="font-bold text-amber-950">Possible Duplicate</span>
+            {dup.match_count > 1 && (
+              <span className="text-[10px] font-semibold text-amber-800">
+                (+{dup.match_count - 1} more)
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-amber-900 leading-snug">
+            Matches {dup.source_label}
+            {dup.matched_date ? ` (${formatDate(dup.matched_date)})` : ""}
+            {dup.summary ? `: ${dup.summary}` : ""}
+            {dup.matched_by
+              ? dup.matched_by_role === "approved"
+                ? ` · Approved by ${dup.matched_by}`
+                : ` · By ${dup.matched_by}`
+              : ""}
+          </div>
+        </div>
+      )}
 
       {(g.prompt || g.pending_prompt || g.receipt) && (
         <div className="text-stone-700 whitespace-pre-line">
@@ -160,11 +218,41 @@ export default function AgentGoalCard({
         </form>
       )}
 
+      {dup && confirmDupArmed && (
+        <div className="bg-amber-100/80 border border-amber-400 rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-[11px] font-semibold text-amber-950">
+            Possible duplicate — confirm and post anyway?
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => {
+                setConfirmDupArmed(false);
+                handleGoalAction(gid, "confirm", null, g);
+              }}
+              className="min-h-[36px] px-3 rounded-lg bg-amber-900 text-white font-bold disabled:opacity-50"
+            >
+              Yes, Confirm Anyway
+            </button>
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => setConfirmDupArmed(false)}
+              className="min-h-[36px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold text-stone-700"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex items-center gap-2 flex-wrap pt-1">
         {g.status === "completed" && g.undo_available && (
           <button
+            disabled={sending}
             onClick={() => handleGoalAction(gid, "undo", null, g)}
-            className="min-h-[38px] px-3 rounded-lg border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1"
+            className="min-h-[38px] px-3 rounded-lg border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1 disabled:opacity-50"
           >
             <Undo2 className="w-3.5 h-3.5" />
             <span>Undo</span>
@@ -186,15 +274,17 @@ export default function AgentGoalCard({
               return (
                 <button
                   key={ch.choice_id || i}
-                  onClick={() =>
+                  disabled={sending}
+                  onClick={() => {
+                    setConfirmDupArmed(false);
                     handleGoalAction(
                       gid,
                       "choice",
                       { slot_patch: parsedPatch },
                       g
-                    )
-                  }
-                  className="min-h-[40px] px-3 rounded-xl bg-amber-900 text-white font-semibold"
+                    );
+                  }}
+                  className="min-h-[40px] px-3 rounded-xl bg-amber-900 text-white font-semibold disabled:opacity-50"
                 >
                   {ch.label}
                 </button>
@@ -206,22 +296,31 @@ export default function AgentGoalCard({
         {g.status === "awaiting_confirmation" && (
           <>
             <button
-              onClick={() => handleGoalAction(gid, "confirm", null, g)}
-              className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white font-bold flex items-center gap-1"
+              disabled={sending}
+              onClick={onConfirmClick}
+              className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white font-bold flex items-center gap-1 disabled:opacity-50"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Confirm</span>
             </button>
             <button
-              onClick={() => openInlineEdit({ ...g, goal_id: gid })}
-              className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1"
+              disabled={sending}
+              onClick={() => {
+                setConfirmDupArmed(false);
+                openInlineEdit({ ...g, goal_id: gid });
+              }}
+              className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1 disabled:opacity-50"
             >
               <Pencil className="w-3.5 h-3.5" />
               <span>Edit</span>
             </button>
             <button
-              onClick={() => handleGoalAction(gid, "discard", null, g)}
-              className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700"
+              disabled={sending}
+              onClick={() => {
+                setConfirmDupArmed(false);
+                handleGoalAction(gid, "discard", null, g);
+              }}
+              className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700 disabled:opacity-50"
             >
               Discard
             </button>
@@ -234,8 +333,12 @@ export default function AgentGoalCard({
           <>
             {g.status === "needs_error_fix" && (
               <button
-                onClick={() => handleGoalAction(gid, "park", null, g)}
-                className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800"
+                disabled={sending}
+                onClick={() => {
+                  setConfirmDupArmed(false);
+                  handleGoalAction(gid, "park", null, g);
+                }}
+                className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 disabled:opacity-50"
               >
                 📥 Let Clerk Fix Later
               </button>
@@ -243,8 +346,9 @@ export default function AgentGoalCard({
 
             {g.status === "parked_for_clerk" && (
               <button
-                onClick={() => handleGoalAction(gid, "confirm", null, g)}
-                className="min-h-[40px] px-3 rounded-xl bg-emerald-700 text-white font-bold"
+                disabled={sending}
+                onClick={onConfirmClick}
+                className="min-h-[40px] px-3 rounded-xl bg-emerald-700 text-white font-bold disabled:opacity-50"
               >
                 Retry Zoho Push
               </button>
@@ -279,8 +383,12 @@ export default function AgentGoalCard({
             {!isEditing && (
               <button
                 type="button"
-                onClick={() => openInlineEdit({ ...g, goal_id: gid })}
-                className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1"
+                disabled={sending}
+                onClick={() => {
+                  setConfirmDupArmed(false);
+                  openInlineEdit({ ...g, goal_id: gid });
+                }}
+                className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1 disabled:opacity-50"
               >
                 <Pencil className="w-3.5 h-3.5" />
                 <span>Edit</span>
@@ -288,8 +396,12 @@ export default function AgentGoalCard({
             )}
 
             <button
-              onClick={() => handleGoalAction(gid, "discard", null, g)}
-              className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700"
+              disabled={sending}
+              onClick={() => {
+                setConfirmDupArmed(false);
+                handleGoalAction(gid, "discard", null, g);
+              }}
+              className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700 disabled:opacity-50"
             >
               Discard
             </button>

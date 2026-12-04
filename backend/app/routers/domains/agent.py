@@ -7,9 +7,10 @@ import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from app.auth import CurrentUser, get_current_user
+from app.services.needs_info_duplicates import enrich_needs_info_rows
 from .common import (
     GoalChoiceRequest,
     GoalEditRequest,
@@ -30,13 +31,24 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/agent/needs-info")
-def list_needs_info_queue(
+async def list_needs_info_queue(
+    include_zoho: bool = Query(default=False),
     user: CurrentUser = Depends(get_current_user),
 ) -> list[dict[str, Any]]:
-    sb = _pkg().get_supabase_admin()
-    _, _, can_munim = _require_prod_access(sb, user)
-    rows = sb.table("v_needs_info_queue").select("*").execute().data or []
-    return _filter_needs_info_rows(rows, can_munim=can_munim)
+    pkg = _pkg()
+    sb = pkg.get_supabase_admin()
+    _, _, can_munim = await asyncio.to_thread(_require_prod_access, sb, user)
+    rows = await asyncio.to_thread(
+        lambda: sb.table("v_needs_info_queue").select("*").execute().data or []
+    )
+    filtered = _filter_needs_info_rows(rows, can_munim=can_munim)
+    return await enrich_needs_info_rows(
+        sb,
+        filtered,
+        can_munim=can_munim,
+        include_zoho=include_zoho,
+        zoho_module=pkg.zoho,
+    )
 
 
 @router.post("/agent/turn")

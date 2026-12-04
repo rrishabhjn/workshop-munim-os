@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth import CurrentUser, clear_auth_cache, get_current_user
+from app.services.needs_info_duplicates import enrich_needs_info_rows_local
 from app.services.parallel_reads import run_parallel
 from .common import (
     CustomerCreateRequest,
@@ -62,6 +63,9 @@ async def get_munim_overview(
             "needs_info": lambda: sb.table("v_needs_info_queue").select("*").execute().data or [],
         },
     )
+    needs_info = await asyncio.to_thread(
+        enrich_needs_info_rows_local, sb, wave["needs_info"], can_munim=True
+    )
 
     return {
         "me": {"person_id": actor_id, "display_name": actor_name, "can_login_munim": True},
@@ -70,7 +74,7 @@ async def get_munim_overview(
         "customers": wave["customers"],
         "vendors": wave["vendors"],
         "people": wave["people"],
-        "needs_info": wave["needs_info"],
+        "needs_info": needs_info,
         "zoho_enabled": pkg.zoho.get_settings().zoho_enabled,
     }
 

@@ -411,4 +411,116 @@ describe("Portal Split Smoke Tests", () => {
     expect(screen.getByText("Customer Receipt ₹50,000")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Confirm/i })).toBeInTheDocument();
   });
+
+  it("renders trigger context, duplicate badge, and inline Confirm guard in Needs Info drawer", async () => {
+    const onAfterMut = vi.fn();
+    mockApiFetch.mockImplementation(async (path) => {
+      if (String(path).startsWith("/api/agent/needs-info")) {
+        return [
+          {
+            goal_id: "g-dup",
+            owner_name: "Shreyansh",
+            source_channel: "telegram",
+            created_at: "2026-12-04T06:50:46Z",
+            status: "awaiting_confirmation",
+            summary_title: "Vista Bill ₹7,316",
+            pending_prompt: "Confirm Vista Industries bill?",
+            collected_slots: { amount_inr: 7316, party_name: "Vista Industries" },
+            missing_slots: [],
+            choices: [],
+            possible_duplicate: {
+              source: "completed_goal",
+              source_label: "Approved request",
+              match_reason: "Same invoice #5836",
+              summary: "Vista Industries · ₹7,316 · Inv #5836",
+              matched_date: "2026-12-03",
+              matched_by: "Shreyansh",
+              matched_by_role: "approved",
+              match_count: 1,
+              matched_id: "g-old",
+            },
+          },
+          {
+            goal_id: "g-clean",
+            owner_name: "Ansh",
+            source_channel: "web_command_bar",
+            created_at: "2026-12-04T07:10:00Z",
+            status: "awaiting_confirmation",
+            summary_title: "Lalit Advance ₹2,000",
+            pending_prompt: "Confirm ₹2,000 to Lalit Ji?",
+            collected_slots: { amount_inr: 2000, party_name: "Lalit Ji" },
+            missing_slots: [],
+            choices: [],
+            possible_duplicate: null,
+          },
+        ];
+      }
+      return { ok: true, status: "completed", receipt: "Saved" };
+    });
+
+    render(
+      <AgentCommandBar
+        domainScope="munim"
+        viewingProjectId={null}
+        paymentAccounts={[]}
+        needsInfo={[]}
+        showNeedsInfo={true}
+        onCloseNeedsInfo={vi.fn()}
+        onNeedsInfoUpdated={vi.fn()}
+        undoToast={null}
+        onDismissUndoToast={vi.fn()}
+        onTriggerUndoEvents={vi.fn()}
+        onAfterAgentMutation={onAfterMut}
+        onViewOrder={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Possible Duplicate")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/By Shreyansh .* Telegram/i)).toBeInTheDocument();
+    expect(screen.getByText(/By Ansh .* Web/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Matches Approved request .* Vista Industries · ₹7,316 · Inv #5836 · Approved by Shreyansh/i)
+    ).toBeInTheDocument();
+
+    const confirmBtns = screen.getAllByRole("button", { name: /^Confirm$/i });
+    fireEvent.click(confirmBtns[0]);
+    expect(screen.getByText(/Possible duplicate — confirm and post anyway\?/i)).toBeInTheDocument();
+    expect(mockApiFetch).not.toHaveBeenCalledWith(
+      "/api/agent/goals/g-dup/confirm",
+      expect.anything()
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    expect(screen.queryByText(/Possible duplicate — confirm and post anyway\?/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^Confirm$/i })[0]);
+    fireEvent.click(screen.getByRole("button", { name: /Yes, Confirm Anyway/i }));
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/agent/goals/g-dup/confirm",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+
+    const discardBtns = screen.getAllByRole("button", { name: /^Discard$/i });
+    fireEvent.click(discardBtns[0]);
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/agent/goals/g-dup/discard",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+
+    // Unflagged card confirms in 1 tap without guard
+    const remainingConfirmBtns = screen.getAllByRole("button", { name: /^Confirm$/i });
+    fireEvent.click(remainingConfirmBtns[1]);
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/agent/goals/g-clean/confirm",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+  });
 });

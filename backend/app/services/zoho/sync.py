@@ -527,6 +527,7 @@ async def list_recent_ledger_transactions(
                         "party_name": party_resolved,
                         "customer_name": cust_name,
                         "description": str(x.get("description") or ""),
+                        "offset_account_name": offset_name,
                         "reference_number": ref,
                         "status": str(x.get("status") or ""),
                     }
@@ -548,6 +549,7 @@ async def list_recent_ledger_transactions(
                         "party_name": str(x.get("vendor_name") or "").strip(),
                         "customer_name": "",
                         "description": f"Bill #{x.get('bill_number') or ''} {x.get('notes') or ''}".strip(),
+                        "doc_number": str(x.get("bill_number") or ""),
                         "reference_number": str(x.get("reference_number") or x.get("bill_number") or ""),
                         "status": str(x.get("status") or "draft"),
                     }
@@ -569,6 +571,7 @@ async def list_recent_ledger_transactions(
                         "party_name": cname,
                         "customer_name": cname,
                         "description": f"Inv #{x.get('invoice_number') or ''} {x.get('notes') or ''}".strip(),
+                        "doc_number": str(x.get("invoice_number") or ""),
                         "reference_number": str(x.get("reference_number") or x.get("invoice_number") or ""),
                         "status": str(x.get("status") or "draft"),
                     }
@@ -618,6 +621,13 @@ async def list_recent_ledger_transactions(
                 or str(slots.get("payment_account_code") or "")
             )
             party = str(slots.get("party_name") or slots.get("full_name") or "").strip()
+            offset_label = (
+                local_acc_names.get(str(slots.get("to_payment_account_id") or ""))
+                or local_acc_names.get(str(slots.get("to_payment_account_code") or "").lower())
+                or str(slots.get("to_payment_account_code") or "")
+                if op == "float_transfer"
+                else ""
+            )
             raw_rows.append(
                 {
                     "id": str(g.get("id") or ""),
@@ -632,6 +642,8 @@ async def list_recent_ledger_transactions(
                     "party_name": party,
                     "customer_name": party if mapped_type in ("customer_receipt", "customer_payment", "invoice") else "",
                     "description": str(slots.get("notes") or g.get("summary_title") or ""),
+                    "doc_number": str(slots.get("invoice_no") or ""),
+                    "offset_account_name": offset_label,
                     "reference_number": str((steps[0].get("result") or {}).get("reference_number") if steps else ""),
                     "status": "draft" if mapped_type in ("bill", "invoice") else "completed",
                 }

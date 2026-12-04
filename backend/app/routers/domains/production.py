@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from app.auth import CurrentUser, get_current_user
 from app.services.goal_primitives import merge_unique_str_list
+from app.services.needs_info_duplicates import enrich_needs_info_rows_local
 from app.services.parallel_reads import run_parallel
 from .common import (
     BulkMaterialStatusRequest,
@@ -136,7 +137,11 @@ def get_production_overview(
         for o in orders
     ]
     whos_doing_what = pkg.step_executors.enrich_whos_doing_what_rows(sb, wave1["whos_raw"])
-    needs_info = _filter_needs_info_rows(wave1["needs_raw"], can_munim=can_munim)
+    needs_info = enrich_needs_info_rows_local(
+        sb,
+        _filter_needs_info_rows(wave1["needs_raw"], can_munim=can_munim),
+        can_munim=can_munim,
+    )
     sanitized_people = (
         people
         if can_munim
