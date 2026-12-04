@@ -1,8 +1,10 @@
 # Unified Technical Blueprint: Custom Furniture & Turnkey Interior Workshop OS (Beawar, Rajasthan)
 
+> **Living Architecture & Rules:** This blueprint originated the product architecture. For the authoritative live engineering design, enforcement contracts, and active Zoho/concurrency rules, read [ENGINEERING_DESIGN.md](ENGINEERING_DESIGN.md) and [GEMINI.md](../GEMINI.md) alongside this document (and see [INVENTORY_MODULE.md](INVENTORY_MODULE.md) for full inventory details).
+
 **TL;DR:** Today, the workshop tracks ₹40L+ of monthly movements, ~18 salaried workers, piece-rate contractors, and multi-city custom furniture / turnkey interior builds (`₹15K` pieces up to `₹23L` full-home builds across Beawar, Jaipur, Ajmer, Chittorgarh) across WhatsApp chats, manual bills, and a 27-tab spreadsheet—causing hidden Debtor conflicts, blank-account cash entries, silent `=SUM()` drops, and lost visibility on *"who has the ball right now."*
 
-We unite everything over **one canonical Supabase PostgreSQL Master Data Spine** (`customers`, `vendors`, `people`, `payment_accounts`, `projects`), surfaced cleanly through **2 dedicated web/Mini App domains** (`Production Lifecycle` and `Munim & HR`), **3 purpose-built Telegram channels** (`Production`, `Munim Finance`, `Worker Attendance`), **Zoho Books India as the 100% GST-Off Internal Management Book of Record**, and a channel-agnostic, self-healing **AI-Native `AgentCore`** (`gemini-decision-1` + `gemini-4-hydrogen` Interactions API).
+We unite everything over **one canonical Supabase PostgreSQL Master Data Spine** (`customers`, `vendors`, `people`, `payment_accounts`, `projects`), surfaced cleanly through **4 isolated web/Mini App portals** (`/production`, `/inventory`, `/munim`, and zero-financials `/attendance`), **4 purpose-built Telegram channels** (`Production`, `Munim Finance`, `Worker Attendance`, and stock-only `Opening Inventory`), **Zoho Books India as the 100% GST-Off Internal Management Book of Record**, and a channel-agnostic, self-healing **AI-Native `AgentCore`** (`gemini-decision-1` + `gemini-4-hydrogen` Interactions API).
 
 ---
 
@@ -10,10 +12,11 @@ We unite everything over **one canonical Supabase PostgreSQL Master Data Spine**
 
 ```mermaid
 flowchart TD
-    subgraph Channels["3 Dedicated Telegram Channels + In-App Command Bars"]
+    subgraph Channels["4 Dedicated Telegram Channels + In-App Command Bar"]
         TG_PROD["1. Production Channel & /production Command Bar (Shreyansh, Ansh, Estimators)"]
         TG_FIN["2. Munim Finance Channel & /munim Command Bar (Shreyansh, Ansh, Clerk)"]
         TG_ATT["3. Worker Attendance Group (~18 Salaried Workers' Smartphones)"]
+        TG_INV["4. Opening Inventory Channel (TELEGRAM_INVENTORY_CHAT_ID · stock-only)"]
     end
 
     subgraph AI["AI-Native AgentCore (Cloud Run + Cloud Tasks, asia-south1)"]
@@ -23,27 +26,32 @@ flowchart TD
 
     subgraph Spine["Shared Master Data Spine (Supabase PostgreSQL, ap-south-1)"]
         MD["customers · vendors · people (operators, karigars, proxy aliases) · payment_accounts"]
-        OPS_DB["projects · project_items · stage_events · agent_goals · workshop_memory"]
-        HR_DB["worker_attendance · worker_advances · monthly_fnf_settlements · owner_pulse_cache"]
+        OPS_DB["projects · project_items · stage_events · inventory_items · inventory_movements · agent_goals · workshop_memory"]
+        HR_DB["worker_attendance · labor_allocations · attendance_month_locks · worker_payroll_entries · owner_pulse_cache"]
     end
 
-    subgraph Domains["2 Focused Web / Mini App Domains + True Accounting Engine"]
-        APP_PROD["Domain 1: Production Lifecycle (/production — Who's Doing What + All Orders)"]
-        APP_MUNIM["Domain 2: Munim & HR (/munim — Attendance/FnF + Owner Pulse + Master Directory)"]
-        ZOHO["Zoho Books India — 100% Internal Management Book (GST-Off: 8 Banks, Cash Galla, 4 Floats, Debtors, Vendors)"]
+    subgraph Domains["4 Focused Web / Mini App Portals + True Accounting Engine"]
+        APP_PROD["Portal 1: Production Lifecycle (/production — Who's Doing What + All Orders)"]
+        APP_INV["Portal 2: Workshop Inventory (/inventory — Stock, To Buy & Gate-In, Stock Ledger)"]
+        APP_MUNIM["Portal 3: Munim & HR (/munim — Owner Pulse, Ledger, Site Labor COGS, FnF, Directory)"]
+        APP_ATT["Portal 4: Worker Attendance (/attendance — Zero-Financials Mark Today, Grid, OCR Register)"]
+        ZOHO["Zoho Books India — 100% Internal Management Book (GST-Off: Axis, RGB, CCRGB, Cash Galla, Rohit Wallet, Kamlesh Wallet)"]
     end
 
     TG_PROD --> DEC
     TG_FIN --> DEC
     TG_ATT --> DEC
+    TG_INV --> DEC
     DEC --> HYDRO
     HYDRO <--> MD
     HYDRO <--> OPS_DB
     HYDRO <--> HR_DB
-    HYDRO -->|"1-Tap Confirm -> Instant Push (Bills/Invoices strictly as Drafts)"| ZOHO
+    HYDRO -->|"1-Tap Confirm -> Instant Push (Open AP Bills, Customer Invoices strictly as Draft)"| ZOHO
     ZOHO -->|"Syncs Balances & Auto-Updates Payment Track"| Spine
     APP_PROD <--> OPS_DB
+    APP_INV <--> OPS_DB
     APP_MUNIM <--> HR_DB
+    APP_ATT <--> HR_DB
 ```
 
 ---
@@ -77,27 +85,25 @@ Built strictly for the **~4–5 Office/Supervisor Operators** (`Shreyansh`, `Ans
 
 ---
 
-## 3. Domain 2: Munim & HR (`/munim` + Munim Finance & Attendance Channels)
+## 3. Portals 2, 3 & 4: Inventory (`/inventory`), Munim & HR (`/munim`) & Attendance (`/attendance`)
 
 ### 3.1 Zoho Books = 100% Internal Management Book (GST-Off, Standard Plan ~₹749/mo)
 - Uses **Zoho Books India Standard Plan (~₹749/mo)**—linking orders `1:1` via **Zoho Reporting Tags (`Project` tag option)** + `cf_project_code` / `reference_number` instead of paying ₹1,499/mo for Zoho Professional's `Projects` module.
-- Records **100% of real money at gross deal value** across:
-  - **8 Bank / OD Accounts:** `Axis`, `RGB`, `CCRGB`, `ICICI`, `IDFC`, `SBI`, `Canara Bank`, `Paytm`.
-  - **Physical Shop Cash:** `Cash Galla`.
-  - **4 Supervisor Floats (`Petty Cash`):** `Prakash Ji Float`, `Kamlesh Bhaiya Float`, `Manu Bhaiya Wallet`, `Ansh Wallet` (handling both upfront floats via `Transfer Fund` and negative out-of-pocket site spending until reimbursed).
-  - **Zoho Vendors:** Raw material suppliers (`Abhinandan`, `RP Wood`, `Shivam Traders`, `Polo`) + piece-rate job contractors (`Manish Cushioning`, `Sunil False Ceiling`), using native **Zoho Vendor Advances** settled against Order-tagged Bills.
+- Records **100% of real money at gross deal value** across the **6 active payment accounts (`010_six_active_accounts.sql`)**:
+  - **Banks / OD (3):** `Axis Bank`, `RGB`, `CCRGB`.
+  - **Cash & Supervisor Wallets (3):** `Cash Galla` (`Cash`), `Rohit Wallet`, `Kamlesh Wallet` (handling both upfront floats via `Transfer Fund` and negative out-of-pocket site spending until reimbursed).
+  - **Zoho Vendors:** Raw material suppliers (`Abhinandan`, `RP Wood`, `Shivam Traders`, `Polo`) + piece-rate job contractors (`Manish Cushioning`, `Sunil False Ceiling`), using native **Zoho Vendor Advances** and **FIFO auto-clearing of `Open` AP Bills** on `vendor_payment`.
 - **Official GST tax invoices & Tally GSTR filings** are handled separately with the Beawar CA.
-- **Smart Auto-Bridge:** `Leads` stay in Supabase only; Zoho Contact + `1:1` Zoho `Project` Reporting Tag option auto-create when a deal converts (`Advance In` / first financial entry).
-- **Instant Push, Idempotency & Draft Boundary:** Every Zoho write stamps deterministic `goal_step_id` in `reference_number` (queried before retry; `429/5xx` auto-retry silently via Cloud Tasks while `400` triggers LLM repair). Expenses, Float Transfers, Customer Receipts, Vendor Advances, and Salary Payouts push to Zoho immediately upon 1-tap `[✅ Confirm]`; automated **Supplier Bills and Customer Invoices strictly land as `Draft`** for Clerk verification inside Zoho Books.
+- **Smart Auto-Bridge & Supabase-First Matching:** `Leads` stay in Supabase only; contact resolution matches Supabase `customers` / `vendors` first (querying Zoho `/contacts` only when `0` local matches exist), and a `1:1` Zoho `Project` Reporting Tag option auto-creates when a deal converts (`Advance In` / first financial entry).
+- **Instant Push, Idempotency & Draft Boundary:** Every Zoho write stamps deterministic `goal_step_id` in `reference_number` (queried before retry; `429/5xx` auto-retry silently via Cloud Tasks while `400` triggers LLM repair). Expenses, Float Transfers, Customer Receipts, Vendor Advances, Inventory Asset/COGS Journals, Salary Payouts, and **unpaid Supplier Bills (*Udhaar*, posted as `Open` Accounts Payable and auto-cleared FIFO on `vendor_payment`)** push to Zoho immediately upon 1-tap `[✅ Confirm]`; automated **Customer Invoices MUST strictly stay `Draft`** for Clerk verification inside Zoho Books.
 
-### 3.2 Worker Attendance (`>6:00 PM` OT) & Monthly FnF Payroll
-- **Self-Phone Photo Check-In/Out:** ~18 salaried workers post factory/site arrival & departure photos from their own smartphones in the **Telegram Attendance Group** → matched via `telegram_user_id → people.id`, timestamped in `IST`, compressed to private GCS, with missed check-outs flagged automatically.
-- **Automated Hours + Discretionary Monthly FnF Sheet:** Tracks daily hours, `>6:00 PM` overtime hours, absent days, and month-tagged salary advances (`Oct Adv` / `Nov Adv`, including proxy transfers like `Ruksar Bano → Lala Ji`); Shreyansh/Clerk review & approve final earned pay on the 1st–5th and push payouts to Zoho.
+### 3.2 Worker Attendance (`/attendance` zero-financials), Site Labor COGS & Monthly FnF Payroll (`/munim`)
+- **Isolated `/attendance` Clerk Portal (`Mark Today` -> `Grid & Summary` -> `Upload Register`):** Strictly strips all salaries, rates, INR totals, allocation UUIDs, and customer phones (`can_login_attendance` or `can_login_munim`). Supports Hindi worker names alongside English names, strict 24h `HH:MM` (9:00–18:00 shift, auto `60m` lunch `> 5h`), `Factory` / Customer Site / Custom / multi-site split locations, `people.track_attendance`, Gemini OCR register scans, and Telegram attendance photo intake (`>6:00 PM` OT).
+- **Site Labor COGS & Monthly FnF Sheet (`/munim`):** Links attendance days to customer projects (`labor_allocations`), enforces `attendance_month_locks`, tracks month-tagged salary advances (`Oct Adv` / `Nov Adv`, including proxy transfers like `Ruksar Bano → Lala Ji`), and pushes Monthly FnF payouts and labor journals to Zoho.
 
-### 3.3 Focused 3-Screen `/munim` App
-1. **Worker Attendance & Monthly FnF Payroll**
-2. **Mobile "Owner Pulse" Dashboard** (read-only Zoho mirror: `Cash Galla`, `Banks`, `Floats`, `Debtors`, `Vendor Dues`, `Project P&L`)
-3. **Shared Master Directory & Archive** (`Customers`, `Vendors`, `People`, `Payment Accounts`, aliases, and pre-cutoff `historical_archive`)
+### 3.3 Focused `/munim` & `/inventory` Screens
+- **`/inventory` (`can_login_prod` / `can_login_munim`; purchase rates & opening values gated to `can_login_munim`):** `📦 Workshop Stock`, `🛒 To Buy & Gate-In`, and `📜 Stock Ledger` + dedicated stock-only `Opening Inventory` Telegram channel (`TELEGRAM_INVENTORY_CHAT_ID`).
+- **`/munim` (`can_login_munim`):** **Owner Pulse** (read-only Zoho mirror: `Cash Galla`, `Banks`, `Wallets`, `Debtors`, `Vendor Dues`, `Project P&L` with 5m stale guard + 3m P&L cooldown), **Ledger / Passbook**, **Site Labor COGS & Monthly FnF Payroll**, and **Shared Master Directory & Archive** (`Customers`, `Vendors`, `People`, `Payment Accounts`, aliases, `historical_archive`).
 
 ---
 
@@ -113,27 +119,28 @@ Built strictly for the **~4–5 Office/Supervisor Operators** (`Shreyansh`, `Ans
 | **Historical Clean Printed PDFs** | **Batch API** (`gemini-3.5-flash-lite`) | **`low`** | \$0.15 in / \$1.25 out | One-time legacy printed PDF archive only. |
 
 ### 4.2 Goal-Oriented Safeguards
-1. **Homonym Disambiguation & Fast Customer Onboarding:** Checks `customers` (active + past) + Zoho Contacts before acting (`[Existing Active Order]` / `[Repeat Customer — New Lead]` / `[➕ New Customer: Full Name + Site Area + Rough Scope]`).
+1. **Homonym Disambiguation & Fast Customer Onboarding:** Checks Supabase `customers` (active + past) first (falling back to Zoho Contacts only on `0` local hits) before acting (`[Existing Active Order]` / `[Repeat Customer — New Lead]` / `[➕ New Customer: Full Name + Site Area + Rough Scope]`).
 2. **Risk-Tiered Autonomy:** Unambiguous Production lifecycle moves **auto-commit + `[↩️ Undo]`**; money/Zoho writes, new entities, and ambiguities always pause to ask/confirm first (requiring explicit `payment_account` so blank-account rows never recur).
 3. **Multi-Goal Topic Switching:** Unrelated new messages open a fresh `agent_goal` while keeping unfinished clarifications parked in the **`Needs Info (N)`** drawer.
 4. **Step-Checkpointed Self-Healing:** Completed Supabase/GCS steps never duplicate on retry; Zoho/DB errors generate plain Hinglish 1-tap repair buttons + **`[📥 Let Clerk Fix Later]`**.
 
 ---
 
-## 5. Unified Data Spine Schema (`006_unified_multi_domain_and_agent.sql`)
+## 5. Unified Data Spine Schema (`006`–`014` Sequential Migrations)
 
 | Table / View | Role Across Domains | Key Columns |
 | :--- | :--- | :--- |
-| `customers` | Canonical customer identity (`1:N` projects, `1:1` Zoho Contact) | `id`, `full_name`, `area_landmark`, `phone`, `zoho_contact_id`, `aliases[]`, `metadata` |
+| `customers` | Canonical customer identity (`1:N` projects) | `id`, `full_name`, `area_landmark`, `phone`, `zoho_contact_id`, `aliases[]`, `metadata` |
 | `vendors` | Raw material suppliers + piece-rate contractors (`Manish Cushioning`, `Sunil`) | `id`, `canonical_name`, `vendor_kind` (`supplier \| contractor`), `zoho_contact_id`, `aliases[]`, `phone` |
-| `people` | Office operators, ~18 salaried karigars, and Mistri roster | `id`, `full_name`, `person_type` (`operator \| salaried_karigar \| contractor_mistri`), `role_tags[]`, `email`, `telegram_user_id`, `payout_aliases[]`, `linked_vendor_id`, `monthly_salary_inr`, `is_default_purchase`, `is_default_qc` |
-| `payment_accounts` | Canonical Banks, `Cash Galla`, and Supervisor Floats (`1:1` Zoho) | `id`, `code`, `display_name`, `account_kind` (`bank \| cash_galla \| float`), `zoho_account_id`, `custodian_person_id` |
+| `people` | Office operators, ~18 salaried karigars, and Mistri roster (`012`/`013`) | `id`, `full_name`, `hindi_name`, `person_type`, `role_tags[]`, `track_attendance`, `can_login_*`, `email`, `telegram_user_id`, `payout_aliases[]`, `linked_vendor_id`, `monthly_salary_inr` |
+| `payment_accounts` | Active Banks (`Axis`, `RGB`, `CCRGB`), `Cash Galla`, and Wallets (`Rohit`, `Kamlesh`) (`010`) | `id`, `code`, `display_name`, `account_kind` (`bank \| cash_galla \| float`), `zoho_account_id`, `custodian_person_id`, `is_active` |
 | `projects` | Customer order container (`Tier 1` pipeline + parallel tracks + Zoho Standard link) | `id`, `project_code`, `customer_id`, `rough_scope`, `pipeline_stage`, `material_stage`, `payment_stage`, `boq_scope_changed`, `current_owner_ids[]`, `sizing_mistri_id`, `material_owner_id`, `zoho_tag_option_id`, `quoted_total`, `paid_cache_inr`, `cost_cache_inr` |
 | `project_items` | Flat execution cards (`'Kitchen'`, `'Master Bed'`) | `id`, `project_id`, `item_name`, `item_stage` (`in_shop \| packed_ready \| at_site \| qc_done`), `production_mistri_id`, `assembly_mistri_id`, `qc_passed_by_id`, `stage_entered_at`, `photo_paths[]` |
+| `inventory_items` & `inventory_movements` | Standing workshop SKUs (`avg_unit_cost_inr`), opening stock (`014`), gate-ins, attributions & ledger (`009`) | `name`, `category`, `on_hand_qty`, `avg_unit_cost_inr`, `movement_type`, `qty_delta`, `settlement_mode`, `zoho_sync_status`, `is_undone` |
 | `stage_events` | Immutable audit, duration analytics & 1-tap `[Undo]` snapshots | `id`, `project_id`, `item_id`, `track`, `from_stage`, `to_stage`, `assigned_people_ids[]`, `actor_person_id`, `duration_hours`, `is_undone` |
 | `telegram_inbox_buffer` | 2.5s burst debounce & `update_id` dedup for rapid-fire messages | `telegram_update_id`, `chat_id`, `user_id`, `payload`, `batch_claimed_at`, `processed_at` |
 | `agent_goals` | Canonical omnichannel state checklist (zero silent expiry), checkpoints & repairs | `id`, `owner_person_id`, `source_channel`, `domain_scope`, `goal_type`, `status`, `heard_transcript`, `collected_slots`, `missing_slots`, `steps[]`, `repair_options[]`, `undo_event_ids[]` |
-| `worker_attendance` | Daily Telegram photo check-ins, check-outs & `>6:00 PM` OT | `id`, `person_id`, `work_date`, `check_in_at`, `check_out_at`, `in_photo_path`, `out_photo_path`, `worked_minutes`, `overtime_minutes`, `status` |
+| `worker_attendance`, `labor_allocations`, `attendance_month_locks`, `attendance_register_uploads` | Daily check-in/out + OCR uploads, multi-site splits, COGS allocation & month locks (`011`–`013`) | `person_id`, `work_date`, `worked_minutes`, `overtime_minutes`, `site_project_id`, `location_splits`, `attributed_allocation_id`, `salary_month`, `is_locked` |
 | `worker_payroll_entries` & `monthly_fnf_sheets` | Month-tagged salary advances (`Oct Adv`) & discretionary Monthly FnF | `person_id`, `salary_month`, `entry_type` (`advance \| fnf_payout \| bonus_adjustment`), `amount_inr`, `payment_account_id`, `zoho_txn_id` |
 
 ---
@@ -141,5 +148,5 @@ Built strictly for the **~4–5 Office/Supervisor Operators** (`Shreyansh`, `Ans
 ## 6. Explicit Scope Boundaries & `October main` Cutover
 
 - **Permanently Excluded:** Pre-sales BOM / brand-tier quote calculators (costing stays external).
-- **Parked (`v2` Backlog):** Structured BOQ verification (`estimated_qty` vs `verified_boq_qty`), Ansh shop stock check (`v_master_purchase_list`), and Factory Gate-In / Site Material Challans + Returnable Tools.
-- **`October main` Full Historical Replay (`1 Oct+`):** Automated normalization script splits the 9 slash-separated rows, fixes the 6 `Debit/Credit` inversions, generates a 15-minute Clerk sign-off sheet for the ~20 blank-account / Debtor-conflict rows, seeds the Shared Master Spine (`~35 customers`, `~30 vendors`, `~18 workers + proxy aliases`, `13 payment accounts`), and replays `1 Oct+` transactions cleanly into Zoho Books + Worker Khata.
+- **Parked (`v2` Backlog):** Structured BOQ verification (`estimated_qty` vs `verified_boq_qty`), post-project leftover-to-stock reversals, and Factory Gate-In / Site Material Challans + Returnable Tools.
+- **Cutover Tooling (`scripts/reset_clean_slate.py` & `scripts/load_cutover_opening.py`):** Loads active Customer Orders, Supplier/Contractor Opening *Udhaar*, Staff Base Salaries & Advances, and `account_balances` for the 6 active accounts; see [CLEAN_SLATE_CUTOVER.md](CLEAN_SLATE_CUTOVER.md).

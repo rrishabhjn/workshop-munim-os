@@ -1,8 +1,8 @@
 # Workshop Inventory & Procurement Module — Product & Technical Spec
 
-**Status:** Implemented (`009_inventory_module.sql`)  
+**Status:** Implemented (`009_inventory_module.sql`, `014_inventory_opening_balance.sql`)  
 **Target App:** Workshop Munim OS (Beawar Custom Furniture & Turnkey Interior Workshop)  
-**Navigation Route:** `/inventory` (**`📦 Inventory`** top-level domain alongside `🏭 Production` and `📒 Munim`)
+**Navigation Route:** `/inventory` (**`📦 Inventory`** top-level domain alongside `🏭 Production`, `📒 Munim`, and isolated `👷 Attendance`)
 
 ---
 
@@ -47,8 +47,8 @@ Keeping **physical workshop stock & customer material allocation in Supabase (`�
 ## 2. Navigation, Access & 3-Sub-Tab UI (`/inventory`)
 
 ### 2.1 Top-Level Header & Access Control
-- **Header Switcher (`frontend/src/App.jsx`):** Add **`📦 Inventory`** (`/inventory`) as a 3rd top-level domain tab alongside **`🏭 Production`** (`/production`) and **`📒 Munim`** (`/munim`).
-- **Access Control:** Keep login and visibility identical for all authenticated app users (`app_users` allowlist)—**no module-specific access gating** for now.
+- **Header Switcher (`frontend/src/App.jsx`):** **`📦 Inventory`** (`/inventory`) sits alongside **`🏭 Production`** (`/production`) and **`📒 Munim`** (`/munim`); **`👷 Attendance`** (`/attendance`) stays strictly isolated.
+- **Access Control (Live RBAC):** Stock overview, SKU quantities, `To Buy`, and stock pulls require `_require_prod_access` (`can_login_prod` or `can_login_munim`, blocking `/attendance`-only clerks); purchase rates (`[Enter Rate]`, unit costs, stock values), opening balance entries (`014_inventory_opening_balance.sql`), and movement `[↩️ Undo]` are gated strictly to `_require_munim_access` (`can_login_munim`).
 - **Table Layout Rule:** Use **flat, sortable tables** across `📦 Inventory` (NO category group headers and NO vendor grouping). Render `Category` (`material_categories`) as a regular sortable/filterable attribute column alongside `Material`, `Qty`, `Unit`, `Avg Rate ₹`, `Value ₹`, etc.
 
 ### 2.2 Sub-Tab 1 — `📦 Workshop Stock`
@@ -123,8 +123,7 @@ All Zoho writes use deterministic `reference_number` idempotency (`goal_step_id`
 | **`Rate Pending`** | `+on_hand_qty` (Stock) and/or `In Shop` (Customer) | **None yet** (`zoho_sync_status = 'rate_pending'`) | When `[Enter Rate]` is filled later, pushes the selected `Paid Now` / `Open AP` / `Manual` entry and updates `avg_unit_cost_inr` without re-adding qty. |
 
 ### 3.4 Automatic FIFO Settlement for `Udhaar` Vendor Payments
-- Currently `backend/app/services/zoho/ledger.py` (`entry_kind == "vendor_payment"`) posts `POST /vendorpayments` without linking open bills.
-- **Required Upgrade:** When recording a `vendor_payment` in Munim or via AgentCore:
+- **Implemented Behavior (`backend/app/services/zoho/ledger.py` & `bills.py`):** When recording a `vendor_payment` in Munim or via AgentCore:
   1. Query `GET /bills?vendor_id={vendor_id}&status=open` (and `partially_paid` if applicable), sorted oldest `date` first (FIFO).
   2. Allocate `amount_inr` across open bills' `balance` into `bills: [{"bill_id": ..., "amount_applied": ...}]`.
   3. Post `POST /vendorpayments` with `bills[]` attached (any surplus beyond open AP naturally remains on the vendor as an unapplied Vendor Advance).
@@ -141,10 +140,11 @@ All Zoho writes use deterministic `reference_number` idempotency (`goal_step_id`
   - Positive count gain (found stock): `Debit Workshop Inventory (Asset)` / `Credit Stock Count Variance / COGS` (untagged).
 - **Same-Day `[↩️ Undo]`:** Stock Ledger rows created on the current IST day support 1-click `[↩️ Undo]`, deleting/voiding the Zoho entry (`mutations.py`, including `/journals/{id}`) and restoring prior stock qty & weighted avg rate.
 
-### 3.6 Line-Level Project P&L Sync (`backend/app/services/zoho/sync.py`)
-- Update `sync_project_financial_caches()` in `backend/app/services/zoho/sync.py`:
-  - Fetch `/invoices`, `/bills`, `/expenses`, and `/journals` (non-void).
-  - Because **mixed supplier receipts** and **manual journals** carry Reporting Tags **per `line_item`** (not only at the document header), sum matched **`line_item` amounts** whenever a document contains line-level tags (falling back to document `total` only when a single project tag sits at the header with untagged lines), ensuring `projects.zoho_bills_cache` / `cost_cache_inr` and `v_project_pnl` accurately reflect both direct custom pass-throughs and stock-attributed journals.
+### 3.6 Line-Level Project P&L Sync & Non-Cash Sync Skip (`backend/app/services/zoho/sync.py`)
+- `sync_project_financial_caches()` in `backend/app/services/zoho/sync.py`:
+  - Fetches `/invoices`, `/bills`, `/expenses`, and `/journals` (non-void), guarded by a **`180s` (`3m`) cooldown** (`_LAST_PNL_SYNC_MONO`) unless `force=True`.
+  - Because **mixed supplier receipts** and **manual journals** carry Reporting Tags **per `line_item`** (not only at the document header), sums matched **`line_item` amounts** whenever a document contains line-level tags (falling back to document `total` only when a single project tag sits at the header with untagged lines), ensuring `projects.zoho_bills_cache` / `cost_cache_inr` and `v_project_pnl` accurately reflect both direct custom pass-throughs and stock-attributed journals.
+  - Non-cash inventory journal mutations (`inventory.py` / `inventory_opening.py` — Customer Attribution, Count Adjust, Manual/Opening Journals, and non-cash Undo) call `zoho.invalidate_zoho_ledger_cache()` directly rather than triggering a full `best_effort_sync_after_mutation(sb)` Owner Pulse bank sync.
 
 ---
 
@@ -167,7 +167,7 @@ When custom client items arrive on an invoice or Gate-In (`Walnut Louver` pre-li
 
 ## 5. Database Schema & Supabase Security Checklist
 
-> **Migration Numbering Note:** Defer assigning the exact sequential migration filename until current uncommitted `main` changes land (target next number after `008_four_cash_wallets.sql`, e.g., `supabase/migrations/009_inventory_module.sql`).
+> **Implemented Migrations:** Applied sequentially in `supabase/migrations/009_inventory_module.sql` (core catalog & ledger) and `supabase/migrations/014_inventory_opening_balance.sql` (opening balance support).
 
 ### 5.1 Security & Modeling Invariants (Per `GEMINI.md`)
 - Enable RLS on every new table (`inventory_items`, `inventory_movements`).
@@ -177,7 +177,7 @@ When custom client items arrive on an invoice or Gate-In (`Walnut Louver` pre-li
 - Use `NUMERIC(12,2)` on all monetary amounts (`NUMERIC(12,3)` or `NUMERIC(12,2)` for fractional quantities like `mtr`/`kg`/`ltr`), and include `metadata JSONB NOT NULL DEFAULT '{}'::jsonb` on core tables.
 - Zero `SECURITY DEFINER` functions in `public`.
 
-### 5.2 Planned DDL Blueprint
+### 5.2 Core DDL (`009_inventory_module.sql`)
 
 ```sql
 -- 1. Standing Reusable Workshop Stock Catalog
@@ -322,25 +322,25 @@ ORDER BY mc.sort_order, im.material_name;
 
 ---
 
-## 6. Omnichannel `AgentCore`, Cron & File Touchpoint Plan
+## 6. Omnichannel `AgentCore`, Cron & Implemented Module Map
 
-### 6.1 `AgentCore` & 2 Telegram Channels
-- **Active Channels:** Works seamlessly from the **2 active Telegram channels** (`Production` + `Munim Finance`) and the persistent Web/Mini App Command Bar across all 3 tabs (`/production`, `/inventory`, `/munim`). No additional Telegram channel is created.
+### 6.1 `AgentCore` & Opening Inventory Telegram Channel
+- **Active Channels:** Works seamlessly from `Production`, `Munim Finance`, and the dedicated stock-only **Opening Inventory** Telegram group (`TELEGRAM_INVENTORY_CHAT_ID` -> `domain_channel = "inventory_opening"` in `routers/telegram.py`, strictly blocking payments/vendors and routed to `step_executors/inventory_opening.py`), plus the persistent Web/Mini App Command Bar across `/production`, `/inventory`, and `/munim`.
 - **Risk-Tiered Autonomy Boundary:**
   - **Pause with `[✅ Confirm]` `[✏️ Edit]` `[❌ Cancel]`:** Any Zoho-touching inventory action — priced Stock Load (`Paid Now`, `Vendor Udhaar`, `Manual`), Customer Attribution (`Qty × Avg Rate ₹` Journal), and Count Adjustments that post `₹` Journals.
   - **Auto-Commit with `[↩️ Undo]`:** Pure operational / non-Zoho moves — `Mark Ordered`, SKU creation/alias edits, and unpriced **`Rate Pending`** physical Gate-Ins.
-- **Lean 2-Tool Surface (`action_tools.py` + `agent_tools.py` + `agent_core/inventory_intents.py`):**
+- **Lean Tool Surface (`action_tools.py` + `agent_tools.py` + `step_executors/`):**
   - Read: `search_inventory` (checks live stock, low-stock items, and open `To Buy` / `Rate Pending` counts).
   - Action: `stage_inventory_action` (`action_kind`: `'load' | 'attribute' | 'count_adjust'`, supporting mixed Stock + Direct Customer lines, `Paid Now` / `Udhaar` / `Manual` / `Rate Pending`, and `matched_item_material_id`).
 
 ### 6.2 Cron & Backup Hooks
 - **`08:30 IST` Morning Brief (`backend/app/routers/cron.py`):** Surface concise `Low Stock (<X> SKUs)` and `Rate Pending (<Y> receipts)` counts when `> 0` (respecting the anti-spam zero-noise rule).
-- **`02:00 IST` Nightly Sync & Google Sheets Backup (`backend/app/services/sheets_backup.py`):** Add `inventory_items` and `inventory_movements` to `BACKUP_TABS` and upgrade `sync_project_financial_caches` in `backend/app/services/zoho/sync.py` to scan `/journals` alongside `/bills` and `/expenses` at line-item tag granularity.
+- **`02:00 IST` Nightly Sync & Google Sheets Backup (`backend/app/services/sheets_backup.py`):** `inventory_items` and `inventory_movements` are included in `BACKUP_TABS`, and `sync_project_financial_caches` in `backend/app/services/zoho/sync.py` scans `/journals` alongside `/bills` and `/expenses` at line-item tag granularity (with a `180s` cooldown).
 
-### 6.3 Implementation Touchpoint Checklist (When `main` Is Clean)
-1. **Migration:** Sequential `supabase/migrations/009_inventory_module.sql` (or next available number).
-2. **Zoho Services:** Multi-line `account_id` + `tags` support on `/bills` (`Open` AP option for Inventory `Udhaar`) & `/expenses`, new `POST /journals` client, FIFO bill matching on `vendor_payment` in `zoho/ledger.py`, and line-level tag aggregation in `zoho/sync.py`; add `ZohoBooks.accountants.ALL` to `docs/PROVISIONING.md`.
-3. **Backend API & Executors:** `backend/app/services/step_executors/inventory.py` (Moving Weighted Avg math, partial pull/split, 3-layer semantic matcher, `Rate Pending` completion), `backend/app/routers/domains/inventory.py`, update `backend/app/routers/domains/production.py` (`item_id` nullable on order materials + stock pull).
-4. **AgentCore:** `search_inventory`, `stage_inventory_load`, `stage_inventory_attribution`, `stage_inventory_count_adjust` in `agent_tools.py`, `action_tools.py`, `slot_resolvers.py`, `execution.py`, `formatting.py`, `grounding.py`, plus `decisions_triage.py` closed-set choice matcher for Web form fallback.
-5. **Frontend (`/inventory` + `OrderDetailDrawer.jsx`):** Add `📦 Inventory` header tab in `App.jsx`, `InventoryPortal.jsx` with the 3 sub-tabs (`Workshop Stock`, `To Buy & Gate-In`, `Stock Ledger`) using flat sortable tables, `[Pull from Stock]` & order-level material support in `OrderDetailDrawer.jsx`.
-6. **Tests & Cron:** `backend/tests/test_inventory_module.py` covering weighted average zero-out, mixed split bills, `Open` AP + FIFO clearing, `Rate Pending` double-count prevention, 3-layer matching + partial splits, and RLS/view security checks; update `cron.py` and `sheets_backup.py`.
+### 6.3 Implemented Module Map
+1. **Migrations:** `supabase/migrations/009_inventory_module.sql` and `supabase/migrations/014_inventory_opening_balance.sql`.
+2. **Zoho Services:** Multi-line `account_id` + `tags` support on `/bills` (`Open` AP for Inventory `Udhaar`) & `/expenses`, `zoho/inventory_ledger.py` (`/journals`), FIFO bill matching on `vendor_payment` in `zoho/ledger.py`, line-level tag aggregation + `180s` cooldown in `zoho/sync.py`, and `invalidate_zoho_ledger_cache()` skips for non-cash journals.
+3. **Backend API & Executors:** `backend/app/services/step_executors/inventory.py`, `inventory_opening.py`, `inventory_queries.py`, and `inventory_matching.py` (Moving Weighted Avg math, partial pull/split, 3-layer semantic matcher, opening balances, `Rate Pending` completion), `backend/app/routers/domains/inventory.py`, and `backend/app/routers/domains/production.py` (`item_id` nullable on order materials + stock pull).
+4. **AgentCore:** `search_inventory` and `stage_inventory_action` (`action_tools.py`, `agent_tools.py`, `agent_core/`, plus `decisions_triage.py` closed-set choice matcher for Web form fallback).
+5. **Frontend (`/inventory` + `OrderDetailDrawer.jsx`):** `📦 Inventory` header tab in `App.jsx`, decomposed [InventoryPortal.jsx](../frontend/src/components/InventoryPortal.jsx) + [frontend/src/components/inventory/](../frontend/src/components/inventory/) (Workshop Stock, To Buy & Gate-In, Stock Ledger, Load Stock Modal, SKU & Rate Modals), plus `[Pull from Stock]` & order-level material support in `OrderDetailDrawer.jsx`.
+6. **Tests & Cron:** [test_inventory_module.py](../backend/tests/test_inventory_module.py), [test_opening_inventory.py](../backend/tests/test_opening_inventory.py), and [test_speed_and_caching.py](../backend/tests/test_speed_and_caching.py) covering weighted average zero-out, mixed split bills, `Open` AP + FIFO clearing, opening inventory, `Rate Pending` double-count prevention, 3-layer matching + partial splits, non-cash Zoho sync skips, and RLS/view security checks.

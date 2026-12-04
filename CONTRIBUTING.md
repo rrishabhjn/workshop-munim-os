@@ -47,7 +47,7 @@ npm run build        # production verification build
 - **Respect subpackage limits:** Keep Python modules in `backend/tests/`, `backend/app/routers/`, `agent_core/`, `step_executors/`, and `zoho/` strictly **`< 900` lines** (`< 950` lines repo-wide).
 - **Avoid blocking Uvicorn's event loop on new endpoints:** For synchronous Supabase (`supabase-py`) routes, define plain `def` endpoints (FastAPI runs them in a worker threadpool) or offload sync I/O with `asyncio.to_thread(...)`. Do not nest `run_parallel()` calls inside another `run_parallel()` task.
 - **No full-table scans on growing tables:** PostgREST silently caps results at 1,000 rows. Push `.gte` / `.lt` / `.limit` filters directly into SQL queries (e.g., `attendance_parser.month_date_bounds`). Preload existing rows in one query before batch upserts.
-- **Cache invalidation:** Call `invalidate_actor_flags_cache()` and `clear_auth_cache()` whenever roster access flags, emails, or `is_active` change.
+- **Cache invalidation & Zoho API hygiene:** Call `invalidate_actor_flags_cache()` and `clear_auth_cache()` whenever roster access flags, emails, or `is_active` change. Keep all Zoho HTTP calls flowing through `_zoho_request()` (for `zoho_api_call` telemetry and automatic ledger cache invalidation), match contacts in Supabase first (only querying Zoho `/contacts` on `0` local matches; never create Zoho contacts casually), and call `zoho.invalidate_zoho_ledger_cache()`—never `best_effort_sync_after_mutation(sb)`—after non-cash journal mutations. Register every new module-level cache in `_clear_test_caches()` inside `backend/tests/conftest.py` (whose autouse `_isolate_offline_settings` fixture blanks live `.env` credentials so pytest never leaks live traffic).
 
 ### Frontend
 - **Modularity & file limits:** Keep every `.jsx` file strictly **`< 850` lines** (enforced by `test_refactor_contracts.py`). Place portal tabs, modals, and helpers in domain subfolders (`components/inventory/`, `attendance/`, `production/`, `munim/`, `agent/`) and declare every component as `export default function ComponentName(...)`.
@@ -74,10 +74,12 @@ cd frontend && npm run lint && npm test && npm run build
 ./scripts/deploy_prod.sh
 ```
 
-After deploying, smoke-test live routes via `https://tfc-admin.web.app`:
+After deploying, smoke-test live routes via `https://tfc-admin.web.app` (and confirm the `X-Request-ID` response header + Cloud Run `autoscaling.knative.dev/minScale` remains unset/`0`):
 - `/health` -> `200` (`{"status":"ok","env":"production"}`)
-- `/attendance` -> `200`
 - `/production` -> `200`
+- `/inventory` -> `200`
+- `/munim` -> `200`
+- `/attendance` -> `200`
 - `/api/me` (unauthenticated) -> `401`
 
-**Hygiene:** Keep `AGENTS.md` and `GEMINI.md` strictly `< 24,000` bytes each, never commit `.env` or secrets, and do not commit/push unless explicitly requested.
+**Hygiene:** Keep `AGENTS.md` and `GEMINI.md` strictly `< 24,000` bytes each, never commit `.env` or secrets, and always commit and push to GitHub whenever deploying to Cloud Run (otherwise wait until explicitly requested).

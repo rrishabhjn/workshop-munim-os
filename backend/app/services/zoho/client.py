@@ -96,7 +96,7 @@ async def _get_access_token(force_refresh: bool = False) -> str:
 
 
 async def _get_chart_of_accounts(client: httpx.AsyncClient) -> list[dict[str, Any]]:
-    """Fetch Zoho Books Chart of Accounts with a 300s in-process TTL cache."""
+    """Fetch Zoho Books Chart of Accounts with a 3600s (1h) in-process TTL cache."""
     pkg = _pkg()
     settings = pkg.get_settings()
     req_fn = pkg._zoho_request
