@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Clock, Loader2, RefreshCw, Search, X } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
+import FurnitureLoader from "../FurnitureLoader";
 import { getLedgerDatePresets } from "./ledgerDatePresets";
 
 const ENTRY_TYPE_PILLS = [
@@ -320,9 +321,9 @@ export default function MunimLedgerTab({
       {/* Transaction List */}
       <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
         {ledgerLoading && ledgerRows.length === 0 ? (
-          <p className="text-xs text-stone-500 py-4 text-center">
-            Loading Zoho passbook entries...
-          </p>
+          <div className="py-6">
+            <FurnitureLoader variant="inline" label="Loading Zoho passbook entries" />
+          </div>
         ) : ledgerRows.length === 0 ? (
           <p className="text-xs text-stone-500 py-4 text-center">
             No ledger entries match the current filters.

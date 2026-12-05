@@ -66,3 +66,38 @@
 .animate-toast-enter {
   animation: toast-enter 0.16s ease-out;
 }
+
+.tfc-furniture-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, opacity;
+}
+
+.tfc-furniture-active {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition: opacity 280ms ease-out, transform 280ms ease-out;
+}
+
+.tfc-furniture-exiting {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.94);
+  transition: opacity 280ms ease-out, transform 280ms ease-out;
+}
+
+.tfc-furniture-parked {
+  opacity: 0;
+  transform: translateY(8px) scale(0.94);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tfc-furniture-active,
+  .tfc-furniture-exiting,
+  .tfc-furniture-parked {
+    transform: none;
+  }
+}

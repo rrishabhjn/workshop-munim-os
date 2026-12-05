@@ -24,6 +24,7 @@ import AgentCommandBar from "./components/AgentCommandBar";
 import ToastHost from "./components/ToastHost";
 import TopProgressBar from "./components/TopProgressBar";
 import BrandMark from "./components/BrandMark";
+import FurnitureLoader from "./components/FurnitureLoader";
 
 function detectInitialDomain() {
   if (typeof window !== "undefined") {
@@ -448,12 +449,7 @@ export default function App() {
       <>
         <TopProgressBar />
         <ToastHost />
-        <div className="min-h-screen bg-tfc-linen flex flex-col items-center justify-center gap-4 p-6 text-stone-600">
-          <BrandMark variant="v10c-oxblood" className="w-36" />
-          <div className="text-xs font-semibold tracking-wide uppercase text-stone-500">
-            Loading Workshop OS...
-          </div>
-        </div>
+        <FurnitureLoader variant="splash" label="Loading Workshop OS" />
       </>
     );
   }
@@ -576,12 +572,7 @@ export default function App() {
       <>
         <TopProgressBar />
         <ToastHost />
-        <div className="min-h-screen bg-tfc-linen flex flex-col items-center justify-center gap-4 p-6 text-stone-600">
-          <BrandMark variant="v10c-oxblood" className="w-36" />
-          <div className="text-xs font-semibold tracking-wide uppercase text-stone-500">
-            Loading Workshop Workspace...
-          </div>
-        </div>
+        <FurnitureLoader variant="splash" label="Loading Workshop Workspace" />
       </>
     );
   }

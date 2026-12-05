@@ -5,6 +5,7 @@ import { formatINR } from "../lib/format";
 import { suggestOpenOrderMaterial } from "../lib/inventoryMatch";
 import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
+import FurnitureLoader from "./FurnitureLoader";
 import AttributeAndCountModals from "./inventory/AttributeAndCountModals";
 import LoadStockModal from "./inventory/LoadStockModal";
 import SkuAndRateModals from "./inventory/SkuAndRateModals";
@@ -173,8 +174,8 @@ export default function InventoryPortal({
 
   if (!inventoryData) {
     return (
-      <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center text-sm text-stone-500">
-        Loading Workshop Inventory...
+      <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center">
+        <FurnitureLoader variant="inline" label="Loading Workshop Inventory" />
       </div>
     );
   }
