@@ -3,6 +3,7 @@ import { Mic, Paperclip, Send, Square, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import AgentResponseSheet from "./agent/AgentResponseSheet";
 import NeedsInfoDrawer from "./agent/NeedsInfoDrawer";
+import MediaPreviewModal from "./MediaPreviewModal";
 
 export default function AgentCommandBar({
   domainScope,
@@ -36,6 +37,7 @@ export default function AgentCommandBar({
   const [errorMsg, setErrorMsg] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [previewMedia, setPreviewMedia] = useState(null);
 
   const WINDOW_MS = 30 * 60 * 1000;
   const fileInputRef = useRef(null);
@@ -600,6 +602,7 @@ export default function AgentCommandBar({
     handleSaveInlineEdit,
     handleGoalAction,
     submitGoalInlineReply,
+    onPreviewAttachments: setPreviewMedia,
   };
 
   return (
@@ -732,6 +735,11 @@ export default function AgentCommandBar({
           )}
         </div>
       </div>
+
+      <MediaPreviewModal
+        preview={previewMedia}
+        onClose={() => setPreviewMedia(null)}
+      />
     </>
   );
 }

@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 import uuid
 
-from app.services import zoho
+from app.services import media_links, zoho
 from app.services.goal_primitives import format_inr, make_zoho_reference_number
 from app.services.step_executors.common import parse_positive_quantity, sanitize_iso_date
 from app.services.step_executors.inventory_matching import (
@@ -134,6 +134,7 @@ async def execute_inventory_load(
     actor_person_id: str | None = None,
     source_channel: str = "web",
     allow_duplicate_invoice: bool = False,
+    uploaded_gcs_paths: list[str] | None = None,
 ) -> dict[str, Any]:
     """Load stock and/or direct custom customer lines in one batch (with Zoho sync, Opening Balance staging, or Rate Pending)."""
     mode = (settlement_mode or "manual").strip().lower()
@@ -321,6 +322,7 @@ async def execute_inventory_load(
                     "before_sku": {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
                 },
             }
+            media_links.attach_paths_to_movement_meta(mov_meta, uploaded_gcs_paths, ref_no)
             if is_opening:
                 if opening_supplier:
                     mov_meta["opening_supplier_name"] = opening_supplier
@@ -392,7 +394,7 @@ async def execute_inventory_load(
                 "actor_person_id": actor_person_id,
                 "source_channel": "telegram" if source_channel == "telegram" else "web",
                 "notes": (notes or "").strip() or None,
-                "metadata": {"undo_snapshot": {"order_fulfill": ful["undo_meta"], "project_cost_delta": cost_delta}},
+                "metadata": media_links.attach_paths_to_movement_meta({"undo_snapshot": {"order_fulfill": ful["undo_meta"], "project_cost_delta": cost_delta}}, uploaded_gcs_paths, ref_no),
             }
             ins = sb.table("inventory_movements").insert(mov_payload).execute().data or []
             if ins:

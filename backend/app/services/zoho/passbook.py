@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from app.services import media_links
 from app.services.parallel_reads import run_parallel
 from app.services.search_utils import compile_search_matcher, extract_alias_records
 from app.services.zoho.contacts import NON_PAYEE_WORDS
@@ -69,7 +70,7 @@ def _load_local_passbook_context_sync(
     sb: Any,
     *,
     include_pending: bool,
-    include_completed_goals: bool,
+    include_completed_goals: bool = True,
 ) -> dict[str, Any]:
     """Load accounts, directory aliases, and optional goal snapshots via parallel PostgREST reads."""
     if sb is None:
@@ -80,6 +81,7 @@ def _load_local_passbook_context_sync(
             "customers": [],
             "completed_goals": [],
             "open_goals": [],
+            "inv_movements": [],
         }
 
     def _safe(fn: Any) -> list[dict[str, Any]]:
@@ -113,9 +115,18 @@ def _load_local_passbook_context_sync(
     if include_completed_goals:
         tasks["completed_goals"] = lambda: _safe(
             lambda: sb.table("agent_goals")
-            .select("id,goal_type,summary_title,collected_slots,steps,created_at,resolved_at")
-            .eq("status", "completed")
-            .in_("goal_type", ["financial_txn", "float_transfer", "supplier_bill"])
+            .select("id,goal_type,status,summary_title,collected_slots,steps,created_at,resolved_at")
+            .in_("status", ["completed", "undone"])
+            .in_("goal_type", list(media_links.ATTACHMENT_GOAL_TYPES))
+            .order("created_at", desc=True)
+            .limit(1000)
+            .execute()
+            .data
+        )
+        tasks["inv_movements"] = lambda: _safe(
+            lambda: sb.table("inventory_movements")
+            .select("batch_id,zoho_txn_type,zoho_txn_id,zoho_reference_number,is_undone,metadata,created_at")
+            .neq("is_undone", True)
             .order("created_at", desc=True)
             .limit(1000)
             .execute()
@@ -135,6 +146,7 @@ def _load_local_passbook_context_sync(
 
     res = run_parallel(tasks)
     res.setdefault("completed_goals", [])
+    res.setdefault("inv_movements", [])
     res.setdefault("open_goals", [])
     return res
 
@@ -223,6 +235,7 @@ def _goal_to_ledger_row(
         "offset_account_name": offset_label,
         "reference_number": str((steps[0].get("result") or {}).get("reference_number") if steps else ""),
         "status": str(g.get("status") or ("draft" if mapped_type in ("bill", "invoice") else "completed")),
+        "attachment_paths": media_links.normalize_gcs_paths(slots.get("uploaded_gcs_paths")),
     }
     if is_pending:
         row["goal_id"] = row["id"]
@@ -290,7 +303,7 @@ async def query_ledger_passbook(
         _load_local_passbook_context_sync,
         sb,
         include_pending=bool(include_pending and et_clean not in ("journal", "opening_balance")),
-        include_completed_goals=bool((not settings.zoho_enabled) or ("banktransactions" in wanted_eps)),
+        include_completed_goals=True,
     )
 
     aq = account_query.strip().lower()
@@ -321,8 +334,12 @@ async def query_ledger_passbook(
     alias_records = extract_alias_records(ctx["people"], ctx["vendors"], ctx["customers"]) if pq else []
     party_matcher = compile_search_matcher(pq, alias_records) if pq else None
 
+    completed_only = [g for g in ctx["completed_goals"] if g.get("status") == "completed"]
+    att_index = media_links.build_goal_attachment_index(ctx["completed_goals"])
+    media_links.merge_movement_attachments_into_index(att_index, ctx.get("inv_movements") or [])
+
     goals_by_hex16: dict[str, dict[str, Any]] = {}
-    for g in ctx["completed_goals"]:
+    for g in completed_only:
         gid = str(g.get("id") or "")
         if gid:
             goals_by_hex16[gid.replace("-", "")[:16].upper()] = g
@@ -395,6 +412,7 @@ async def query_ledger_passbook(
                 eid = str(x.get("expense_id") or "")
                 if eid:
                     seen_ids.add(eid)
+                exp_ref = str(x.get("reference_number") or "")
                 raw_rows.append(
                     {
                         "id": eid,
@@ -410,8 +428,11 @@ async def query_ledger_passbook(
                         or _extract_party_from_desc(str(x.get("description") or "")),
                         "customer_name": str(x.get("customer_name") or "").strip(),
                         "description": str(x.get("description") or ""),
-                        "reference_number": str(x.get("reference_number") or ""),
+                        "reference_number": exp_ref,
                         "status": str(x.get("status") or ""),
+                        "attachment_paths": media_links.resolve_attachments_for_zoho_doc(
+                            att_index, zoho_id=eid, zoho_type="expense", reference_number=exp_ref
+                        ),
                     }
                 )
 
@@ -420,6 +441,7 @@ async def query_ledger_passbook(
                 if pid:
                     seen_ids.add(pid)
                 cname = str(x.get("customer_name") or "").strip()
+                cp_ref = str(x.get("reference_number") or x.get("payment_number") or "")
                 raw_rows.append(
                     {
                         "id": pid,
@@ -434,8 +456,11 @@ async def query_ledger_passbook(
                         "party_name": cname,
                         "customer_name": cname,
                         "description": str(x.get("description") or ""),
-                        "reference_number": str(x.get("reference_number") or x.get("payment_number") or ""),
+                        "reference_number": cp_ref,
                         "status": str(x.get("status") or "paid"),
+                        "attachment_paths": media_links.resolve_attachments_for_zoho_doc(
+                            att_index, zoho_id=pid, zoho_type="customer_receipt", reference_number=cp_ref
+                        ),
                     }
                 )
 
@@ -443,6 +468,7 @@ async def query_ledger_passbook(
                 vpid = str(x.get("payment_id") or "")
                 if vpid:
                     seen_ids.add(vpid)
+                vp_ref = str(x.get("reference_number") or x.get("payment_number") or "")
                 raw_rows.append(
                     {
                         "id": vpid,
@@ -457,8 +483,11 @@ async def query_ledger_passbook(
                         "party_name": str(x.get("vendor_name") or "").strip(),
                         "customer_name": "",
                         "description": str(x.get("description") or ""),
-                        "reference_number": str(x.get("reference_number") or x.get("payment_number") or ""),
+                        "reference_number": vp_ref,
                         "status": str(x.get("status") or "paid"),
+                        "attachment_paths": media_links.resolve_attachments_for_zoho_doc(
+                            att_index, zoho_id=vpid, zoho_type="vendor_payment", reference_number=vp_ref
+                        ),
                     }
                 )
 
@@ -534,11 +563,15 @@ async def query_ledger_passbook(
                         "offset_account_name": offset_name,
                         "reference_number": ref,
                         "status": str(x.get("status") or ""),
+                        "attachment_paths": media_links.resolve_attachments_for_zoho_doc(
+                            att_index, zoho_id=tid, zoho_type=mapped_type, reference_number=ref
+                        ),
                     }
                 )
 
             for x in ep_data.get("bills", []):
                 bid = str(x.get("bill_id") or "")
+                b_ref = str(x.get("reference_number") or x.get("bill_number") or "")
                 raw_rows.append(
                     {
                         "id": bid,
@@ -554,14 +587,18 @@ async def query_ledger_passbook(
                         "customer_name": "",
                         "description": f"Bill #{x.get('bill_number') or ''} {x.get('notes') or ''}".strip(),
                         "doc_number": str(x.get("bill_number") or ""),
-                        "reference_number": str(x.get("reference_number") or x.get("bill_number") or ""),
+                        "reference_number": b_ref,
                         "status": str(x.get("status") or "draft"),
+                        "attachment_paths": media_links.resolve_attachments_for_zoho_doc(
+                            att_index, zoho_id=bid, zoho_type="bill", reference_number=b_ref
+                        ),
                     }
                 )
 
             for x in ep_data.get("invoices", []):
                 iid = str(x.get("invoice_id") or "")
                 cname = str(x.get("customer_name") or "").strip()
+                inv_ref = str(x.get("reference_number") or x.get("invoice_number") or "")
                 raw_rows.append(
                     {
                         "id": iid,
@@ -577,8 +614,11 @@ async def query_ledger_passbook(
                         "customer_name": cname,
                         "description": f"Inv #{x.get('invoice_number') or ''} {x.get('notes') or ''}".strip(),
                         "doc_number": str(x.get("invoice_number") or ""),
-                        "reference_number": str(x.get("reference_number") or x.get("invoice_number") or ""),
+                        "reference_number": inv_ref,
                         "status": str(x.get("status") or "draft"),
+                        "attachment_paths": media_links.resolve_attachments_for_zoho_doc(
+                            att_index, zoho_id=iid, zoho_type="invoice", reference_number=inv_ref
+                        ),
                     }
                 )
 
@@ -605,6 +645,9 @@ async def query_ledger_passbook(
                         "doc_number": entry_no,
                         "reference_number": ref,
                         "status": str(x.get("status") or "published"),
+                        "attachment_paths": media_links.resolve_attachments_for_zoho_doc(
+                            att_index, zoho_id=jid, zoho_type="journal", reference_number=ref
+                        ),
                     }
                 )
         except httpx.HTTPError as exc:
@@ -622,7 +665,7 @@ async def query_ledger_passbook(
                 "zoho_enabled": settings.zoho_enabled,
             }
     elif sb is not None:
-        for g in ctx["completed_goals"]:
+        for g in completed_only:
             row = _goal_to_ledger_row(g, local_acc_names, is_pending=False)
             if row is not None:
                 raw_rows.append(row)

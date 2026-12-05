@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from app.services import media_links
 from app.services.goal_primitives import IST
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,7 @@ def build_open_payables_summary(
     fetch_result: dict[str, Any],
     *,
     vendors_rows: list[dict[str, Any]] | None = None,
+    attachment_index: dict[str, Any] | None = None,
     today: date | None = None,
 ) -> dict[str, Any]:
     """Normalize unpaid Zoho supplier bills and group them by vendor."""
@@ -206,6 +208,12 @@ def build_open_payables_summary(
             "status": status,
             "reference_number": str(b.get("reference_number") or ""),
             "notes": str(b.get("notes") or "").strip(),
+            "attachment_paths": media_links.resolve_attachments_for_zoho_doc(
+                attachment_index,
+                zoho_id=str(b.get("bill_id") or ""),
+                zoho_type="bill",
+                reference_number=str(b.get("reference_number") or ""),
+            ),
         }
         norm_bills.append(bill_obj)
 
@@ -282,25 +290,37 @@ async def get_open_payables_summary(
     sb: Any = None,
     *,
     vendors_rows: list[dict[str, Any]] | None = None,
+    attachment_index: dict[str, Any] | None = None,
     force_refresh: bool = False,
     max_pages: int = 10,
 ) -> dict[str, Any]:
     """Fetch open Zoho supplier bills and enrich with local vendor metadata."""
     fetch_res = await fetch_zoho_open_bills(force_refresh=force_refresh, max_pages=max_pages)
     vrows = vendors_rows
-    if vrows is None and sb is not None:
+    att_idx = attachment_index
+
+    def _load_vendors() -> list[dict[str, Any]]:
         try:
-            vrows = await asyncio.to_thread(
-                lambda: (
-                    sb.table("vendors")
-                    .select("id,canonical_name,vendor_kind,specialty,aliases,zoho_contact_id,is_active")
-                    .eq("is_active", True)
-                    .execute()
-                    .data
-                    or []
-                )
+            return (
+                sb.table("vendors")
+                .select("id,canonical_name,vendor_kind,specialty,aliases,zoho_contact_id,is_active")
+                .eq("is_active", True)
+                .execute()
+                .data
+                or []
             )
         except Exception as exc:
             logger.debug("Vendors preload skipped in get_open_payables_summary: %s", exc)
-            vrows = []
-    return build_open_payables_summary(fetch_res, vendors_rows=vrows)
+            return []
+
+    if sb is not None:
+        if vrows is None and att_idx is None:
+            vrows, att_idx = await asyncio.gather(
+                asyncio.to_thread(_load_vendors),
+                asyncio.to_thread(media_links.load_goal_attachment_index, sb),
+            )
+        elif vrows is None:
+            vrows = await asyncio.to_thread(_load_vendors)
+        elif att_idx is None:
+            att_idx = await asyncio.to_thread(media_links.load_goal_attachment_index, sb)
+    return build_open_payables_summary(fetch_res, vendors_rows=vrows, attachment_index=att_idx)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from app.services import media_links
 from app.services.goal_primitives import IST
 from app.services.parallel_reads import run_parallel
 from app.services.step_executors.inventory_matching import (
@@ -59,6 +60,9 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
             "accounts": lambda: sb.table("payment_accounts").select("id,code,display_name,account_kind").eq("is_active", True).execute().data or [],
             "raw_movs": lambda: sb.table("inventory_movements").select("*").order("created_at", desc=True).limit(120).execute().data or [],
             "opening_rows": lambda: sb.table("inventory_movements").select("*").eq("zoho_sync_status", "opening_pending").order("created_at", desc=False).execute().data or [],
+            "goal_attachments": lambda: media_links.load_goal_attachment_index(
+                sb, goal_types=("inventory_load", "supplier_bill"), include_movements=False
+            ),
         }
     )
 
@@ -274,6 +278,9 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
             "account_name": acc.get("display_name") if acc else None,
             "opening_supplier_name": meta.get("opening_supplier_name"),
             "opening_invoice_date": meta.get("opening_invoice_date"),
+            "attachment_paths": media_links.resolve_attachments_for_movement(
+                wave1["goal_attachments"], mv
+            ),
             "can_undo": can_undo,
         })
 

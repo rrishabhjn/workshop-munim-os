@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
 import { matchesSearchQuery } from "../../lib/search";
+import AttachmentButton from "../AttachmentButton";
+import MediaPreviewModal from "../MediaPreviewModal";
 
 const PIPELINE_LABELS = {
   site_sizing_boq: "Site Sizing / BOQ",
@@ -44,6 +46,7 @@ export default function ReceivablesPayablesPanel({
   const [apSort, setApSort] = useState("amount_desc");
   const [apViewMode, setApViewMode] = useState("vendors");
   const [expandedVendors, setExpandedVendors] = useState({});
+  const [previewMedia, setPreviewMedia] = useState(null);
 
   const arItems = useMemo(
     () =>
@@ -315,15 +318,26 @@ export default function ReceivablesPayablesPanel({
             <div className="text-stone-600 break-words">{bill.notes}</div>
           )}
         </div>
-        <div className="text-right shrink-0 tabular-nums">
-          <div className="text-sm font-bold text-tfc-terracotta">
-            {formatINR(bill.balance_inr)}
-          </div>
-          {showTotal && (
-            <div className="text-[11px] text-stone-500">
-              of {formatINR(bill.total_inr)}
+        <div className="text-right shrink-0 tabular-nums flex flex-col items-end gap-1.5">
+          <div>
+            <div className="text-sm font-bold text-tfc-terracotta">
+              {formatINR(bill.balance_inr)}
             </div>
-          )}
+            {showTotal && (
+              <div className="text-[11px] text-stone-500">
+                of {formatINR(bill.total_inr)}
+              </div>
+            )}
+          </div>
+          <AttachmentButton
+            paths={bill.attachment_paths}
+            title={`${bill.vendor_name} · ${
+              bill.bill_number ? `#${bill.bill_number}` : "Open Bill"
+            }`}
+            subtitle={bill.date || ""}
+            onPreview={setPreviewMedia}
+            compact
+          />
         </div>
       </div>
     );
@@ -672,6 +686,11 @@ export default function ReceivablesPayablesPanel({
           </>
         )}
       </div>
+
+      <MediaPreviewModal
+        preview={previewMedia}
+        onClose={() => setPreviewMedia(null)}
+      />
     </section>
   );
 }

@@ -144,6 +144,7 @@ def build_today_completed_financial_tray(
                 "project_id": slots.get("project_id"),
                 "notes": slots.get("notes"),
                 "zoho_id": res.get("zoho_id"),
+                "uploaded_gcs_paths": slots.get("uploaded_gcs_paths"),
                 "resolved_at": r.get("resolved_at") or r.get("updated_at"),
             }
         )
@@ -214,8 +215,9 @@ def detect_implicit_same_day_amendment(
         "expense_category",
         "project_id",
         "notes",
+        "uploaded_gcs_paths",
     ):
-        if merged.get(inherit_key) in (None, "") and prior.get(inherit_key) not in (None, ""):
+        if merged.get(inherit_key) in (None, "", []) and prior.get(inherit_key) not in (None, "", []):
             merged[inherit_key] = prior[inherit_key]
     return merged, prior
 

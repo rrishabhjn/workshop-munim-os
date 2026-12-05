@@ -95,7 +95,8 @@ async function getAuthHeaders() {
 }
 
 export async function apiFetch(path, options = {}) {
-  const method = String(options.method || "GET").toUpperCase();
+  const { responseType, ...fetchOptions } = options;
+  const method = String(fetchOptions.method || "GET").toUpperCase();
   const isMutation = method !== "GET" && method !== "HEAD";
   pendingCount += 1;
   if (isMutation) mutationCount += 1;
@@ -103,17 +104,20 @@ export async function apiFetch(path, options = {}) {
 
   try {
     const authHeaders = await getAuthHeaders();
-    const isFormData = options.body instanceof FormData;
+    const isFormData = fetchOptions.body instanceof FormData;
     const headers = {
       ...authHeaders,
       ...(isFormData ? {} : { "Content-Type": "application/json" }),
-      ...(options.headers || {}),
+      ...(fetchOptions.headers || {}),
     };
 
-    const resp = await fetch(path, { ...options, headers });
+    const resp = await fetch(path, { ...fetchOptions, headers });
     if (!resp.ok) {
       const errText = await resp.text();
       throw new Error(errText || `HTTP ${resp.status}`);
+    }
+    if (responseType === "blob") {
+      return resp.blob();
     }
     const ct = resp.headers.get("content-type") || "";
     if (ct.includes("application/json")) {

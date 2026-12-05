@@ -12,7 +12,7 @@ import sys
 from typing import Any, Literal
 
 from app.services import (
-    action_tools, agent_tools, attachment_memory, decisions_triage, goal_intelligence, inventory_ai, labor_ai, step_executors, storage, turn_cache,
+    action_tools, agent_tools, attachment_memory, decisions_triage, goal_intelligence, inventory_ai, labor_ai, media_links, step_executors, storage, turn_cache,
 )
 from app.services.agent_core.financial_amendments import prepare_turn_financial_amendment_and_choices
 from app.services.agent_core.formatting import (
@@ -127,7 +127,7 @@ async def run_agent_turn(
             triage_kinds.append(triage.media_kind)
             ext = "pdf" if m_mime == "application/pdf" else "webp"
             folder = "supplier_bills" if triage.media_kind == "supplier_bill" else "projects/inbox"
-            obj_path = f"{folder}/{now_ts}_{idx}.{ext}"
+            obj_path = media_links.build_inbox_gcs_path(folder, ext, idx, now_ts)
             storage._remember_local_blob(obj_path, m_bytes)
             uploaded_gcs_paths.append(obj_path)
             try:
@@ -686,8 +686,8 @@ async def _process_goal_intent_item(
         or str(slots["zoho_contact_id"]).strip().lower() in ("none", "none_needed", "null", "na", "n/a")
     ):
         slots.pop("zoho_contact_id", None)
-    if uploaded_gcs_paths and not slots.get("uploaded_gcs_paths"):
-        slots["uploaded_gcs_paths"] = uploaded_gcs_paths
+    if uploaded_gcs_paths:
+        slots["uploaded_gcs_paths"] = media_links.normalize_gcs_paths([*(slots.get("uploaded_gcs_paths") or []), *uploaded_gcs_paths])
 
     if existing_goal_id and prior_slots:
         await asyncio.to_thread(

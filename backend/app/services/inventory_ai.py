@@ -563,6 +563,7 @@ async def run_inventory_goal_step(
             actor_person_id=actor_person_id,
             source_channel=src,
             allow_duplicate_invoice=bool(slots.get("duplicate_warning")),
+            uploaded_gcs_paths=slots.get("uploaded_gcs_paths"),
         )
     if op == "inventory_attribution":
         return await step_executors.execute_customer_stock_attribution(

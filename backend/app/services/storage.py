@@ -43,6 +43,8 @@ def upload_bytes(
     """Upload bytes to the private GCS bucket and return the object path."""
     _remember_local_blob(object_path, data)
     settings = get_settings()
+    if not settings.gcs_storage_bucket:
+        return object_path
     client = _get_gcs_client()
     bucket = client.bucket(settings.gcs_storage_bucket)
     blob = bucket.blob(object_path)
@@ -84,6 +86,23 @@ def generate_signed_url(
     client = _get_gcs_client()
     bucket = client.bucket(settings.gcs_storage_bucket)
     blob = bucket.blob(object_path)
+    creds = getattr(client, "_credentials", None)
+    if (
+        creds is not None
+        and not hasattr(creds, "sign_bytes")
+        and getattr(creds, "service_account_email", None)
+    ):
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+
+        if not getattr(creds, "valid", False) or not getattr(creds, "token", None):
+            creds.refresh(GoogleAuthRequest())
+        return blob.generate_signed_url(
+            version="v4",
+            expiration=timedelta(minutes=expiration_minutes),
+            method="GET",
+            service_account_email=creds.service_account_email,
+            access_token=creds.token,
+        )
     return blob.generate_signed_url(
         version="v4",
         expiration=timedelta(minutes=expiration_minutes),

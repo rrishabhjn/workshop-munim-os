@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, Check, Inbox, Pencil, Undo2 } from "lucide-react";
 import { formatDate, formatDateTimeLocal } from "../../lib/format";
 import { formatGoalStatus } from "../../lib/labels";
+import AttachmentButton from "../AttachmentButton";
 
 function formatChannelLabel(raw) {
   if (!raw) return "";
@@ -28,12 +29,20 @@ export default function AgentGoalCard({
   handleSaveInlineEdit,
   handleGoalAction,
   submitGoalInlineReply,
+  onPreviewAttachments,
 }) {
   const [confirmDupArmed, setConfirmDupArmed] = useState(false);
 
   const gid = g.goal_id || g.id;
   const choices = g.choices || g.repair_options || [];
   const slots = g.collected_slots || {};
+  const attachmentPaths = (
+    Array.isArray(g.attachment_paths)
+      ? g.attachment_paths
+      : Array.isArray(slots.uploaded_gcs_paths)
+      ? slots.uploaded_gcs_paths
+      : []
+  ).filter(Boolean);
   const isEditing = editingGoalId === gid;
   const dup = showDrawerContext ? g.possible_duplicate : null;
   const channelLabel = formatChannelLabel(g.source_channel);
@@ -113,6 +122,18 @@ export default function AgentGoalCard({
       {(g.prompt || g.pending_prompt || g.receipt) && (
         <div className="text-stone-700 whitespace-pre-line">
           {g.receipt || g.prompt || g.pending_prompt}
+        </div>
+      )}
+
+      {attachmentPaths.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          <AttachmentButton
+            paths={attachmentPaths}
+            title={g.summary_title || "Uploaded Document"}
+            subtitle={slots.party_name || ""}
+            onPreview={onPreviewAttachments}
+            compact
+          />
         </div>
       )}
 

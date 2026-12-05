@@ -1,6 +1,9 @@
+import { useState } from "react";
 import { IndianRupee, Loader2, Search, Undo2 } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
 import { formatZohoSyncStatus } from "../../lib/labels";
+import AttachmentButton from "../AttachmentButton";
+import MediaPreviewModal from "../MediaPreviewModal";
 import { MOVEMENT_TYPE_LABELS, fmtQty } from "./inventoryUtils";
 
 export default function StockLedgerTab({
@@ -20,6 +23,8 @@ export default function StockLedgerTab({
   setRateModal,
   handleUndoMovement,
 }) {
+  const [previewMedia, setPreviewMedia] = useState(null);
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -150,6 +155,22 @@ export default function StockLedgerTab({
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        <AttachmentButton
+                          paths={mv.attachment_paths}
+                          title={
+                            mv.vendor_name ||
+                            mv.opening_supplier_name ||
+                            mv.material_label
+                          }
+                          subtitle={[
+                            mv.invoice_no ? `#${mv.invoice_no}` : "",
+                            mv.material_label,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                          onPreview={setPreviewMedia}
+                          compact
+                        />
                         {isRp && (
                           <button
                             type="button"
@@ -196,6 +217,11 @@ export default function StockLedgerTab({
           </table>
         </div>
       )}
+
+      <MediaPreviewModal
+        preview={previewMedia}
+        onClose={() => setPreviewMedia(null)}
+      />
     </div>
   );
 }

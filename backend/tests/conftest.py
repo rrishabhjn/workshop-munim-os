@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from app.config import get_settings
+from app.services import storage as _storage_svc
 from app.services import zoho as _zoho_svc
 from app.services.zoho import sync as _zoho_sync
 
@@ -23,11 +24,15 @@ _OFFLINE_CLEAR_ENV_KEYS = (
     "TELEGRAM_BOT_TOKEN",
     "CRON_AUTH_SECRET",
     "BACKUP_SHEET_ID",
+    "GCS_STORAGE_BUCKET",
+    "GCP_PROJECT_ID",
 )
 
 
 def _clear_test_caches() -> None:
     get_settings.cache_clear()
+    _storage_svc._LOCAL_MEM_BLOBS.clear()
+    _storage_svc._get_gcs_client.cache_clear()
     _zoho_svc._COA_CACHE.clear()
     _zoho_svc._CONTACT_SEARCH_CACHE.clear()
     _zoho_svc._REPORTING_TAG_CACHE.clear()

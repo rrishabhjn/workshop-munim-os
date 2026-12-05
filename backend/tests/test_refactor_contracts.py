@@ -23,6 +23,7 @@ def test_fastapi_route_inventory_and_wave0_removal():
         "/api/public-config",
         "/api/archive",
         "/api/media/signed-url",
+        "/api/media/content",
         "/api/attendance/month",
         "/api/attendance/upload",
         "/api/attendance/uploads/{upload_id}",

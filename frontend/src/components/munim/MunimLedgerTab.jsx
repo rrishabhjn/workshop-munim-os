@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Clock, Loader2, RefreshCw, Search, X } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
+import AttachmentButton from "../AttachmentButton";
 import FurnitureLoader from "../FurnitureLoader";
+import MediaPreviewModal from "../MediaPreviewModal";
 import { getLedgerDatePresets } from "./ledgerDatePresets";
 
 const ENTRY_TYPE_PILLS = [
@@ -80,6 +82,7 @@ export default function MunimLedgerTab({
   onOpenNeedsInfo,
 }) {
   const [pendingExpanded, setPendingExpanded] = useState(true);
+  const [previewMedia, setPreviewMedia] = useState(null);
   const datePresets = getLedgerDatePresets();
 
   const totalIn =
@@ -326,8 +329,17 @@ export default function MunimLedgerTab({
                       </div>
                     )}
                   </div>
-                  <div className="text-sm font-bold text-amber-950 shrink-0 sm:text-right tabular-nums">
-                    {Number(p.amount_inr || 0) > 0 ? formatINR(p.amount_inr) : "Amount TBD"}
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 tabular-nums">
+                    <div className="text-sm font-bold text-amber-950">
+                      {Number(p.amount_inr || 0) > 0 ? formatINR(p.amount_inr) : "Amount TBD"}
+                    </div>
+                    <AttachmentButton
+                      paths={p.attachment_paths}
+                      title={p.party_name || p.summary_title || "Pending Entry"}
+                      subtitle={p.date || ""}
+                      onPreview={setPreviewMedia}
+                      compact
+                    />
                   </div>
                 </div>
               ))}
@@ -397,13 +409,24 @@ export default function MunimLedgerTab({
                       )}
                     </div>
                   </div>
-                  <div
-                    className={`text-base font-bold shrink-0 sm:text-right tabular-nums ${
-                      AMT_COLOR_MAP[tx.direction] || "text-stone-900"
-                    }`}
-                  >
-                    {showSign}
-                    {formatINR(tx.amount_inr)}
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 tabular-nums">
+                    <div
+                      className={`text-base font-bold ${
+                        AMT_COLOR_MAP[tx.direction] || "text-stone-900"
+                      }`}
+                    >
+                      {showSign}
+                      {formatINR(tx.amount_inr)}
+                    </div>
+                    <AttachmentButton
+                      paths={tx.attachment_paths}
+                      title={tx.party_name || tx.category_or_offset || "Ledger Document"}
+                      subtitle={[tx.date, tx.doc_number ? `#${tx.doc_number}` : ""]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      onPreview={setPreviewMedia}
+                      compact
+                    />
                   </div>
                 </div>
               );
@@ -429,6 +452,11 @@ export default function MunimLedgerTab({
           </div>
         )}
       </div>
+
+      <MediaPreviewModal
+        preview={previewMedia}
+        onClose={() => setPreviewMedia(null)}
+      />
     </div>
   );
 }

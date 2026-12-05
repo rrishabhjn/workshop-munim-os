@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
 from app.auth import CurrentUser, clear_auth_cache, get_current_user
+from app.services import media_links
 from app.services.needs_info_duplicates import enrich_needs_info_rows_local
 from app.services.parallel_reads import run_parallel
 from .common import (
@@ -64,6 +67,7 @@ async def get_munim_overview(
             "vendors": lambda: sb.table("vendors").select("*").eq("is_active", True).order("canonical_name").limit(200).execute().data or [],
             "people": lambda: sb.table("people").select("*").eq("is_active", True).order("full_name").limit(200).execute().data or [],
             "needs_info": lambda: sb.table("v_needs_info_queue").select("*").execute().data or [],
+            "goal_attachments": lambda: media_links.load_goal_attachment_index(sb),
         },
     )
     needs_info = await asyncio.to_thread(
@@ -99,7 +103,9 @@ async def get_munim_overview(
         pnl_rows, customers_rows=wave["customers"]
     )
     accounts_payable = pkg.zoho.build_open_payables_summary(
-        raw_payables, vendors_rows=wave["vendors"]
+        raw_payables,
+        vendors_rows=wave["vendors"],
+        attachment_index=wave["goal_attachments"],
     )
 
     return {
@@ -362,6 +368,23 @@ def search_archive(
     return query.execute().data or []
 
 
+def _authorize_and_clean_media_path(
+    sb: Any, user: CurrentUser, path: str
+) -> str:
+    _, _, can_prod, can_munim, can_attendance = _resolve_actor_flags(sb, user)
+    try:
+        clean_path = media_links.validate_media_object_path(path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid object path.") from exc
+    if not can_prod and not can_munim:
+        if not can_attendance or not clean_path.startswith("attendance_registers/"):
+            raise HTTPException(
+                status_code=403,
+                detail="Not authorized to view this media attachment.",
+            )
+    return clean_path
+
+
 @router.get("/media/signed-url")
 def get_media_signed_url(
     path: str = Query(...),
@@ -369,14 +392,41 @@ def get_media_signed_url(
 ) -> dict[str, str]:
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    _, _, can_prod, can_munim, can_attendance = _resolve_actor_flags(sb, user)
-    if not can_prod and not can_munim:
-        if not can_attendance or not path.startswith("attendance_registers/"):
-            raise HTTPException(
-                status_code=403,
-                detail="Not authorized to view this media attachment.",
-            )
-    if ".." in path or path.startswith("/"):
-        raise HTTPException(status_code=400, detail="Invalid object path.")
-    url = pkg.storage.generate_signed_url(path, expiration_minutes=30)
+    clean_path = _authorize_and_clean_media_path(sb, user, path)
+    url = pkg.storage.generate_signed_url(clean_path, expiration_minutes=30)
     return {"url": url}
+
+
+@router.get("/media/content")
+def get_media_content(
+    path: str = Query(...),
+    user: CurrentUser = Depends(get_current_user),
+) -> Response:
+    """Stream private GCS attachment bytes directly for authorized in-app preview/download."""
+    pkg = _pkg()
+    sb = pkg.get_supabase_admin()
+    clean_path = _authorize_and_clean_media_path(sb, user, path)
+    try:
+        raw_bytes = pkg.storage.download_bytes(clean_path)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Attachment file not found.") from exc
+    except Exception as exc:
+        if getattr(exc, "code", None) == 404 or type(exc).__name__ == "NotFound":
+            raise HTTPException(status_code=404, detail="Attachment file not found.") from exc
+        raise HTTPException(
+            status_code=502,
+            detail="Could not load attachment from storage.",
+        ) from exc
+
+    media_type = media_links.infer_media_content_type(clean_path, raw_bytes)
+    raw_name = clean_path.rsplit("/", 1)[-1]
+    filename = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name) or "attachment"
+    return Response(
+        content=raw_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
