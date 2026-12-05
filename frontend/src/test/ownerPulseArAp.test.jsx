@@ -242,91 +242,116 @@ const BASE_MUNIM_DATA = {
 };
 
 describe("Owner Pulse Accounts Receivable & Accounts Payable", () => {
-  it("renders AR & AP KPI cards on Owner Pulse and opens read-only AR drawer with sort and search", () => {
+  it("renders inline AR open by default without Customer Debtors P&L or drawer overlay, with sort and search", () => {
     render(<MunimPortal munimData={BASE_MUNIM_DATA} onRefresh={vi.fn()} />);
+
+    // Customer Debtors & Order P&L + Cost/Net Profit + drawer overlay removed
+    expect(screen.queryByText(/Customer Debtors/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cost:/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Net:/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     const arCard = screen.getByRole("button", { name: /Accounts Receivable/i });
     const apCard = screen.getByRole("button", { name: /Accounts Payable/i });
+    expect(arCard).toHaveAttribute("aria-pressed", "true");
+    expect(apCard).toHaveAttribute("aria-pressed", "false");
     expect(within(arCard).getByText("₹4,75,000")).toBeInTheDocument();
     expect(within(arCard).getByText(/2 confirmed orders • 2 customers/i)).toBeInTheDocument();
     expect(within(apCard).getByText("₹95,000")).toBeInTheDocument();
     expect(within(apCard).getByText(/3 open bills • 2 vendors/i)).toBeInTheDocument();
 
-    // Tap AR card to open drawer
-    fireEvent.click(arCard);
-    const dialog = screen.getByRole("dialog", { name: /Receivables and Payables/i });
-    expect(within(dialog).getByText("#PRJ-101")).toBeInTheDocument();
-    expect(within(dialog).getByText("Overdue · 7d past")).toBeInTheDocument();
-    expect(within(dialog).getByText("Items Est.")).toBeInTheDocument();
+    // Inline AR panel is already rendered below the cards
+    const panel = screen.getByRole("region", { name: /Accounts Receivable List/i });
+    expect(within(panel).getByText("#PRJ-101")).toBeInTheDocument();
+    expect(within(panel).getByText("Overdue · 7d past")).toBeInTheDocument();
+    expect(within(panel).getByText("Items Est.")).toBeInTheDocument();
+    expect(within(panel).getByText(/From Items: ₹1,00,000/i)).toBeInTheDocument();
 
     // Verify strictly read-only rows (no Passbook / WhatsApp / Record Payment buttons)
-    expect(within(dialog).queryByText(/View Passbook/i)).not.toBeInTheDocument();
-    expect(within(dialog).queryByText(/Copy Reminder/i)).not.toBeInTheDocument();
-    expect(within(dialog).queryByText(/Record Payment/i)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/View Passbook/i)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/Copy Reminder/i)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/Record Payment/i)).not.toBeInTheDocument();
 
     // Sort by Customer A -> Z puts Aakash Prajapati before Zoya Khan
-    const sortSelect = within(dialog).getByLabelText("Sort list");
+    const sortSelect = within(panel).getByLabelText("Sort list");
     fireEvent.change(sortSelect, { target: { value: "customer_asc" } });
-    const textOrder = dialog.textContent || "";
+    const textOrder = panel.textContent || "";
     expect(textOrder.indexOf("Aakash Prajapati")).toBeLessThan(
       textOrder.indexOf("Zoya Khan")
     );
 
     // Search filters to PRJ-102
     fireEvent.change(
-      within(dialog).getByPlaceholderText(/Search customer, #order code/i),
+      within(panel).getByPlaceholderText(/Search customer, #order code/i),
       { target: { value: "PRJ-102" } }
     );
-    expect(within(dialog).getByText("Aakash Prajapati")).toBeInTheDocument();
-    expect(within(dialog).queryByText("Zoya Khan")).not.toBeInTheDocument();
+    expect(within(panel).getByText("Aakash Prajapati")).toBeInTheDocument();
+    expect(within(panel).queryByText("Zoya Khan")).not.toBeInTheDocument();
+
+    // Switching to Accounts Payable clears search automatically
+    fireEvent.click(apCard);
+    expect(apCard).toHaveAttribute("aria-pressed", "true");
+    expect(arCard).toHaveAttribute("aria-pressed", "false");
+    const apPanel = screen.getByRole("region", { name: /Accounts Payable List/i });
+    expect(
+      within(apPanel).getByPlaceholderText(/Search vendor, bill #/i)
+    ).toHaveValue("");
   });
 
-  it("opens AP drawer, expands vendor bills, toggles All Open Bills, sorts, searches, and closes", () => {
+  it("switches to inline AP view, expands vendor bills, toggles All Open Bills, sorts, searches, and switches back to AR", () => {
     render(<MunimPortal munimData={BASE_MUNIM_DATA} onRefresh={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Accounts Payable/i }));
-    const dialog = screen.getByRole("dialog", { name: /Receivables and Payables/i });
+    const arCard = screen.getByRole("button", { name: /Accounts Receivable/i });
+    const apCard = screen.getByRole("button", { name: /Accounts Payable/i });
+    fireEvent.click(apCard);
+
+    const panel = screen.getByRole("region", { name: /Accounts Payable List/i });
 
     // By Vendor view shows grouped vendor cards
-    const rpBtn = within(dialog).getByRole("button", { name: /R P Wood/i });
+    const rpBtn = within(panel).getByRole("button", { name: /R P Wood/i });
     expect(rpBtn).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(rpBtn);
     expect(rpBtn).toHaveAttribute("aria-expanded", "true");
-    expect(within(dialog).getByText("#INV-101")).toBeInTheDocument();
-    expect(within(dialog).getByText("Overdue · 10d")).toBeInTheDocument();
-    expect(within(dialog).getByText("of ₹60,000")).toBeInTheDocument();
+    expect(within(panel).getByText("#INV-101")).toBeInTheDocument();
+    expect(within(panel).getByText("Overdue · 10d")).toBeInTheDocument();
+    expect(within(panel).getByText("of ₹60,000")).toBeInTheDocument();
 
     // Search by bill number auto-expands matching bill inside By Vendor view
     fireEvent.click(rpBtn); // collapse first
     fireEvent.change(
-      within(dialog).getByPlaceholderText(/Search vendor, bill #/i),
+      within(panel).getByPlaceholderText(/Search vendor, bill #/i),
       { target: { value: "INV-101" } }
     );
-    expect(within(dialog).getByText("#INV-101")).toBeInTheDocument();
-    expect(within(dialog).queryByText("Abhinandan Associates")).not.toBeInTheDocument();
+    expect(within(panel).getByText("#INV-101")).toBeInTheDocument();
+    expect(within(panel).queryByText("Abhinandan Associates")).not.toBeInTheDocument();
 
-    // Clear search and toggle to All Open Bills
-    fireEvent.click(within(dialog).getByLabelText("Clear search"));
-    fireEvent.click(within(dialog).getByRole("button", { name: /All Open Bills/i }));
-    expect(within(dialog).getByText("#AB-09")).toBeInTheDocument();
+    // Clear search and toggle to All Open Bills (assert 44px touch targets)
+    fireEvent.click(within(panel).getByLabelText("Clear search"));
+    const byVendorBtn = within(panel).getByRole("button", { name: /By Vendor/i });
+    const allOpenBillsBtn = within(panel).getByRole("button", { name: /All Open Bills/i });
+    expect(byVendorBtn.className).toContain("min-h-[44px]");
+    expect(allOpenBillsBtn.className).toContain("min-h-[44px]");
+    fireEvent.click(allOpenBillsBtn);
+    expect(within(panel).getByText("#AB-09")).toBeInTheDocument();
 
     // Sort by Vendor A -> Z puts Abhinandan Associates before R P Wood
-    fireEvent.change(within(dialog).getByLabelText("Sort list"), {
+    fireEvent.change(within(panel).getByLabelText("Sort list"), {
       target: { value: "vendor_asc" },
     });
-    const billsText = dialog.textContent || "";
+    const billsText = panel.textContent || "";
     expect(billsText.indexOf("Abhinandan Associates")).toBeLessThan(
       billsText.indexOf("R P Wood")
     );
 
-    // Close drawer
-    fireEvent.click(within(dialog).getByLabelText("Close drawer"));
+    // Switch back to AR card
+    fireEvent.click(arCard);
+    expect(arCard).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.queryByRole("dialog", { name: /Receivables and Payables/i })
-    ).not.toBeInTheDocument();
+      screen.getByRole("region", { name: /Accounts Receivable List/i })
+    ).toBeInTheDocument();
   });
 
-  it("handles Zoho offline and error states gracefully on Owner Pulse and AP drawer", () => {
+  it("handles Zoho offline and error states gracefully on Owner Pulse and inline AP panel", () => {
     const { rerender } = render(
       <OwnerPulseTab
         cashGalla={[]}
@@ -345,10 +370,11 @@ describe("Owner Pulse Accounts Receivable & Accounts Payable", () => {
           vendors: [],
           bills: [],
         }}
-        onOpenArApDrawer={vi.fn()}
       />
     );
     expect(screen.getByText(/Connect Zoho Books to view open bills/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Accounts Payable/i }));
+    expect(screen.getByText(/Zoho Books is not connected yet/i)).toBeInTheDocument();
 
     rerender(
       <MunimPortal

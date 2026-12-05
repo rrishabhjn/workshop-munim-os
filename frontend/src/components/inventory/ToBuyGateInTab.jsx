@@ -27,13 +27,13 @@ export default function ToBuyGateInTab({
             value={buySearch}
             onChange={(e) => setBuySearch(e.target.value)}
             placeholder="Search material, customer or #PRJ code..."
-            className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-stone-200 bg-white text-xs"
+            className="w-full min-h-[44px] pl-9 pr-3 rounded-lg border border-stone-200 bg-white text-xs"
           />
         </div>
         <select
           value={buyStatusFilter}
           onChange={(e) => setBuyStatusFilter(e.target.value)}
-          className="min-h-[44px] px-3 rounded-xl border border-stone-200 bg-white text-xs font-semibold"
+          className="min-h-[44px] px-3 rounded-lg border border-stone-200 bg-white text-xs font-semibold"
         >
           <option value="all">All Statuses</option>
           <option value="needed">To Order</option>
@@ -43,7 +43,7 @@ export default function ToBuyGateInTab({
         <select
           value={buyCatFilter}
           onChange={(e) => setBuyCatFilter(e.target.value)}
-          className="min-h-[44px] px-3 rounded-xl border border-stone-200 bg-white text-xs font-semibold"
+          className="min-h-[44px] px-3 rounded-lg border border-stone-200 bg-white text-xs font-semibold"
         >
           <option value="all">All Categories</option>
           {categories.map((c) => (
@@ -55,7 +55,7 @@ export default function ToBuyGateInTab({
       </div>
 
       {filteredToBuy.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center space-y-2">
+        <div className="bg-white rounded-lg border border-stone-200 p-8 text-center space-y-2">
           <ShoppingCart className="w-8 h-8 text-stone-400 mx-auto" />
           <div className="text-sm font-bold text-stone-800">Purchase Queue Clear</div>
           <p className="text-xs text-stone-500">
@@ -63,7 +63,7 @@ export default function ToBuyGateInTab({
           </p>
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-stone-200 overflow-x-auto shadow-xs">
+        <div className="bg-white rounded-lg border border-stone-200 overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-stone-200 bg-stone-50 text-stone-600">
@@ -77,7 +77,7 @@ export default function ToBuyGateInTab({
                     <button
                       type="button"
                       onClick={() => toggleSort(setBuySort, col.key)}
-                      className="inline-flex items-center gap-1 hover:text-stone-950"
+                      className="min-h-0 py-1 inline-flex items-center gap-1 hover:text-stone-950"
                     >
                       <span>{col.label}</span>
                       <ArrowDownUp className="w-3 h-3 opacity-60" />
@@ -105,13 +105,14 @@ export default function ToBuyGateInTab({
                         {row.category_label}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap font-extrabold text-tfc-oxblood">
+                    <td className="px-3 py-2.5 whitespace-nowrap font-bold text-tfc-oxblood tabular-nums">
                       {fmtQty(row.total_demand_qty)} {row.unit}
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
+                    <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
                       {row.in_stock_qty > 0 ? (
-                        <span className="font-bold text-emerald-700">
-                          🟢 {fmtQty(row.in_stock_qty)} {row.unit}
+                        <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700">
+                          <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                          <span>{fmtQty(row.in_stock_qty)} {row.unit}</span>
                         </span>
                       ) : (
                         <span className="text-stone-400">0</span>
@@ -127,7 +128,7 @@ export default function ToBuyGateInTab({
                               key={ol.material_id || ol.item_material_id || idx}
                               type="button"
                               onClick={() => onOpenOrder?.(ol.project_id)}
-                              className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-tfc-blush hover:text-tfc-oxblood text-stone-800 text-[11px] font-semibold text-left transition"
+                              className="min-h-0 px-2 py-1 rounded-lg bg-stone-100 hover:bg-tfc-blush hover:text-tfc-oxblood text-stone-800 text-[11px] font-semibold text-left tabular-nums transition"
                             >
                               #{ol.project_code} · {ol.customer_name} ({ol.item_name}:{" "}
                               {fmtQty(ol.quantity)})

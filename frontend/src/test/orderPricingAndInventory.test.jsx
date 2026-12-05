@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { vi } from "vitest";
 import InventoryPortal from "../components/InventoryPortal";
 import OrderDetailDrawer from "../components/OrderDetailDrawer";
@@ -279,7 +279,7 @@ describe("Item Pricing, Receivable Fallback, and Order Inventory Totals", () => 
     expect(screen.getByText(/Enter Rate \(Sync to Zoho\)/i)).toBeInTheDocument();
   });
 
-  it("renders OwnerPulseTab with From Items fallback receivable and Balance Due", () => {
+  it("renders OwnerPulseTab with From Items fallback receivable in inline Accounts Receivable panel", () => {
     render(
       <OwnerPulseTab
         cashGalla={[]}
@@ -290,6 +290,7 @@ describe("Item Pricing, Receivable Fallback, and Order Inventory Totals", () => 
             project_id: "prj-201",
             project_code: "PRJ-201",
             customer_name: "Sharma Ji",
+            pipeline_stage: "execution",
             quoted_total: 0,
             items_total_inr: 70000,
             effective_order_total: 70000,
@@ -307,8 +308,11 @@ describe("Item Pricing, Receivable Fallback, and Order Inventory Totals", () => 
       />
     );
 
-    expect(screen.getByText("Items 2/3")).toBeInTheDocument();
-    expect(screen.getByText(/From Items: ₹70,000/i)).toBeInTheDocument();
-    expect(screen.getByText(/Balance Due: ₹50,000/i)).toBeInTheDocument();
+    const arPanel = screen.getByRole("region", {
+      name: /Accounts Receivable List/i,
+    });
+    expect(within(arPanel).getByText("Items 2/3")).toBeInTheDocument();
+    expect(within(arPanel).getByText(/From Items: ₹70,000/i)).toBeInTheDocument();
+    expect(within(arPanel).getByText("₹50,000")).toBeInTheDocument();
   });
 });

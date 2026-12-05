@@ -78,10 +78,10 @@ export default function OrderInventoryTab({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search customer, #PRJ code, material..."
-            className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-stone-200 bg-white text-xs"
+            className="w-full min-h-[44px] pl-9 pr-3 rounded-lg border border-stone-200 bg-white text-xs"
           />
         </div>
-        <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-stone-200">
+        <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-stone-200">
           {[
             { id: "active", label: "Active" },
             { id: "completed", label: "Completed" },
@@ -91,7 +91,7 @@ export default function OrderInventoryTab({
               key={f.id}
               type="button"
               onClick={() => setStatusFilter(f.id)}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition ${
+              className={`min-h-[36px] px-3 rounded-md text-xs font-bold transition ${
                 statusFilter === f.id
                   ? "bg-tfc-oxblood text-tfc-linen"
                   : "text-stone-600 hover:bg-stone-100"
@@ -104,7 +104,7 @@ export default function OrderInventoryTab({
       </div>
 
       {filteredOrders.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center space-y-2">
+        <div className="bg-white rounded-lg border border-stone-200 p-8 text-center space-y-2">
           <Package className="w-8 h-8 text-stone-400 mx-auto" />
           <div className="text-sm font-bold text-stone-800">No Matching Customer Orders</div>
           <p className="text-xs text-stone-500">
@@ -114,7 +114,7 @@ export default function OrderInventoryTab({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           {/* Customer Order List */}
-          <div className="lg:col-span-4 bg-white rounded-2xl border border-stone-200 divide-y divide-stone-100 max-h-[520px] overflow-y-auto shadow-xs">
+          <div className="lg:col-span-4 bg-white rounded-lg border border-stone-200 divide-y divide-stone-100 max-h-[520px] overflow-y-auto">
             {filteredOrders.map((o) => {
               const isSel = selected?.project_id === o.project_id;
               return (
@@ -142,16 +142,16 @@ export default function OrderInventoryTab({
                     <div className="font-bold text-xs text-stone-900 truncate mt-0.5">
                       {o.customer_name}
                     </div>
-                    <div className="text-[11px] text-stone-500 mt-0.5">
+                    <div className="text-[11px] text-stone-500 mt-0.5 tabular-nums">
                       {(o.materials || []).length} material line(s)
                     </div>
                   </div>
                   <div className="text-right shrink-0 space-y-0.5">
-                    <div className="font-extrabold text-xs text-stone-900">
+                    <div className="font-bold text-xs text-stone-900 tabular-nums">
                       {formatINR(o.actual_total_inr)}
                     </div>
                     {o.rate_pending_count > 0 && (
-                      <div className="text-[10px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">
+                      <div className="text-[10px] font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded tabular-nums">
                         {o.rate_pending_count} Rate Pending
                       </div>
                     )}
@@ -163,14 +163,14 @@ export default function OrderInventoryTab({
 
           {/* Selected Order Inventory Detail */}
           {selected && (
-            <div className="lg:col-span-8 bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
+            <div className="lg:col-span-8 bg-white rounded-lg border border-stone-200 overflow-hidden">
               <div className="p-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2 bg-stone-50/70">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-mono font-bold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded">
                       #{selected.project_code}
                     </span>
-                    <h3 className="font-extrabold text-base text-stone-900">
+                    <h3 className="font-bold text-base text-stone-900">
                       {selected.customer_name}
                     </h3>
                     <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-stone-200 text-stone-700 capitalize">
@@ -188,15 +188,15 @@ export default function OrderInventoryTab({
                   <button
                     type="button"
                     onClick={() => openAttributeModal({ project_id: selected.project_id })}
-                    className="min-h-[40px] px-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold flex items-center gap-1"
+                    className="min-h-[40px] px-3 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold flex items-center gap-1"
                   >
                     <ArrowRightLeft className="w-3.5 h-3.5" />
-                    <span>+ Pull Stock</span>
+                    <span>Pull Stock</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onOpenOrder?.(selected.project_id)}
-                    className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white text-stone-700 text-xs font-bold flex items-center gap-1"
+                    className="min-h-[40px] px-3 rounded-lg border border-stone-300 bg-white text-stone-700 text-xs font-bold flex items-center gap-1"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Open Order</span>
@@ -252,11 +252,11 @@ export default function OrderInventoryTab({
                                 {badge.label}
                               </span>
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-stone-800">
+                            <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-stone-800 tabular-nums">
                               {fmtQty(m.actual_cost_inr != null ? m.actual_qty : m.quantity)}{" "}
                               {m.unit}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-stone-700">
+                            <td className="px-3 py-2.5 whitespace-nowrap text-stone-700 tabular-nums">
                               {m.effective_unit_rate_inr != null ? (
                                 <span>
                                   {formatINR(m.effective_unit_rate_inr)}
@@ -270,10 +270,10 @@ export default function OrderInventoryTab({
                                 <span className="text-stone-400">—</span>
                               )}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-right">
+                            <td className="px-3 py-2.5 whitespace-nowrap text-right tabular-nums">
                               <div className="inline-flex items-center gap-1.5 justify-end">
                                 {m.actual_cost_inr != null ? (
-                                  <span className="font-extrabold text-stone-900">
+                                  <span className="font-bold text-stone-900">
                                     {formatINR(m.actual_cost_inr)}
                                   </span>
                                 ) : m.estimated_cost_inr != null ? (
@@ -306,9 +306,9 @@ export default function OrderInventoryTab({
               {(selected.unlinked_movements || []).length > 0 && (
                 <div className="border-t border-stone-200 bg-stone-50/50 px-4 py-3 space-y-1.5">
                   <div className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
-                    Additional Attributed Inventory (Unlinked)
+                    Additional Stock Pulled to Order
                   </div>
-                  <div className="divide-y divide-stone-100 bg-white rounded-xl border border-stone-200">
+                  <div className="divide-y divide-stone-100 bg-white rounded-lg border border-stone-200">
                     {selected.unlinked_movements.map((mv) => (
                       <div
                         key={mv.id}
@@ -318,14 +318,14 @@ export default function OrderInventoryTab({
                           <div className="font-bold text-stone-900">
                             {mv.material_label}
                           </div>
-                          <div className="text-stone-500">
+                          <div className="text-stone-500 tabular-nums">
                             {formatDate(mv.created_at)} · {fmtQty(mv.qty_abs)} {mv.unit}
                             {mv.unit_rate_inr != null
                               ? ` @ ${formatINR(mv.unit_rate_inr)}`
                               : ""}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 tabular-nums">
                           {mv.is_rate_pending ? (
                             <button
                               type="button"
@@ -336,7 +336,7 @@ export default function OrderInventoryTab({
                               <span>Enter Rate</span>
                             </button>
                           ) : (
-                            <span className="font-extrabold text-stone-900">
+                            <span className="font-bold text-stone-900">
                               {formatINR(mv.total_inr)}
                             </span>
                           )}
@@ -350,12 +350,12 @@ export default function OrderInventoryTab({
               {/* Bottom Order Inventory Total Bar */}
               <div className="border-t border-tfc-blush-border bg-tfc-blush/50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
-                  <div className="text-xs font-extrabold uppercase tracking-wide text-stone-700">
+                  <div className="text-xs font-bold uppercase tracking-wide text-stone-700">
                     Total Inventory Assigned (Actual)
                   </div>
                   {(selected.rate_pending_count > 0 ||
                     selected.estimated_lines_count > 0) && (
-                    <div className="text-[11px] text-stone-600 flex items-center gap-2 flex-wrap">
+                    <div className="text-[11px] text-stone-600 flex items-center gap-2 flex-wrap tabular-nums">
                       {selected.rate_pending_count > 0 && (
                         <span className="font-bold text-rose-700">
                           {selected.rate_pending_count} Rate Pending
@@ -370,7 +370,7 @@ export default function OrderInventoryTab({
                     </div>
                   )}
                 </div>
-                <div className="text-xl font-extrabold text-tfc-oxblood">
+                <div className="text-xl font-bold text-tfc-oxblood tabular-nums">
                   {formatINR(selected.actual_total_inr)}
                 </div>
               </div>

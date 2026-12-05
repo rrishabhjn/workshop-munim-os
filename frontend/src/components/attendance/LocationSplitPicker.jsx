@@ -1,3 +1,4 @@
+import { AlertTriangle, Check, Split, X } from "lucide-react";
 import { selectModeChange } from "./attendanceUtils";
 
 export default function LocationSplitPicker({
@@ -26,13 +27,13 @@ export default function LocationSplitPicker({
           onChange={(e) => onChange({ ...value, ...selectModeChange(e.target.value, siteOptions) })}
           className="flex-1 min-w-[160px] min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white disabled:opacity-50"
         >
-          <option value="factory">🏠 Factory</option>
+          <option value="factory">Factory</option>
           {siteOptions.map((s) => (
             <option key={s.id} value={`site:${s.id}`}>
-              📍 {s.label}
+              {s.label}
             </option>
           ))}
-          <option value="custom">✏️ Custom location...</option>
+          <option value="custom">Custom location...</option>
         </select>
 
         {value.location_mode === "custom" && (
@@ -85,19 +86,34 @@ export default function LocationSplitPicker({
   }
 
   return (
-    <div className="p-2.5 rounded-xl border border-tfc-blush-border bg-tfc-blush/40 space-y-2 mt-1">
+    <div className="p-2.5 rounded-lg border border-tfc-blush-border bg-tfc-blush/40 space-y-2 mt-1">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span className="font-bold text-tfc-oxblood">🔀 Split Hours Across Locations</span>
+        <span className="font-bold text-tfc-oxblood inline-flex items-center gap-1">
+          <Split className="w-3.5 h-3.5 shrink-0" />
+          <span>Split Hours Across Locations</span>
+        </span>
         <div className="flex items-center gap-2">
           {netHrs !== null && (
             <span
-              className={`px-2 py-0.5 rounded-full font-bold ${
+              className={`px-2 py-0.5 rounded-full font-bold tabular-nums inline-flex items-center gap-1 ${
                 sumMatches ? "bg-emerald-100 text-emerald-900" : "bg-amber-200 text-amber-950"
               }`}
             >
-              {sumMatches
-                ? `${allocatedHrs}h / ${netHrs}h ✓`
-                : `⚠️ ${allocatedHrs}h allocated vs ${netHrs}h net`}
+              {sumMatches ? (
+                <>
+                  <Check className="w-3 h-3 shrink-0" />
+                  <span>
+                    {allocatedHrs}h / {netHrs}h
+                  </span>
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>
+                    {allocatedHrs}h allocated vs {netHrs}h net
+                  </span>
+                </>
+              )}
             </span>
           )}
           <button
@@ -115,7 +131,7 @@ export default function LocationSplitPicker({
                 custom_text: first?.custom_text || "",
               });
             }}
-            className="text-stone-600 underline font-semibold"
+            className="text-stone-600 underline font-semibold min-h-0 py-1"
           >
             Single Location
           </button>
@@ -139,13 +155,13 @@ export default function LocationSplitPicker({
               }}
               className="flex-1 min-w-[140px] min-h-[38px] px-2 rounded-lg border border-stone-300 text-xs bg-white"
             >
-              <option value="factory">🏠 Factory</option>
+              <option value="factory">Factory</option>
               {siteOptions.map((s) => (
                 <option key={s.id} value={`site:${s.id}`}>
-                  📍 {s.label}
+                  {s.label}
                 </option>
               ))}
-              <option value="custom">✏️ Custom...</option>
+              <option value="custom">Custom...</option>
             </select>
 
             {leg.location_mode === "custom" && (
@@ -189,7 +205,7 @@ export default function LocationSplitPicker({
                 })
               }
               placeholder="Hrs"
-              className="w-20 min-h-[38px] px-2 rounded-lg border border-stone-300 text-xs bg-white"
+              className="w-20 min-h-[38px] px-2 rounded-lg border border-stone-300 text-xs bg-white tabular-nums"
             />
             <span className="text-[11px] text-stone-500">h</span>
 
@@ -205,9 +221,10 @@ export default function LocationSplitPicker({
                     splitEnabled: rem.length > 1,
                   });
                 }}
-                className="min-h-[38px] px-2 rounded-lg text-rose-600 text-xs font-bold"
+                className="min-h-[38px] px-2 rounded-lg text-rose-600 text-xs font-bold flex items-center justify-center"
+                aria-label="Remove location split"
               >
-                ✕
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
@@ -232,7 +249,7 @@ export default function LocationSplitPicker({
             ],
           })
         }
-        className="text-[11px] font-bold text-tfc-oxblood underline"
+        className="text-[11px] font-bold text-tfc-oxblood underline min-h-0 py-1"
       >
         + Add another location
       </button>

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowRightLeft, Plus } from "lucide-react";
+import { ArrowRightLeft, ClipboardList, Package, Plus, ScrollText, ShoppingCart } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { formatINR } from "../lib/format";
 import { suggestOpenOrderMaterial } from "../lib/inventoryMatch";
@@ -176,7 +176,7 @@ export default function InventoryPortal({
 
   if (!inventoryData) {
     return (
-      <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center">
+      <div className="bg-white rounded-lg border border-stone-200 p-8 text-center">
         <FurnitureLoader variant="inline" label="Loading Workshop Inventory" />
       </div>
     );
@@ -519,14 +519,14 @@ export default function InventoryPortal({
     <div className="space-y-4 pb-28">
       {/* KPI Strip + Primary Actions */}
       <div className="grid grid-cols-3 gap-2.5">
-        <div className="bg-white rounded-2xl border border-stone-200 p-3 shadow-xs">
+        <div className="bg-white rounded-lg border border-stone-200 p-3">
           <div className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
             Stock Value
           </div>
-          <div className="text-lg sm:text-xl font-extrabold text-tfc-oxblood mt-0.5">
+          <div className="text-lg sm:text-xl font-bold text-tfc-oxblood mt-0.5 tabular-nums">
             {formatINR(kpis.total_stock_value_inr)}
           </div>
-          <div className="text-[11px] text-stone-500">{kpis.sku_count} active SKUs</div>
+          <div className="text-[11px] text-stone-500 tabular-nums">{kpis.sku_count} active SKUs</div>
         </div>
 
         <button
@@ -535,7 +535,7 @@ export default function InventoryPortal({
             setSubTab("stock");
             setLowStockOnly((v) => !v);
           }}
-          className={`text-left rounded-2xl border p-3 shadow-xs transition ${
+          className={`text-left rounded-lg border p-3 transition ${
             lowStockOnly && subTab === "stock"
               ? "bg-amber-50 border-amber-400"
               : "bg-white border-stone-200 hover:bg-stone-50"
@@ -545,7 +545,7 @@ export default function InventoryPortal({
             Low Stock Alerts
           </div>
           <div
-            className={`text-lg sm:text-xl font-extrabold mt-0.5 ${
+            className={`text-lg sm:text-xl font-bold mt-0.5 tabular-nums ${
               kpis.low_stock_count > 0 ? "text-amber-700" : "text-stone-900"
             }`}
           >
@@ -560,7 +560,7 @@ export default function InventoryPortal({
             setSubTab("ledger");
             setRatePendingOnly((v) => !v);
           }}
-          className={`text-left rounded-2xl border p-3 shadow-xs transition ${
+          className={`text-left rounded-lg border p-3 transition ${
             ratePendingOnly && subTab === "ledger"
               ? "bg-amber-50 border-amber-400"
               : "bg-white border-stone-200 hover:bg-stone-50"
@@ -570,7 +570,7 @@ export default function InventoryPortal({
             Rate Pending
           </div>
           <div
-            className={`text-lg sm:text-xl font-extrabold mt-0.5 ${
+            className={`text-lg sm:text-xl font-bold mt-0.5 tabular-nums ${
               kpis.rate_pending_count > 0 ? "text-rose-700" : "text-stone-900"
             }`}
           >
@@ -582,12 +582,12 @@ export default function InventoryPortal({
 
       {/* Pending Opening Balance Banner */}
       {openingBalance.movement_count > 0 && (
-        <div className="rounded-2xl border border-tfc-blush-border bg-tfc-blush p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div className="rounded-lg border border-tfc-blush-border bg-tfc-blush p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
-            <div className="text-[11px] font-extrabold uppercase tracking-wide text-tfc-terracotta">
-              🏗️ Pending Opening Inventory (Supabase Only · Zero Vendor/Payment Entries)
+            <div className="text-[11px] font-bold uppercase tracking-wide text-tfc-terracotta">
+              Pending Opening Stock (Godown Opening · Not Yet Posted to Zoho)
             </div>
-            <div className="text-sm font-extrabold text-tfc-espresso">
+            <div className="text-sm font-bold text-tfc-espresso tabular-nums">
               {formatINR(openingBalance.net_opening_value_inr)}{" "}
               <span className="text-xs font-semibold text-tfc-terracotta">
                 ({openingBalance.batch_count} batch{openingBalance.batch_count === 1 ? "" : "es"} ·{" "}
@@ -595,7 +595,7 @@ export default function InventoryPortal({
               </span>
             </div>
             <div className="text-[11px] text-stone-700">
-              Edit remaining quantities anytime via ± Count before posting to Zoho Books.
+              Edit remaining quantities anytime via Count Adjust before posting to Zoho Books.
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -606,7 +606,7 @@ export default function InventoryPortal({
                 setOpeningPendingOnly(true);
                 setRatePendingOnly(false);
               }}
-              className="min-h-[42px] px-3 rounded-xl border border-tfc-blush-border bg-white text-tfc-oxblood text-xs font-bold hover:bg-stone-50"
+              className="min-h-[42px] px-3 rounded-lg border border-tfc-blush-border bg-white text-tfc-oxblood text-xs font-bold hover:bg-stone-50"
             >
               Review Opening Entries
             </button>
@@ -620,12 +620,12 @@ export default function InventoryPortal({
                     notes: "",
                   });
                 }}
-                className="min-h-[42px] px-4 rounded-xl bg-tfc-terracotta hover:bg-tfc-oxblood text-tfc-linen text-xs font-bold shadow-sm transition"
+                className="min-h-[42px] px-4 rounded-lg bg-tfc-terracotta hover:bg-tfc-oxblood text-tfc-linen text-xs font-bold shadow-sm transition"
               >
                 Post Opening Balance to Zoho
               </button>
             ) : (
-              <span className="px-2.5 py-1.5 rounded-xl bg-tfc-travertine border border-tfc-blush-border text-tfc-espresso text-[11px] font-semibold">
+              <span className="px-2.5 py-1.5 rounded-lg bg-tfc-travertine border border-tfc-blush-border text-tfc-espresso text-[11px] font-semibold">
                 Munim approval required to post to Zoho
               </span>
             )}
@@ -638,7 +638,7 @@ export default function InventoryPortal({
         <button
           type="button"
           onClick={() => openLoadStockModal(null)}
-          className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+          className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
         >
           <Plus className="w-4 h-4" />
           <span>Load Stock / Gate-In</span>
@@ -647,7 +647,7 @@ export default function InventoryPortal({
           type="button"
           disabled={items.every((i) => Number(i.on_hand_qty || 0) <= 0)}
           onClick={() => openAttributeModal({})}
-          className="min-h-[44px] px-4 rounded-xl border border-stone-300 bg-white text-stone-800 text-xs font-bold flex items-center gap-1.5 disabled:opacity-45"
+          className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white text-stone-800 text-xs font-bold flex items-center gap-1.5 disabled:opacity-45"
         >
           <ArrowRightLeft className="w-4 h-4 text-emerald-700" />
           <span>Attribute to Order</span>
@@ -667,7 +667,7 @@ export default function InventoryPortal({
               notes: "",
             });
           }}
-          className="min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-white text-stone-700 text-xs font-bold flex items-center gap-1.5"
+          className="min-h-[44px] px-3.5 rounded-lg border border-stone-300 bg-white text-stone-700 text-xs font-bold flex items-center gap-1.5"
         >
           <Plus className="w-4 h-4" />
           <span>Add SKU</span>
@@ -675,26 +675,30 @@ export default function InventoryPortal({
       </div>
 
       {/* 4 Sub-Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-white p-1.5 rounded-2xl border border-stone-200">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-white p-1.5 rounded-lg border border-stone-200">
         {[
-          { id: "stock", label: `📦 Workshop Stock (${items.length})` },
-          { id: "to_buy", label: `🛒 To Buy & Gate-In (${toBuy.length})` },
-          { id: "by_order", label: `🧾 By Order (${orderInventory.length})` },
-          { id: "ledger", label: `📜 Stock Ledger (${movements.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setSubTab(t.id)}
-            className={`min-h-[44px] px-2 rounded-xl text-xs font-bold transition ${
-              subTab === t.id
-                ? "bg-stone-900 text-white shadow-xs"
-                : "text-stone-600 hover:bg-stone-100"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+          { id: "stock", label: `Workshop Stock (${items.length})`, icon: Package },
+          { id: "to_buy", label: `To Buy & Gate-In (${toBuy.length})`, icon: ShoppingCart },
+          { id: "by_order", label: `By Order (${orderInventory.length})`, icon: ClipboardList },
+          { id: "ledger", label: `Stock Ledger (${movements.length})`, icon: ScrollText },
+        ].map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`min-h-[44px] px-2 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 tabular-nums transition ${
+                subTab === t.id
+                  ? "bg-stone-900 text-white shadow-sm"
+                  : "text-stone-600 hover:bg-stone-100"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {subTab === "stock" && (

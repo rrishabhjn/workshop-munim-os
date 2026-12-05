@@ -1,4 +1,4 @@
-import { ArrowDownUp, Package, Pencil, Search } from "lucide-react";
+import { ArrowDownUp, ArrowRightLeft, Package, Pencil, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { formatINR } from "../../lib/format";
 import { fmtQty } from "./inventoryUtils";
 
@@ -30,13 +30,13 @@ export default function WorkshopStockTab({
             value={stockSearch}
             onChange={(e) => setStockSearch(e.target.value)}
             placeholder="Search SKU or alias (e.g. 18mm HDHMR, mica, kabje)..."
-            className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-stone-200 bg-white text-xs"
+            className="w-full min-h-[44px] pl-9 pr-3 rounded-lg border border-stone-200 bg-white text-xs"
           />
         </div>
         <select
           value={stockCatFilter}
           onChange={(e) => setStockCatFilter(e.target.value)}
-          className="min-h-[44px] px-3 rounded-xl border border-stone-200 bg-white text-xs font-semibold"
+          className="min-h-[44px] px-3 rounded-lg border border-stone-200 bg-white text-xs font-semibold"
         >
           <option value="all">All Categories</option>
           {categories.map((c) => (
@@ -48,7 +48,7 @@ export default function WorkshopStockTab({
         <button
           type="button"
           onClick={() => setLowStockOnly((v) => !v)}
-          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold ${
+          className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-bold ${
             lowStockOnly
               ? "bg-tfc-oxblood text-tfc-linen border-tfc-oxblood"
               : "bg-white text-stone-700 border-stone-200"
@@ -59,16 +59,16 @@ export default function WorkshopStockTab({
       </div>
 
       {filteredStock.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center space-y-3">
+        <div className="bg-white rounded-lg border border-stone-200 p-8 text-center space-y-3">
           <Package className="w-8 h-8 text-stone-400 mx-auto" />
           <div className="text-sm font-bold text-stone-800">
             {items.length === 0
-              ? "Workshop Stock catalog is clean & ready"
-              : "No SKUs match these filters"}
+              ? "No stock items yet"
+              : "No matching stock items"}
           </div>
           <p className="text-xs text-stone-500 max-w-md mx-auto">
             {items.length === 0
-              ? "Start empty and build your real Beawar SKU catalog as deliveries arrive at Gate-In or via [+ Add SKU]."
+              ? "Add godown stock as deliveries arrive via Load Stock / Gate-In or Add SKU."
               : "Try clearing search, category, or Low Stock filter."}
           </p>
           {items.length === 0 && (
@@ -76,15 +76,16 @@ export default function WorkshopStockTab({
               <button
                 type="button"
                 onClick={() => openLoadStockModal(null)}
-                className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold transition"
+                className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold inline-flex items-center gap-1.5 transition"
               >
-                + Load First Delivery
+                <Plus className="w-4 h-4" />
+                <span>Load First Delivery</span>
               </button>
             </div>
           )}
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-stone-200 overflow-x-auto shadow-xs">
+        <div className="bg-white rounded-lg border border-stone-200 overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-stone-200 bg-stone-50 text-stone-600">
@@ -100,7 +101,7 @@ export default function WorkshopStockTab({
                     <button
                       type="button"
                       onClick={() => toggleSort(setStockSort, col.key)}
-                      className="inline-flex items-center gap-1 hover:text-stone-950"
+                      className="min-h-0 py-1 inline-flex items-center gap-1 hover:text-stone-950"
                     >
                       <span>{col.label}</span>
                       <ArrowDownUp className="w-3 h-3 opacity-60" />
@@ -126,9 +127,9 @@ export default function WorkshopStockTab({
                       {it.category_label}
                     </span>
                   </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap">
+                  <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
                     <span
-                      className={`font-extrabold ${
+                      className={`font-bold ${
                         it.is_low_stock ? "text-amber-700" : "text-stone-900"
                       }`}
                     >
@@ -140,13 +141,13 @@ export default function WorkshopStockTab({
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap text-stone-600">
+                  <td className="px-3 py-2.5 whitespace-nowrap text-stone-600 tabular-nums">
                     {it.min_stock_qty > 0 ? `${fmtQty(it.min_stock_qty)} ${it.unit}` : "—"}
                   </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-stone-700">
+                  <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-stone-700 tabular-nums">
                     {formatINR(it.avg_unit_cost_inr)}
                   </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap font-bold text-stone-900">
+                  <td className="px-3 py-2.5 whitespace-nowrap font-bold text-stone-900 tabular-nums">
                     {formatINR(it.stock_value_inr)}
                   </td>
                   <td className="px-3 py-2.5 whitespace-nowrap text-right">
@@ -155,9 +156,10 @@ export default function WorkshopStockTab({
                         type="button"
                         disabled={Number(it.on_hand_qty || 0) <= 0}
                         onClick={() => openAttributeModal({ inventory_item_id: it.id })}
-                        className="min-h-[40px] px-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold disabled:opacity-40"
+                        className="min-h-[40px] px-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold inline-flex items-center gap-1 disabled:opacity-40"
                       >
-                        → Attribute
+                        <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+                        <span>Attribute</span>
                       </button>
                       <button
                         type="button"
@@ -171,9 +173,10 @@ export default function WorkshopStockTab({
                             notes: "",
                           });
                         }}
-                        className="min-h-[40px] px-2.5 rounded-lg border border-stone-200 bg-white text-stone-700 font-semibold"
+                        className="min-h-[40px] px-2.5 rounded-lg border border-stone-200 bg-white text-stone-700 font-semibold inline-flex items-center gap-1"
                       >
-                        ± Count
+                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                        <span>Count</span>
                       </button>
                       <button
                         type="button"

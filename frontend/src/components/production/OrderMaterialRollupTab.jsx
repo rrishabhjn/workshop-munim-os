@@ -59,7 +59,7 @@ export default function OrderMaterialRollupTab({
           <button
             type="button"
             onClick={handleCopyToOrderWhatsApp}
-            className="min-h-[38px] px-3 rounded-xl border border-tfc-blush-border bg-tfc-blush text-tfc-oxblood text-xs font-bold flex items-center gap-1.5"
+            className="min-h-[38px] px-3 rounded-lg border border-tfc-blush-border bg-tfc-blush text-tfc-oxblood text-xs font-bold flex items-center gap-1.5"
           >
             {copiedMsg ? (
               <>
@@ -77,7 +77,7 @@ export default function OrderMaterialRollupTab({
       </div>
 
       {groupedByCategory.length === 0 ? (
-        <div className="bg-white rounded-xl border border-stone-200 p-6 text-center text-xs text-stone-500">
+        <div className="bg-white rounded-lg border border-stone-200 p-6 text-center text-xs text-stone-500">
           {allMaterials.length === 0
             ? 'No raw materials added yet. Open any Furniture Item (or tell the AI bar e.g. "Kitchen mein 12 sheet 18mm ply add karo") and they will automatically roll up here.'
             : "No materials match this status filter."}
@@ -86,13 +86,13 @@ export default function OrderMaterialRollupTab({
         groupedByCategory.map(({ category, rows }) => (
           <div
             key={category.code}
-            className="bg-white rounded-xl border border-stone-200 overflow-hidden"
+            className="bg-white rounded-lg border border-stone-200 overflow-hidden"
           >
             <div className="bg-stone-100/80 px-3.5 py-2 border-b border-stone-200 flex items-center justify-between">
-              <span className="text-xs font-extrabold uppercase tracking-wide text-stone-700">
+              <span className="text-xs font-bold uppercase tracking-wide text-stone-700">
                 {category.label}
               </span>
-              <span className="text-[11px] font-semibold text-stone-500">
+              <span className="text-[11px] font-semibold text-stone-500 tabular-nums">
                 {rows.length} item{rows.length === 1 ? "" : "s"}
               </span>
             </div>
@@ -116,11 +116,11 @@ export default function OrderMaterialRollupTab({
                         <span className="font-bold text-sm text-stone-900">
                           {g.materialName}
                         </span>
-                        <span className="text-xs font-extrabold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded-md">
+                        <span className="text-xs font-bold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded-md tabular-nums">
                           {fmtQty(g.totalQty)} {g.unit}
                         </span>
                         {g.hasActual ? (
-                          <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                          <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md tabular-nums">
                             {formatINR(g.actualCost)}
                             {g.effectiveRate != null && (
                               <span className="font-medium text-emerald-700">
@@ -135,7 +135,7 @@ export default function OrderMaterialRollupTab({
                             Rate Pending
                           </span>
                         ) : g.hasEstimate ? (
-                          <span className="text-[11px] font-semibold text-stone-600 bg-stone-100 px-2 py-0.5 rounded-md">
+                          <span className="text-[11px] font-semibold text-stone-600 bg-stone-100 px-2 py-0.5 rounded-md tabular-nums">
                             ~{formatINR(g.estimatedCost)} est.
                           </span>
                         ) : (
@@ -144,7 +144,7 @@ export default function OrderMaterialRollupTab({
                           </span>
                         )}
                         {g.hasActual && g.hasEstimate && (
-                          <span className="text-[11px] text-stone-500">
+                          <span className="text-[11px] text-stone-500 tabular-nums">
                             + ~{formatINR(g.estimatedCost)} est.
                           </span>
                         )}
@@ -154,7 +154,7 @@ export default function OrderMaterialRollupTab({
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-stone-500">
+                      <div className="text-xs text-stone-500 tabular-nums">
                         {g.breakdown
                           .map((b) => `${b.itemName}: ${fmtQty(b.qty)}`)
                           .join(" · ")}
@@ -177,9 +177,10 @@ export default function OrderMaterialRollupTab({
                               ),
                             })
                           }
-                          className="min-h-[38px] px-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 text-[11px] font-bold"
+                          className="min-h-[38px] px-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1.5 tabular-nums"
                         >
-                          🟢 {fmtQty(rollupStockSku.on_hand_qty)} in Stock · Pull
+                          <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                          <span>{fmtQty(rollupStockSku.on_hand_qty)} in Stock · Pull</span>
                         </button>
                       )}
 
@@ -217,12 +218,12 @@ export default function OrderMaterialRollupTab({
       )}
 
       {unlinkedMovs.length > 0 && (
-        <div className="bg-white rounded-xl border border-stone-200 overflow-hidden">
+        <div className="bg-white rounded-lg border border-stone-200 overflow-hidden">
           <div className="bg-stone-100/80 px-3.5 py-2 border-b border-stone-200 flex items-center justify-between">
-            <span className="text-xs font-extrabold uppercase tracking-wide text-stone-700">
-              Additional Attributed Inventory (Unlinked)
+            <span className="text-xs font-bold uppercase tracking-wide text-stone-700">
+              Additional Stock Pulled to Order
             </span>
-            <span className="text-[11px] font-semibold text-stone-500">
+            <span className="text-[11px] font-semibold text-stone-500 tabular-nums">
               {unlinkedMovs.length} entry{unlinkedMovs.length === 1 ? "" : "s"}
             </span>
           </div>
@@ -234,12 +235,12 @@ export default function OrderMaterialRollupTab({
               >
                 <div>
                   <div className="font-bold text-stone-900">{mv.material_label}</div>
-                  <div className="text-stone-500">
+                  <div className="text-stone-500 tabular-nums">
                     {formatDate(mv.created_at)} · {fmtQty(mv.qty_abs)} {mv.unit}
                     {mv.unit_rate_inr != null ? ` @ ${formatINR(mv.unit_rate_inr)}` : ""}
                   </div>
                 </div>
-                <div>
+                <div className="tabular-nums">
                   {mv.is_rate_pending ? (
                     <span className="text-[11px] font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-md">
                       Rate Pending
@@ -257,13 +258,13 @@ export default function OrderMaterialRollupTab({
       )}
 
       {(allMaterials.length > 0 || actualTotal > 0 || ratePendingCnt > 0 || unlinkedMovs.length > 0) && (
-        <div className="bg-white rounded-xl border border-tfc-blush-border p-3.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+        <div className="bg-white rounded-lg border border-tfc-blush-border p-3.5 flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
             <div className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
               Total Inventory Assigned (Actual)
             </div>
             {(ratePendingCnt > 0 || estLinesCnt > 0) && (
-              <div className="text-[11px] text-stone-500 flex items-center gap-2 flex-wrap">
+              <div className="text-[11px] text-stone-500 flex items-center gap-2 flex-wrap tabular-nums">
                 {ratePendingCnt > 0 && (
                   <span className="font-bold text-rose-700">
                     {ratePendingCnt} Rate Pending
@@ -277,7 +278,7 @@ export default function OrderMaterialRollupTab({
               </div>
             )}
           </div>
-          <div className="text-lg font-extrabold text-tfc-oxblood">
+          <div className="text-lg font-bold text-tfc-oxblood tabular-nums">
             {formatINR(actualTotal)}
           </div>
         </div>
@@ -286,14 +287,14 @@ export default function OrderMaterialRollupTab({
       {/* Quick Add Order-Wide Material Bar */}
       <form
         onSubmit={handleAddOrderWideMaterial}
-        className="bg-white rounded-xl border border-dashed border-stone-300 p-3 flex flex-wrap sm:flex-nowrap items-center gap-1.5"
+        className="bg-white rounded-lg border border-dashed border-stone-300 p-3 flex flex-wrap sm:flex-nowrap items-center gap-1.5"
       >
         <input
           value={orderWideMat.material_name}
           onChange={(e) =>
             setOrderWideMat((prev) => ({ ...prev, material_name: e.target.value }))
           }
-          placeholder="+ Add Order-Wide material (e.g. Fevicol SH 5kg, Satin Charcoal Louver)"
+          placeholder="Add order-wide material (e.g. Fevicol SH 5kg, Satin Charcoal Louver)"
           className="flex-1 min-w-[180px] min-h-[42px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
         />
         <input
@@ -304,7 +305,7 @@ export default function OrderMaterialRollupTab({
           onChange={(e) =>
             setOrderWideMat((prev) => ({ ...prev, quantity: e.target.value }))
           }
-          className="w-16 min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white text-center font-semibold"
+          className="w-16 min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white text-center font-semibold tabular-nums"
         />
         <select
           value={orderWideMat.unit}

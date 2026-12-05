@@ -33,8 +33,7 @@
 @layer base {
   button,
   [role="button"],
-  select,
-  input[type="checkbox"] {
+  select {
     min-height: 44px;
   }
 }

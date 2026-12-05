@@ -1,10 +1,14 @@
 import {
   AlertTriangle,
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
+  Hammer,
   Image,
+  Layers,
   Loader2,
+  MapPin,
   Pencil,
   Plus,
   Share2,
@@ -67,7 +71,7 @@ export default function OrderItemsTab({
   return (
     <>
       {items.length === 0 ? (
-        <div className="bg-white rounded-xl border border-stone-200 p-5 text-center text-xs text-stone-500">
+        <div className="bg-white rounded-lg border border-stone-200 p-5 text-center text-xs text-stone-500">
           No furniture items yet. Add items like <b>Modular Kitchen</b> or{" "}
           <b>Master Bed</b> below to track shop stages &amp; raw materials.
         </div>
@@ -101,7 +105,7 @@ export default function OrderItemsTab({
             return (
               <div
                 key={it.id}
-                className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden"
+                className="bg-white rounded-lg border border-stone-200 overflow-hidden"
               >
                 {/* Compact 1-Line Item Header (No 4-Button Wall!) */}
                 <div
@@ -116,12 +120,12 @@ export default function OrderItemsTab({
                         {it.item_name}
                       </span>
                       {qtyVal !== 1 && (
-                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-stone-100 text-stone-700">
+                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 tabular-nums">
                           ×{fmtQty(qtyVal)}
                         </span>
                       )}
                       {lineTotal !== null ? (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-tfc-blush text-tfc-oxblood">
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-tfc-blush text-tfc-oxblood tabular-nums">
                           {formatINR(lineTotal)}
                           {qtyVal !== 1 && (
                             <span className="font-medium text-stone-600">
@@ -137,20 +141,35 @@ export default function OrderItemsTab({
                       )}
                       {itemMats.length > 0 && (
                         <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums ${
                             matNeed > 0
                               ? "bg-amber-100 text-amber-950"
                               : "bg-emerald-50 text-emerald-800"
                           }`}
                         >
-                          🪵 {itemMats.length}
-                          {matNeed > 0 ? ` (${matNeed} To Order)` : " ✓"}
+                          <Layers className="w-3 h-3 shrink-0" />
+                          <span>{itemMats.length}</span>
+                          {matNeed > 0 ? (
+                            <span>({matNeed} To Order)</span>
+                          ) : (
+                            <Check className="w-3 h-3 shrink-0" />
+                          )}
                         </span>
                       )}
                     </div>
                     <div className="text-[11px] text-stone-500 flex items-center gap-2 flex-wrap">
-                      {shopName && <span>🔨 {shopName}</span>}
-                      {siteName && <span>🏠 {siteName}</span>}
+                      {shopName && (
+                        <span className="inline-flex items-center gap-1">
+                          <Hammer className="w-3 h-3 shrink-0" />
+                          <span>{shopName}</span>
+                        </span>
+                      )}
+                      {siteName && (
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span>{siteName}</span>
+                        </span>
+                      )}
                       {it.dimensions && <span>• {it.dimensions}</span>}
                       {!shopName && !siteName && !it.dimensions && (
                         <span>Tap to add raw materials or Mistri</span>
@@ -186,7 +205,7 @@ export default function OrderItemsTab({
                       onClick={() =>
                         setExpandedItemId(isOpen ? null : it.id)
                       }
-                      className="p-1.5 rounded-lg text-stone-400 hover:bg-stone-100"
+                      className="min-h-0 p-1.5 rounded-lg text-stone-400 hover:bg-stone-100"
                     >
                       {isOpen ? (
                         <ChevronUp className="w-4 h-4" />
@@ -245,7 +264,7 @@ export default function OrderItemsTab({
                                       {catLabelMap[m.category] || m.category}
                                     </span>
                                   </div>
-                                  <div className="text-xs text-stone-600 font-medium flex items-center gap-2 flex-wrap">
+                                  <div className="text-xs text-stone-600 font-medium flex items-center gap-2 flex-wrap tabular-nums">
                                     <span>
                                       {fmtQty(m.quantity)} {m.unit}
                                     </span>
@@ -284,9 +303,10 @@ export default function OrderItemsTab({
                                           ),
                                         })
                                       }
-                                      className="min-h-[36px] px-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 text-[11px] font-bold"
+                                      className="min-h-[36px] px-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1.5 tabular-nums"
                                     >
-                                      🟢 {fmtQty(stockSku.on_hand_qty)} in Stock · Pull
+                                      <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                                      <span>{fmtQty(stockSku.on_hand_qty)} in Stock · Pull</span>
                                     </button>
                                   )}
 
@@ -548,7 +568,7 @@ export default function OrderItemsTab({
                             <span className="text-[10px] font-bold uppercase text-stone-500">
                               Line Total
                             </span>
-                            <div className="min-h-[38px] px-2.5 rounded-lg border border-stone-100 bg-stone-50 text-xs font-bold text-tfc-oxblood flex items-center">
+                            <div className="min-h-[38px] px-2.5 rounded-lg border border-stone-100 bg-stone-50 text-xs font-bold text-tfc-oxblood flex items-center tabular-nums">
                               {draftTotal !== null ? formatINR(draftTotal) : "Unpriced"}
                             </div>
                           </div>
@@ -616,12 +636,12 @@ export default function OrderItemsTab({
       )}
 
       {items.length > 0 && (orderPricing?.pricedCount || 0) > 0 && (
-        <div className="bg-white rounded-xl border border-tfc-blush-border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+        <div className="bg-white rounded-lg border border-tfc-blush-border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs tabular-nums">
           <span className="font-semibold text-stone-700">
             Furniture Items Total ({orderPricing.pricedCount}/
             {orderPricing.totalCount} priced)
           </span>
-          <span className="font-extrabold text-sm text-tfc-oxblood">
+          <span className="font-bold text-sm text-tfc-oxblood tabular-nums">
             {formatINR(orderPricing.itemsTotal)}
           </span>
         </div>
@@ -630,7 +650,7 @@ export default function OrderItemsTab({
       {/* Quick Add Furniture Item Bar */}
       <form
         onSubmit={handleAddItem}
-        className="bg-white rounded-xl border border-dashed border-stone-300 p-3 space-y-2"
+        className="bg-white rounded-lg border border-dashed border-stone-300 p-3 space-y-2"
       >
         <div className="flex flex-col sm:flex-row gap-2">
           <input
@@ -648,7 +668,7 @@ export default function OrderItemsTab({
               value={newItemQty}
               onChange={(e) => setNewItemQty?.(e.target.value)}
               placeholder="Qty"
-              className="w-16 min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white text-center font-semibold"
+              className="w-16 min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white text-center font-semibold tabular-nums"
             />
             <input
               type="number"
@@ -658,10 +678,10 @@ export default function OrderItemsTab({
               value={newItemUnitPrice}
               onChange={(e) => setNewItemUnitPrice?.(e.target.value)}
               placeholder="Unit Price ₹"
-              className="w-28 min-h-[42px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white font-semibold"
+              className="w-28 min-h-[42px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white font-semibold tabular-nums"
             />
             {newItemPreviewTotal !== null && (
-              <span className="text-[11px] font-bold text-tfc-oxblood bg-tfc-blush px-2 py-1 rounded-md shrink-0">
+              <span className="text-[11px] font-bold text-tfc-oxblood bg-tfc-blush px-2 py-1 rounded-md shrink-0 tabular-nums">
                 = {formatINR(newItemPreviewTotal)}
               </span>
             )}
@@ -685,10 +705,12 @@ export default function OrderItemsTab({
             disabled={busyKey === "add-item"}
             className="min-h-[42px] px-4 rounded-lg bg-stone-900 text-white text-xs font-bold shrink-0 flex items-center justify-center gap-1.5 disabled:opacity-60"
           >
-            {busyKey === "add-item" && (
+            {busyKey === "add-item" ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Plus className="w-3.5 h-3.5" />
             )}
-            <span>{busyKey === "add-item" ? "Adding..." : "+ Add Item"}</span>
+            <span>{busyKey === "add-item" ? "Adding..." : "Add Item"}</span>
           </button>
         </div>
       </form>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Layers, Loader2, Plus, Search, X } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { formatDate, formatINR } from "../lib/format";
 import { matchesSearchQuery } from "../lib/search";
@@ -26,7 +26,7 @@ const PAYMENT_STAGE_LABELS = {
   advance_pending: "Advance Pending",
   advance_in: "Advance In",
   partial_paid: "Partial Paid",
-  payment_complete: "Complete ✓",
+  payment_complete: "Complete",
 };
 
 function orderNeedsMaterial(order) {
@@ -192,13 +192,13 @@ export default function AllOrdersBoard({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search customer, city, sofa, Mistri, material..."
-              className="w-full min-h-[44px] pl-10 pr-9 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-tfc-oxblood shadow-xs"
+              className="w-full min-h-[44px] pl-10 pr-9 rounded-lg border border-stone-200 bg-white text-sm outline-none focus:border-tfc-oxblood"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700"
+                className="min-h-0 absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -208,7 +208,7 @@ export default function AllOrdersBoard({
           <button
             type="button"
             onClick={() => setShowNewLead((v) => !v)}
-            className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 shadow-sm shrink-0 transition"
+            className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 shadow-sm shrink-0 transition"
           >
             <Plus className="w-4 h-4" />
             <span>New Lead</span>
@@ -222,7 +222,7 @@ export default function AllOrdersBoard({
             { id: "execution", label: `In Execution (${filterCounts.execution})` },
             {
               id: "needs_material",
-              label: `🪵 Needs Material (${filterCounts.needs_material})`,
+              label: `Needs Material (${filterCounts.needs_material})`,
             },
             {
               id: "packed_gate",
@@ -234,7 +234,7 @@ export default function AllOrdersBoard({
               key={f.id}
               type="button"
               onClick={() => setFilter(f.id)}
-              className={`min-h-[38px] px-3.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+              className={`min-h-[38px] px-3.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap tabular-nums transition ${
                 filter === f.id
                   ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
                   : "bg-white text-stone-700 border border-stone-200 hover:bg-stone-50"
@@ -250,24 +250,29 @@ export default function AllOrdersBoard({
       {showNewLead && (
         <form
           onSubmit={handleCreateLead}
-          className="bg-white rounded-2xl border-2 border-tfc-oxblood/40 p-4 space-y-3 shadow-sm"
+          className="bg-white rounded-lg border-2 border-tfc-oxblood/40 p-4 space-y-3 shadow-sm"
         >
-          <div className="font-bold text-sm text-tfc-oxblood">
-            New Customer Lead (Stays out of Zoho until conversion)
+          <div>
+            <div className="font-bold text-sm text-tfc-oxblood">
+              New Customer Lead
+            </div>
+            <p className="text-[11px] text-stone-500">
+              Stays in Workshop OS until confirmed — no Zoho contact created yet.
+            </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <input
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Customer Full Name *"
-              className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+              className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
               required
             />
             <input
               value={areaLandmark}
               onChange={(e) => setAreaLandmark(e.target.value)}
               placeholder="Site Area / City (e.g. Civil Lines, Jaipur) *"
-              className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+              className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
               required
             />
           </div>
@@ -275,31 +280,31 @@ export default function AllOrdersBoard({
             value={roughScope}
             onChange={(e) => setRoughScope(e.target.value)}
             placeholder="Rough Scope (e.g. Modular Kitchen + 2 Wardrobes) *"
-            className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
             required
           />
           <input
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
             placeholder="Phone (optional)"
-            className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
           />
           <p className="text-[11px] text-stone-500">
-            Project code is generated automatically. Quote ₹ &amp; target delivery
-            date can be added later once finalised.
+            Order code is generated automatically. Deal ₹ and target delivery
+            date can be added later.
           </p>
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowNewLead(false)}
-              className="min-h-[44px] px-4 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700"
+              className="min-h-[44px] px-4 rounded-lg border border-stone-300 text-xs font-semibold text-stone-700"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={busyNew}
-              className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
+              className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
             >
               {busyNew && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{busyNew ? "Saving..." : "Save Lead"}</span>
@@ -310,8 +315,8 @@ export default function AllOrdersBoard({
 
       {/* 3-Column Order Tiles Grid */}
       {filteredOrders.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center text-sm text-stone-500">
-          No orders match this filter. Tap <b>+ New Lead</b> or tell the AI bar{" "}
+        <div className="bg-white rounded-lg border border-stone-200 p-8 text-center text-sm text-stone-500">
+          No orders match this filter. Tap <b>New Lead</b> or tell the AI bar{" "}
           <i>&ldquo;Manoj Sharma Ajmer Road ka naya lead daal do, modular kitchen&rdquo;</i>.
         </div>
       ) : (
@@ -346,10 +351,10 @@ export default function AllOrdersBoard({
                 key={order.id}
                 id={`order-card-${order.id}`}
                 onClick={() => onSelectOrder(order.id)}
-                className={`bg-white rounded-2xl border p-4 cursor-pointer transition flex flex-col justify-between gap-3 hover:shadow-md ${
+                className={`bg-white rounded-lg border p-4 cursor-pointer transition flex flex-col justify-between gap-3 hover:shadow-md ${
                   isSelected
                     ? "border-tfc-oxblood ring-2 ring-tfc-blush-border shadow-md"
-                    : "border-stone-200 shadow-xs"
+                    : "border-stone-200"
                 }`}
               >
                 <div className="space-y-2.5">
@@ -360,13 +365,13 @@ export default function AllOrdersBoard({
                     </span>
                     <div className="flex items-center gap-1.5 flex-wrap justify-end">
                       {pricing.effectiveTotal > 0 ? (
-                        <span className="text-[11px] font-bold text-stone-700 bg-stone-100 px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                        <span className="text-[11px] font-bold text-stone-700 bg-stone-100 px-2 py-0.5 rounded-md inline-flex items-center gap-1 tabular-nums">
                           <span>
                             {formatINR(order.paid_cache_inr)} /{" "}
                             {formatINR(pricing.effectiveTotal)}
                           </span>
                           {pricing.totalSource === "items_sum" && (
-                            <span className="text-[10px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.2 rounded">
+                            <span className="text-[10px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded">
                               {pricing.isPartial
                                 ? `Items ${pricing.pricedCount}/${pricing.totalCount}`
                                 : "From items"}
@@ -374,7 +379,7 @@ export default function AllOrdersBoard({
                           )}
                         </span>
                       ) : Number(order.paid_cache_inr) > 0 ? (
-                        <span className="text-[11px] font-bold text-sky-900 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">
+                        <span className="text-[11px] font-bold text-sky-900 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md tabular-nums">
                           {formatINR(order.paid_cache_inr)} received
                         </span>
                       ) : null}
@@ -405,14 +410,16 @@ export default function AllOrdersBoard({
                   {/* Stage & Payment Pills */}
                   <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
                     <span
-                      className={`font-semibold px-2 py-0.5 rounded-full border ${
+                      className={`font-semibold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${
                         order.pipeline_stage === "completed"
                           ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                           : "bg-tfc-blush text-tfc-oxblood border-tfc-blush-border"
                       }`}
                     >
-                      {order.pipeline_stage === "completed" ? "✓ " : ""}
-                      {stageLabel}
+                      {order.pipeline_stage === "completed" && (
+                        <Check className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>{stageLabel}</span>
                     </span>
                     <span
                       className={`font-semibold px-2 py-0.5 rounded-full border ${
@@ -434,7 +441,7 @@ export default function AllOrdersBoard({
 
                 {/* Bottom Status Strip: Item Stages + Material Status Side-by-Side */}
                 <div className="space-y-2 pt-2.5 border-t border-stone-100">
-                  <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                  <div className="flex items-center gap-1.5 flex-wrap text-[11px] tabular-nums">
                     {items.length === 0 ? (
                       <span className="px-2 py-0.5 rounded-md bg-stone-50 text-stone-400 border border-stone-200">
                         No items yet
@@ -467,28 +474,32 @@ export default function AllOrdersBoard({
                     {/* Material Status Pill */}
                     {mats.length > 0 ? (
                       needMatCount > 0 ? (
-                        <span className="font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-200">
-                          🪵 {needMatCount} To Order
+                        <span className="font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-200 inline-flex items-center gap-1">
+                          <Layers className="w-3 h-3 shrink-0" />
+                          <span>{needMatCount} To Order</span>
                         </span>
                       ) : ordMatCount > 0 ? (
-                        <span className="font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-900 border border-sky-200">
-                          🪵 {ordMatCount} Ordered
+                        <span className="font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-900 border border-sky-200 inline-flex items-center gap-1">
+                          <Layers className="w-3 h-3 shrink-0" />
+                          <span>{ordMatCount} Ordered</span>
                         </span>
                       ) : (
-                        <span className="font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          🪵 {shopMatCount} In Shop
+                        <span className="font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
+                          <Layers className="w-3 h-3 shrink-0" />
+                          <span>{shopMatCount} In Shop</span>
                         </span>
                       )
                     ) : (
                       order.material_stage !== "not_started" && (
                         <span
-                          className={`font-semibold px-2 py-0.5 rounded-md border ${
+                          className={`font-semibold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${
                             order.material_stage === "all_in_shop"
                               ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                               : "bg-sky-50 text-sky-900 border-sky-200"
                           }`}
                         >
-                          🪵 {matTrackLabel}
+                          <Layers className="w-3 h-3 shrink-0" />
+                          <span>{matTrackLabel}</span>
                         </span>
                       )
                     )}

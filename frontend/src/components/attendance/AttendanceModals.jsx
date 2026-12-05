@@ -25,7 +25,7 @@ export default function AttendanceModals({
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateInlineWorker}
-            className="bg-white rounded-2xl max-w-sm w-full p-4 space-y-3 shadow-xl"
+            className="bg-white rounded-xl max-w-sm w-full p-4 space-y-3 shadow-xl"
           >
             <div className="text-sm font-bold text-stone-900">
               Add New Workshop Worker
@@ -34,27 +34,27 @@ export default function AttendanceModals({
               value={newWorkerName}
               onChange={(e) => setNewWorkerName(e.target.value)}
               placeholder="Full Name (e.g. Suresh Ji) *"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
               required
             />
             <input
               value={newWorkerHindiName}
               onChange={(e) => setNewWorkerHindiName(e.target.value)}
               placeholder="Hindi Name (हिन्दी नाम, e.g. सुरेश जी)"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setNewWorkerCol(null)}
-                className="min-h-[44px] px-4 rounded-xl border border-stone-300 text-xs font-bold"
+                className="min-h-[44px] px-4 rounded-lg border border-stone-300 text-xs font-bold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={addingWorker}
-                className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
+                className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
               >
                 {addingWorker && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{addingWorker ? "Adding..." : "Save Worker"}</span>
@@ -69,13 +69,13 @@ export default function AttendanceModals({
         <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-3">
           <form
             onSubmit={handleSaveCellModal}
-            className="bg-white rounded-2xl max-w-md w-full p-4 space-y-3 shadow-xl"
+            className="bg-white rounded-xl max-w-md w-full p-4 space-y-3 shadow-xl"
           >
             <div className="text-sm font-bold text-stone-900">
               {editingCell.worker_name} · {formatReadableDate(editingCell.work_date, true)}
             </div>
             {(isLocked || editingCell.is_attributed) && (
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-950">
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-950">
                 {isLocked
                   ? "This month is locked by Owner/Munim."
                   : "This day is already attributed to a customer site by Munim and cannot be edited here."}
@@ -87,7 +87,7 @@ export default function AttendanceModals({
               onChange={(e) =>
                 setEditingCell({ ...editingCell, status: e.target.value })
               }
-              className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm bg-white"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm bg-white"
             >
               <option value="present">Present</option>
               <option value="incomplete">Incomplete (Missing Out-Time)</option>
@@ -112,7 +112,7 @@ export default function AttendanceModals({
                         start_time_local: formatHhmm(e.target.value),
                       })
                     }
-                    className="w-full min-h-[44px] px-2 rounded-xl border border-stone-300 text-sm"
+                    className="w-full min-h-[44px] px-2 rounded-lg border border-stone-300 text-sm tabular-nums"
                   />
                 </label>
                 <label className="block">
@@ -134,7 +134,7 @@ export default function AttendanceModals({
                         end_time_local: formatHhmm(e.target.value),
                       })
                     }
-                    className="w-full min-h-[44px] px-2 rounded-xl border border-stone-300 text-sm"
+                    className="w-full min-h-[44px] px-2 rounded-lg border border-stone-300 text-sm tabular-nums"
                   />
                 </label>
                 <label className="block">
@@ -157,7 +157,7 @@ export default function AttendanceModals({
                       })
                     }
                     placeholder="Lunch min"
-                    className="w-full min-h-[44px] px-2 rounded-xl border border-stone-300 text-sm"
+                    className="w-full min-h-[44px] px-2 rounded-lg border border-stone-300 text-sm tabular-nums"
                   />
                 </label>
               </div>
@@ -186,13 +186,13 @@ export default function AttendanceModals({
                 setEditingCell({ ...editingCell, notes: e.target.value })
               }
               placeholder="Optional note"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
             />
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setEditingCell(null)}
-                className="min-h-[44px] px-4 rounded-xl border border-stone-300 text-xs font-bold"
+                className="min-h-[44px] px-4 rounded-lg border border-stone-300 text-xs font-bold"
               >
                 Close
               </button>
@@ -200,7 +200,7 @@ export default function AttendanceModals({
                 <button
                   type="submit"
                   disabled={savingCell}
-                  className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
+                  className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
                 >
                   {savingCell && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>{savingCell ? "Saving..." : "Save"}</span>

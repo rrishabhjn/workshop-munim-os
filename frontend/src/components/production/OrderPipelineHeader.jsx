@@ -1,15 +1,20 @@
 import {
+  AlertTriangle,
   Archive,
+  Armchair,
+  Check,
   ChevronDown,
   ChevronUp,
   FileText,
   History,
+  Layers,
   Loader2,
   Pencil,
   Plus,
   X,
 } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
+import { formatStageCode, formatTrackLabel } from "../../lib/labels";
 import { DEFAULT_PAYMENT_STAGES, PAYMENT_STAGE_PILL_CLASS } from "./orderUtils";
 
 export default function OrderPipelineHeader({
@@ -56,11 +61,11 @@ export default function OrderPipelineHeader({
             <span className="text-xs font-mono font-bold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded">
               #{order.project_code}
             </span>
-            <h2 className="font-extrabold text-lg text-stone-900 truncate">
+            <h2 className="font-bold text-lg text-stone-900 truncate">
               {order.customer_name}
             </h2>
             {effTotal > 0 ? (
-              <span className="text-xs font-bold text-stone-700 bg-stone-100 px-2.5 py-0.5 rounded-lg inline-flex items-center gap-1.5">
+              <span className="text-xs font-bold text-stone-700 bg-stone-100 px-2.5 py-0.5 rounded-lg inline-flex items-center gap-1.5 tabular-nums">
                 <span>
                   {formatINR(order.paid_cache_inr)} / {formatINR(effTotal)}
                 </span>
@@ -73,7 +78,7 @@ export default function OrderPipelineHeader({
                 )}
               </span>
             ) : Number(order.paid_cache_inr) > 0 ? (
-              <span className="text-xs font-bold text-sky-900 bg-sky-50 border border-sky-200 px-2.5 py-0.5 rounded-lg">
+              <span className="text-xs font-bold text-sky-900 bg-sky-50 border border-sky-200 px-2.5 py-0.5 rounded-lg tabular-nums">
                 {formatINR(order.paid_cache_inr)} received
               </span>
             ) : null}
@@ -92,7 +97,7 @@ export default function OrderPipelineHeader({
             {order.rough_scope || order.site_area_landmark || "Customer Order"}
           </p>
           {orderPricing?.hasMismatch && (
-            <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-[11px] text-amber-950">
+            <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-[11px] text-amber-950 tabular-nums">
               <span>
                 Items sum <b>{formatINR(orderPricing.itemsTotal)}</b> vs Deal Value{" "}
                 <b>{formatINR(orderPricing.quotedTotal)}</b> (
@@ -104,7 +109,7 @@ export default function OrderPipelineHeader({
                   type="button"
                   disabled={busyKey === "sync-deal"}
                   onClick={() => handleSyncDealValueToItemsSum(orderPricing.itemsTotal)}
-                  className="min-h-[30px] px-2.5 rounded-md bg-amber-900 text-white font-bold text-[11px] flex items-center gap-1 disabled:opacity-60"
+                  className="min-h-[30px] px-2.5 rounded-md bg-amber-900 text-white font-bold text-[11px] flex items-center gap-1 tabular-nums disabled:opacity-60"
                 >
                   {busyKey === "sync-deal" && (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -120,7 +125,7 @@ export default function OrderPipelineHeader({
           type="button"
           onClick={onClose}
           aria-label="Close order drawer"
-          className="min-h-[44px] min-w-[44px] rounded-xl border border-stone-200 bg-white flex items-center justify-center text-stone-600 hover:bg-stone-100 shrink-0"
+          className="min-h-[44px] min-w-[44px] rounded-lg border border-stone-200 bg-white flex items-center justify-center text-stone-600 hover:bg-stone-100 shrink-0"
         >
           <X className="w-5 h-5" />
         </button>
@@ -232,7 +237,7 @@ export default function OrderPipelineHeader({
       )}
 
       {showOrderControls && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 bg-stone-50 p-3 rounded-xl border border-stone-200">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 bg-stone-50 p-3 rounded-lg border border-stone-200">
           <div className="space-y-1">
             <label className="text-[11px] font-bold uppercase text-stone-500">
               Pipeline Stage
@@ -253,7 +258,7 @@ export default function OrderPipelineHeader({
 
           <div className="space-y-1">
             <label className="text-[11px] font-bold uppercase text-stone-500">
-              Ansh Material Track
+              Material Track
             </label>
             <select
               value={order.material_stage}
@@ -314,13 +319,23 @@ export default function OrderPipelineHeader({
                   type="button"
                   disabled={busyKey === "scope"}
                   onClick={handleToggleScopeChanged}
-                  className={`min-h-[40px] px-2 rounded-lg border text-[11px] font-semibold shrink-0 disabled:opacity-60 ${
+                  className={`min-h-[40px] px-2.5 rounded-lg border text-[11px] font-semibold shrink-0 inline-flex items-center gap-1 disabled:opacity-60 ${
                     order.boq_scope_changed
                       ? "bg-amber-100 border-amber-400 text-amber-950"
                       : "bg-white border-stone-300 text-stone-600"
                   }`}
                 >
-                  {order.boq_scope_changed ? "Scope ⚠️" : "Scope ✓"}
+                  {order.boq_scope_changed ? (
+                    <>
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Scope Changed</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>Scope OK</span>
+                    </>
+                  )}
                 </button>
               </div>
             )}
@@ -331,7 +346,7 @@ export default function OrderPipelineHeader({
       {editingOrder && (
         <form
           onSubmit={handleSaveOrderDetails}
-          className="bg-tfc-linen/70 rounded-xl border border-tfc-blush-border p-3 space-y-2"
+          className="bg-tfc-linen/70 rounded-lg border border-tfc-blush-border p-3 space-y-2"
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <label className="space-y-0.5">
@@ -480,7 +495,7 @@ export default function OrderPipelineHeader({
       )}
 
       {timeline && (
-        <div className="bg-stone-50 rounded-xl border border-stone-200 p-2.5 space-y-1.5 max-h-40 overflow-y-auto">
+        <div className="bg-stone-50 rounded-lg border border-stone-200 p-2.5 space-y-1.5 max-h-40 overflow-y-auto">
           {timeline.length === 0 ? (
             <div className="text-xs text-stone-400">No stage history yet.</div>
           ) : (
@@ -492,12 +507,15 @@ export default function OrderPipelineHeader({
                 }`}
               >
                 <div>
-                  <b>{ev.track.toUpperCase()}</b>
+                  <b>{formatTrackLabel(ev.track)}</b>
                   {ev.item_name ? ` (${ev.item_name})` : ""}:{" "}
-                  {ev.from_stage || "start"} → <b>{ev.to_stage}</b>
+                  {ev.from_stage
+                    ? formatStageCode(ev.track, ev.from_stage, lookups)
+                    : "Start"}{" "}
+                  to <b>{formatStageCode(ev.track, ev.to_stage, lookups)}</b>
                   <span className="text-stone-400"> • {ev.actor_name}</span>
                 </div>
-                <span className="text-stone-400 shrink-0">
+                <span className="text-stone-400 shrink-0 tabular-nums">
                   {formatDate(ev.created_at)}
                 </span>
               </div>
@@ -507,28 +525,30 @@ export default function OrderPipelineHeader({
       )}
 
       {/* Segmented Tab Switcher: Furniture Items vs Customer Material Rollup */}
-      <div className="grid grid-cols-2 gap-1.5 bg-stone-100 p-1 rounded-xl">
+      <div className="grid grid-cols-2 gap-1.5 bg-stone-100 p-1 rounded-lg">
         <button
           type="button"
           onClick={() => setActiveTab("items")}
-          className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+          className={`min-h-[40px] px-3 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 tabular-nums transition ${
             activeTab === "items"
               ? "bg-white text-tfc-oxblood shadow-sm"
               : "text-stone-600 hover:text-stone-900"
           }`}
         >
-          <span>🪑 Furniture Items ({itemsCount})</span>
+          <Armchair className="w-3.5 h-3.5 shrink-0" />
+          <span>Furniture Items ({itemsCount})</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab("materials")}
-          className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+          className={`min-h-[40px] px-3 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 tabular-nums transition ${
             activeTab === "materials"
               ? "bg-white text-tfc-oxblood shadow-sm"
               : "text-stone-600 hover:text-stone-900"
           }`}
         >
-          <span>🪵 All Materials ({allMaterialsCount})</span>
+          <Layers className="w-3.5 h-3.5 shrink-0" />
+          <span>All Materials ({allMaterialsCount})</span>
           {toOrderTotal > 0 && (
             <span className="px-1.5 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px]">
               {toOrderTotal} To Order

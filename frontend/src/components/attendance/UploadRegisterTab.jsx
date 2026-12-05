@@ -1,5 +1,6 @@
-import { Check, Loader2, Plus, Upload } from "lucide-react";
+import { Check, Loader2, Plus, Search, Upload } from "lucide-react";
 import { formatHhmm, formatWorkerLabel, previewCellMath } from "./attendanceUtils";
+import { formatAttendanceStatus, formatUploadStatus } from "../../lib/labels";
 
 export default function UploadRegisterTab({
   selectedFiles,
@@ -29,15 +30,15 @@ export default function UploadRegisterTab({
     <div className="space-y-4">
       <form
         onSubmit={handleUploadScan}
-        className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm"
+        className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm"
       >
         <div className="text-sm font-bold text-stone-900">
           1. Snap or Upload Monthly Register Page(s)
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="min-h-[52px] px-4 py-2 rounded-xl border-2 border-dashed border-tfc-oxblood/40 bg-tfc-blush/50 hover:bg-tfc-blush flex items-center justify-center gap-2 text-xs font-bold text-tfc-oxblood cursor-pointer transition">
+          <label className="min-h-[52px] px-4 py-2 rounded-lg border-2 border-dashed border-tfc-oxblood/40 bg-tfc-blush/50 hover:bg-tfc-blush flex items-center justify-center gap-2 text-xs font-bold text-tfc-oxblood cursor-pointer transition">
             <Upload className="w-4 h-4" />
-            <span>
+            <span className="tabular-nums">
               {selectedFiles.length
                 ? `${selectedFiles.length} photo(s) selected`
                 : "Choose Register Photo(s)"}
@@ -51,7 +52,7 @@ export default function UploadRegisterTab({
             />
           </label>
 
-          <div className="flex items-center gap-1.5 bg-stone-100 p-1 rounded-xl">
+          <div className="flex items-center gap-1.5 bg-stone-100 p-1 rounded-lg">
             <button
               type="button"
               onClick={() => setScanMode("recent_3d")}
@@ -81,10 +82,14 @@ export default function UploadRegisterTab({
           <button
             type="submit"
             disabled={uploading || !selectedFiles.length}
-            className="min-h-[46px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso disabled:opacity-50 text-tfc-linen text-sm font-bold flex items-center gap-2 transition"
+            className="min-h-[46px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso disabled:opacity-50 text-tfc-linen text-sm font-bold flex items-center gap-2 transition"
           >
-            {uploading && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{uploading ? "Scanning Register..." : "🔍 Scan & Review Diff"}</span>
+            {uploading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Search className="w-4 h-4" />
+            )}
+            <span>{uploading ? "Scanning Register..." : "Scan & Check Entries"}</span>
           </button>
 
           {(monthData?.recent_uploads || []).length > 0 && (
@@ -96,14 +101,14 @@ export default function UploadRegisterTab({
                   type="button"
                   disabled={loadingUploadId === u.id}
                   onClick={() => loadUploadDraft(u.id)}
-                  className="min-h-[36px] px-2.5 rounded-lg border border-stone-200 bg-stone-50 text-stone-700 font-semibold inline-flex items-center gap-1 disabled:opacity-60"
+                  className="min-h-[36px] px-2.5 rounded-lg border border-stone-200 bg-stone-50 text-stone-700 font-semibold inline-flex items-center gap-1 disabled:opacity-60 tabular-nums"
                 >
                   {loadingUploadId === u.id && (
                     <Loader2 className="w-3 h-3 animate-spin" />
                   )}
                   <span>
                     {u.source_channel === "telegram" ? "TG" : "Web"} ·{" "}
-                    {u.status} ({(u.counts?.new || 0) + (u.counts?.changed || 0) + (u.counts?.flagged || 0)})
+                    {formatUploadStatus(u.status)} ({(u.counts?.new || 0) + (u.counts?.changed || 0) + (u.counts?.flagged || 0)})
                   </span>
                 </button>
               ))}
@@ -116,7 +121,7 @@ export default function UploadRegisterTab({
         <div className="space-y-3">
           {/* Thumbnail reference photos */}
           {(draft.media || []).length > 0 && (
-            <div className="bg-white rounded-2xl border border-stone-200 p-3 space-y-2">
+            <div className="bg-white rounded-lg border border-stone-200 p-3 space-y-2">
               <div className="text-xs font-bold uppercase text-stone-500">
                 Uploaded Register Photo(s)
               </div>
@@ -141,9 +146,9 @@ export default function UploadRegisterTab({
           )}
 
           {/* Column Header Mapping */}
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-2.5">
+          <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-sm font-bold text-stone-900">
+              <div className="text-sm font-bold text-stone-900 tabular-nums">
                 2. Worker Columns ({(draft.diff?.columns || []).length})
               </div>
               <div className="text-xs text-stone-500">
@@ -156,7 +161,7 @@ export default function UploadRegisterTab({
                 return (
                   <div
                     key={col.col_index}
-                    className={`p-2.5 rounded-xl border space-y-1.5 ${
+                    className={`p-2.5 rounded-lg border space-y-1.5 ${
                       mapped
                         ? "border-stone-200 bg-stone-50"
                         : "border-amber-400 bg-amber-50"
@@ -206,12 +211,12 @@ export default function UploadRegisterTab({
           </div>
 
           {/* Diff Summary & Editable Review Cells */}
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3">
+          <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-sm font-bold text-stone-900">
+              <div className="text-sm font-bold text-stone-900 tabular-nums">
                 3. Review Changes ({editableCells.length})
               </div>
-              <div className="text-xs text-stone-600 flex flex-wrap gap-2">
+              <div className="text-xs text-stone-600 flex flex-wrap gap-2 tabular-nums">
                 <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
                   Needs Review: {diffCounts.flagged || 0}
                 </span>
@@ -230,7 +235,7 @@ export default function UploadRegisterTab({
             </div>
 
             {editableCells.length === 0 ? (
-              <div className="p-4 rounded-xl bg-stone-50 text-xs text-stone-600 text-center">
+              <div className="p-4 rounded-lg bg-stone-50 text-xs text-stone-600 text-center">
                 No new or changed cells in this scan window. Try{" "}
                 <b>Full Month Sync</b> if editing older rows.
               </div>
@@ -259,7 +264,7 @@ export default function UploadRegisterTab({
                   return (
                     <div
                       key={`${cell.col_index}-${cell.work_date}-${idx}`}
-                      className={`p-3 rounded-xl border ${borderTone} space-y-2`}
+                      className={`p-3 rounded-lg border ${borderTone} space-y-2`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="flex items-center gap-2 text-xs font-bold text-stone-900 cursor-pointer">
@@ -288,15 +293,15 @@ export default function UploadRegisterTab({
                             </span>
                           )}
                           {cell.old && (
-                            <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-900 font-semibold">
-                              Was: {cell.old.attendance_status}{" "}
+                            <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-900 font-semibold tabular-nums">
+                              Was: {formatAttendanceStatus(cell.old.attendance_status)}{" "}
                               {formatHhmm(cell.old.start_time_local)}
                               {cell.old.end_time_local
                                 ? `–${formatHhmm(cell.old.end_time_local)}`
                                 : ""}
                             </span>
                           )}
-                          <span className="px-2 py-0.5 rounded bg-stone-900 text-white font-bold">
+                          <span className="px-2 py-0.5 rounded bg-stone-900 text-white font-bold tabular-nums">
                             {calc.label}
                           </span>
                         </div>
@@ -339,7 +344,7 @@ export default function UploadRegisterTab({
                               )
                             )
                           }
-                          className="min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white disabled:opacity-40"
+                          className="min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white disabled:opacity-40 tabular-nums"
                         />
 
                         <input
@@ -356,7 +361,7 @@ export default function UploadRegisterTab({
                               )
                             )
                           }
-                          className="min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white disabled:opacity-40"
+                          className="min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white disabled:opacity-40 tabular-nums"
                         />
 
                         <input
@@ -374,7 +379,7 @@ export default function UploadRegisterTab({
                               )
                             )
                           }
-                          className="min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white disabled:opacity-40"
+                          className="min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white disabled:opacity-40 tabular-nums"
                         />
 
                         <input
@@ -402,7 +407,7 @@ export default function UploadRegisterTab({
                 type="button"
                 disabled={isLocked || committing || approvedCount === 0}
                 onClick={handleCommitDraft}
-                className="min-h-[48px] px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-bold flex items-center gap-2"
+                className="min-h-[48px] px-6 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-bold flex items-center gap-2 tabular-nums"
               >
                 {committing ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

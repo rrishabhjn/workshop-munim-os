@@ -1,4 +1,4 @@
-import { ClipboardCopy } from "lucide-react";
+import { ClipboardCopy, Lock, MapPin, Split } from "lucide-react";
 import {
   formatDayShort,
   formatExtraMinutes,
@@ -21,12 +21,12 @@ export default function MonthlyGridTab({
   return (
     <div className="space-y-4">
       {/* Monthly Hours Summary + Copyable WhatsApp Attendance Slip */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
+      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm">
         <div className="text-sm font-bold text-stone-900">
           Monthly Hours Summary ({month})
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+          <table className="w-full text-xs text-left tabular-nums">
             <thead className="text-[11px] uppercase text-stone-500 border-b border-stone-200">
               <tr>
                 <th className="py-2 pr-2">Worker</th>
@@ -90,12 +90,12 @@ export default function MonthlyGridTab({
       </div>
 
       {/* Paper-Mirror Sticky Grid (Days 1..31 x Workers) */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-2 shadow-sm">
+      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-2 shadow-sm">
         <div className="text-sm font-bold text-stone-900">
           Daily Register Grid — Tap any cell to edit
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px] border-collapse">
+          <table className="w-full text-[11px] border-collapse tabular-nums">
             <thead>
               <tr className="bg-stone-100 text-stone-700">
                 <th className="sticky left-0 z-10 bg-stone-100 p-2 border border-stone-200 text-left">
@@ -138,7 +138,7 @@ export default function MonthlyGridTab({
                           label = "Holiday";
                           bg = "bg-sky-50 text-sky-800 font-semibold";
                         } else if (cell.attendance_status === "incomplete") {
-                          label = `${(cell.start_time_local || "?").slice(0, 5)} → ?`;
+                          label = `${(cell.start_time_local || "?").slice(0, 5)}–?`;
                           bg = "bg-amber-50 text-amber-900 font-bold";
                         } else {
                           const st = (cell.start_time_local || "").slice(0, 5);
@@ -179,16 +179,18 @@ export default function MonthlyGridTab({
                           >
                             <span>{label}</span>
                             {cell && cell.attendance_status === "present" && (
-                              <span className="text-[10px] font-bold">
-                                {formatExtraMinutes(cell.extra_minutes)}
-                                {(cell.location_splits || []).length > 0
-                                  ? " 🔀"
-                                  : cell.site_project_id ||
-                                    (cell.site_location &&
-                                      cell.site_location.toLowerCase() !== "factory")
-                                  ? " 📍"
-                                  : ""}
-                                {cell.is_attributed ? " 🔒" : ""}
+                              <span className="text-[10px] font-bold inline-flex items-center gap-0.5">
+                                <span>{formatExtraMinutes(cell.extra_minutes)}</span>
+                                {(cell.location_splits || []).length > 0 ? (
+                                  <Split className="w-2.5 h-2.5 inline shrink-0" aria-label="Split locations" />
+                                ) : cell.site_project_id ||
+                                  (cell.site_location &&
+                                    cell.site_location.toLowerCase() !== "factory") ? (
+                                  <MapPin className="w-2.5 h-2.5 inline shrink-0" aria-label="Site location" />
+                                ) : null}
+                                {cell.is_attributed && (
+                                  <Lock className="w-2.5 h-2.5 inline shrink-0" aria-label="Site linked" />
+                                )}
                               </span>
                             )}
                           </button>

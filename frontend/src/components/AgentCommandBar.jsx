@@ -207,8 +207,8 @@ export default function AgentCommandBar({
     setSending(true);
     setPendingStatus(
       audioBlob
-        ? "🎙️ Listening & updating…"
-        : `⚡ Updating: "${
+        ? "Listening & updating…"
+        : `Updating: "${
             textVal.length > 52 ? `${textVal.slice(0, 52)}…` : textVal || "Attachment"
           }"`
     );
@@ -284,7 +284,7 @@ export default function AgentCommandBar({
               {
                 id: String(nowTs),
                 userText:
-                  textVal || (audioBlob ? "🎙️ Voice question" : "Attachment"),
+                  textVal || (audioBlob ? "Voice question" : "Attachment"),
                 heardTranscript: res?.heard_transcript || null,
                 replyText: replyTxt,
                 ts: nowTs,
@@ -317,7 +317,7 @@ export default function AgentCommandBar({
       });
 
       if (action === "undo" && res?.ok) {
-        showAiToast({ message: "↩️ Action undone", undoAvailable: false }, 3500);
+        showAiToast({ message: "Action undone", undoAvailable: false }, 3500);
         if (lastTurn?.goals) {
           setLastTurn((prev) =>
             prev
@@ -640,11 +640,11 @@ export default function AgentCommandBar({
 
           {/* Input Pill */}
           {isRecording ? (
-            <div className="bg-rose-50 rounded-2xl border border-rose-300 shadow-lg p-1.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 px-3 min-h-[44px] text-rose-900 text-sm font-semibold">
+            <div className="bg-rose-50 rounded-xl border border-rose-300 shadow-lg p-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 px-3 min-h-[44px] text-rose-900 text-sm font-semibold tabular-nums">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
                 <span>
-                  🎙️ Recording {Math.floor(recordingSeconds / 60)}:
+                  Recording {Math.floor(recordingSeconds / 60)}:
                   {String(recordingSeconds % 60).padStart(2, "0")}
                 </span>
               </div>
@@ -652,7 +652,7 @@ export default function AgentCommandBar({
                 <button
                   type="button"
                   onClick={cancelVoiceRecording}
-                  className="min-h-[44px] px-3 rounded-xl border border-stone-300 bg-white text-stone-700 font-semibold text-xs flex items-center gap-1"
+                  className="min-h-[44px] px-3 rounded-lg border border-stone-300 bg-white text-stone-700 font-semibold text-xs flex items-center gap-1"
                 >
                   <X className="w-4 h-4" />
                   <span>Cancel</span>
@@ -660,7 +660,7 @@ export default function AgentCommandBar({
                 <button
                   type="button"
                   onClick={sendVoiceRecording}
-                  className="min-h-[44px] px-4 rounded-xl bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5"
+                  className="min-h-[44px] px-4 rounded-lg bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5"
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
                   <span>Send Voice</span>
@@ -673,7 +673,7 @@ export default function AgentCommandBar({
                 e.preventDefault();
                 submitTurn({});
               }}
-              className="bg-white rounded-2xl border border-stone-300 shadow-lg p-1.5 flex items-center gap-1.5"
+              className="bg-white rounded-xl border border-stone-300 shadow-lg p-1.5 flex items-center gap-1.5"
             >
               <input
                 ref={fileInputRef}
@@ -686,7 +686,7 @@ export default function AgentCommandBar({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach bill PDF or photo"
-                className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center ${
+                className={`min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center ${
                   attachedFile
                     ? "bg-tfc-blush text-tfc-oxblood"
                     : "text-stone-500 hover:bg-stone-100"
@@ -700,7 +700,7 @@ export default function AgentCommandBar({
                 onClick={startVoiceRecording}
                 disabled={sending}
                 title="Record voice note (Hinglish)"
-                className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-stone-600 hover:bg-tfc-blush hover:text-tfc-oxblood disabled:opacity-40 transition"
+                className="min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-stone-600 hover:bg-tfc-blush hover:text-tfc-oxblood disabled:opacity-40 transition"
               >
                 <Mic className="w-5 h-5" />
               </button>
@@ -721,7 +721,7 @@ export default function AgentCommandBar({
               <button
                 type="submit"
                 disabled={sending || (!inputText.trim() && !attachedFile)}
-                className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold text-xs flex items-center gap-1.5 disabled:opacity-40 transition"
+                className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold text-xs flex items-center gap-1.5 disabled:opacity-40 transition"
               >
                 <Send className="w-4 h-4" />
                 <span className="hidden sm:inline">

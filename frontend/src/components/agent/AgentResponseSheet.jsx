@@ -1,4 +1,4 @@
-import { ExternalLink, Loader2, Undo2, X } from "lucide-react";
+import { ExternalLink, Loader2, MessageSquare, Mic, Undo2, X } from "lucide-react";
 import AgentGoalCard from "./AgentGoalCard";
 
 export default function AgentResponseSheet({
@@ -25,12 +25,12 @@ export default function AgentResponseSheet({
     <>
       {/* Quick UI Stage Undo Toast */}
       {undoToast && (
-        <div className="bg-stone-900 text-white rounded-2xl px-4 py-2.5 shadow-lg flex items-center justify-between gap-3 text-xs">
+        <div className="bg-stone-900 text-white rounded-xl px-4 py-2.5 shadow-lg flex items-center justify-between gap-3 text-xs">
           <span className="truncate">{undoToast.message}</span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => onTriggerUndoEvents(undoToast.eventIds)}
-              className="min-h-[36px] px-3 rounded-xl bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold flex items-center gap-1 transition"
+              className="min-h-[36px] px-3 rounded-lg bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold flex items-center gap-1 transition"
             >
               <Undo2 className="w-3.5 h-3.5" />
               <span>Undo</span>
@@ -44,7 +44,7 @@ export default function AgentResponseSheet({
 
       {/* Optimistic Progress Pill While AI Turn Runs */}
       {pendingStatus && (
-        <div className="bg-tfc-blush border border-tfc-blush-border text-tfc-espresso rounded-2xl px-3.5 py-2.5 shadow-md flex items-center gap-2.5 text-xs font-semibold">
+        <div className="bg-tfc-blush border border-tfc-blush-border text-tfc-espresso rounded-xl px-3.5 py-2.5 shadow-md flex items-center gap-2.5 text-xs font-semibold">
           <Loader2 className="w-4 h-4 animate-spin text-tfc-oxblood shrink-0" />
           <span className="truncate">{pendingStatus}</span>
         </div>
@@ -52,11 +52,12 @@ export default function AgentResponseSheet({
 
       {/* Auto-Commit 6s Toast (with View Order + Undo) */}
       {aiToast && (
-        <div className="bg-stone-900 text-white rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-2.5 text-xs">
+        <div className="bg-stone-900 text-white rounded-xl px-4 py-3 shadow-xl flex items-center justify-between gap-2.5 text-xs">
           <div className="min-w-0 flex-1 space-y-0.5">
             {aiToast.heardTranscript && (
-              <div className="text-tfc-linen/80 italic truncate">
-                🎙️ &ldquo;{aiToast.heardTranscript}&rdquo;
+              <div className="text-tfc-linen/80 italic inline-flex items-center gap-1 max-w-full">
+                <Mic className="w-3 h-3 shrink-0" />
+                <span className="truncate">&ldquo;{aiToast.heardTranscript}&rdquo;</span>
               </div>
             )}
             <div className="font-medium break-words">
@@ -71,7 +72,7 @@ export default function AgentResponseSheet({
                   dismissAiToast();
                   onViewOrder(pid);
                 }}
-                className="min-h-[36px] px-2.5 rounded-xl text-tfc-linen hover:bg-tfc-oxblood font-bold flex items-center gap-1 underline"
+                className="min-h-[36px] px-2.5 rounded-lg text-tfc-linen hover:bg-tfc-oxblood font-bold flex items-center gap-1 underline"
               >
                 <span>View Order</span>
                 <ExternalLink className="w-3 h-3" />
@@ -82,7 +83,7 @@ export default function AgentResponseSheet({
                 onClick={() =>
                   handleGoalAction(aiToast.goalId, "undo", null, null)
                 }
-                className="min-h-[36px] px-3 rounded-xl bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold flex items-center gap-1 transition"
+                className="min-h-[36px] px-3 rounded-lg bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold flex items-center gap-1 transition"
               >
                 <Undo2 className="w-3.5 h-3.5" />
                 <span>Undo</span>
@@ -107,9 +108,10 @@ export default function AgentResponseSheet({
             <button
               type="button"
               onClick={() => setSheetHidden(false)}
-              className="px-3.5 py-1.5 rounded-full bg-white border border-stone-300 shadow-sm text-xs font-semibold text-stone-700 hover:bg-stone-50"
+              className="px-3.5 py-1.5 rounded-full bg-white border border-stone-300 shadow-sm text-xs font-semibold text-stone-700 hover:bg-stone-50 inline-flex items-center gap-1.5 tabular-nums"
             >
-              💬 Show recent Q&amp;A ({recentThread.length})
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+              <span>Show recent Q&amp;A ({recentThread.length})</span>
             </button>
           </div>
         )}
@@ -118,13 +120,18 @@ export default function AgentResponseSheet({
       {showSheet && (
         <div
           ref={sheetScrollRef}
-          className="bg-white rounded-2xl border-2 border-tfc-blush-border p-3.5 shadow-xl space-y-2.5 max-h-80 overflow-y-auto"
+          className="bg-white rounded-xl border-2 border-tfc-blush-border p-3.5 shadow-xl space-y-2.5 max-h-80 overflow-y-auto"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
-              {recentThread.length > 0
-                ? `💬 Assistant Thread (${recentThread.length})`
-                : "⚡ Action Review"}
+            <span className="text-[11px] font-bold uppercase tracking-wide text-stone-500 inline-flex items-center gap-1.5 tabular-nums">
+              {recentThread.length > 0 ? (
+                <>
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                  <span>Assistant Thread ({recentThread.length})</span>
+                </>
+              ) : (
+                <span>Action Review</span>
+              )}
             </span>
             <button
               onClick={() => {
@@ -139,7 +146,7 @@ export default function AgentResponseSheet({
           </div>
 
           {errorMsg && (
-            <div className="text-xs text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+            <div className="text-xs text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
               {errorMsg}
             </div>
           )}
@@ -149,16 +156,17 @@ export default function AgentResponseSheet({
               {recentThread.map((item) => (
                 <div key={item.id} className="space-y-1">
                   <div className="flex justify-end">
-                    <div className="bg-tfc-oxblood text-tfc-linen rounded-xl rounded-br-sm px-3 py-1.5 text-xs max-w-[85%] space-y-0.5">
+                    <div className="bg-tfc-oxblood text-tfc-linen rounded-lg rounded-br-sm px-3 py-1.5 text-xs max-w-[85%] space-y-0.5">
                       <div>{item.userText}</div>
                       {item.heardTranscript && (
-                        <div className="text-tfc-linen/80 italic text-[11px]">
-                          🎙️ &ldquo;{item.heardTranscript}&rdquo;
+                        <div className="text-tfc-linen/80 italic text-[11px] inline-flex items-center gap-1">
+                          <Mic className="w-3 h-3 shrink-0" />
+                          <span>&ldquo;{item.heardTranscript}&rdquo;</span>
                         </div>
                       )}
                     </div>
                   </div>
-                  <div className="bg-stone-50 border border-stone-200 rounded-xl rounded-bl-sm px-3 py-2 text-xs sm:text-sm text-stone-800 whitespace-pre-line">
+                  <div className="bg-stone-50 border border-stone-200 rounded-lg rounded-bl-sm px-3 py-2 text-xs sm:text-sm text-stone-800 whitespace-pre-line">
                     {item.replyText}
                   </div>
                 </div>

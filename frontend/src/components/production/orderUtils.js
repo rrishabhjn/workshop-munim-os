@@ -42,7 +42,7 @@ export const DEFAULT_PAYMENT_STAGES = [
   { code: "advance_pending", label: "Advance Pending" },
   { code: "advance_in", label: "Advance In" },
   { code: "partial_paid", label: "Partial Paid" },
-  { code: "payment_complete", label: "Complete ✓" },
+  { code: "payment_complete", label: "Complete" },
 ];
 
 export function fmtQty(val) {

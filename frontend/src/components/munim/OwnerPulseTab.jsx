@@ -1,5 +1,7 @@
-import { ArrowDownLeft, ArrowUpRight, Building2, Wallet } from "lucide-react";
+import { useState } from "react";
+import { ArrowDownLeft, ArrowUpRight, Building2, ChevronRight, Wallet } from "lucide-react";
 import { formatINR } from "../../lib/format";
+import ReceivablesPayablesPanel from "./ReceivablesPayablesPanel";
 
 const CONFIRMED_AR_STAGES = new Set([
   "site_sizing_boq",
@@ -21,17 +23,55 @@ function deriveFallbackReceivables(pnlRows) {
       Number(r.balance_pending || 0) > 0
     );
   });
+  const items = confirmed
+    .map((r) => {
+      const quoted = Number(r.quoted_total || 0);
+      const itemsTotal = Number(r.items_total_inr || 0);
+      const effTotal = Number(
+        r.effective_order_total ?? (quoted > 0 ? quoted : itemsTotal)
+      );
+      const source =
+        r.order_total_source ||
+        (quoted > 0 ? "quoted" : itemsTotal > 0 ? "items_sum" : "unset");
+      const receivedTotal = Number(
+        r.total_revenue ?? r.received_total ?? r.paid_cache_inr ?? 0
+      );
+      return {
+        project_id: r.project_id || r.id || "",
+        project_code: r.project_code || "",
+        customer_name: r.customer_name || "",
+        area_landmark: r.area_landmark || r.site_area_landmark || null,
+        aliases: Array.isArray(r.aliases) ? r.aliases : [],
+        status: r.status || "active",
+        pipeline_stage: r.pipeline_stage || "",
+        payment_stage: r.payment_stage || "",
+        promised_delivery_date: r.promised_delivery_date || null,
+        is_delivery_overdue: Boolean(r.is_delivery_overdue),
+        days_past_delivery: Number(r.days_past_delivery || 0),
+        quoted_total: quoted,
+        items_total_inr: itemsTotal,
+        effective_order_total: effTotal,
+        order_total_source: source,
+        priced_items_count: Number(r.priced_items_count || 0),
+        total_items_count: Number(r.total_items_count || 0),
+        is_items_pricing_partial: Boolean(r.is_items_pricing_partial),
+        received_total: receivedTotal,
+        balance_pending: Number(r.balance_pending || 0),
+      };
+    })
+    .sort((a, b) => b.balance_pending - a.balance_pending);
   const customers = new Set(
-    confirmed.map((r) => String(r.customer_name || "").trim().toLowerCase()).filter(Boolean)
+    items.map((r) => String(r.customer_name || "").trim().toLowerCase()).filter(Boolean)
   );
   return {
-    total_receivable_inr: confirmed.reduce(
+    total_receivable_inr: items.reduce(
       (sum, r) => sum + Number(r.balance_pending || 0),
       0
     ),
-    order_count: confirmed.length,
+    order_count: items.length,
     customer_count: customers.size,
-    overdue_count: 0,
+    overdue_count: items.filter((it) => it.is_delivery_overdue).length,
+    items,
   };
 }
 
@@ -43,13 +83,23 @@ export default function OwnerPulseTab({
   openLedgerForAccount,
   accountsReceivable = null,
   accountsPayable = null,
-  onOpenArApDrawer = null,
 }) {
+  const [activeArApTab, setActiveArApTab] = useState("receivables");
+  const [arApSearch, setArApSearch] = useState("");
+
+  function handleSelectArApTab(nextTab) {
+    if (nextTab !== activeArApTab) {
+      setActiveArApTab(nextTab);
+      setArApSearch("");
+    }
+  }
+
   const arSummary = accountsReceivable || deriveFallbackReceivables(pnlRows);
   const arTotal = Number(arSummary.total_receivable_inr || 0);
   const arOrders = Number(arSummary.order_count || 0);
   const arCustomers = Number(arSummary.customer_count || 0);
   const arOverdue = Number(arSummary.overdue_count || 0);
+  const isArActive = activeArApTab === "receivables";
 
   const apHasError = Boolean(accountsPayable?.error);
   const apZohoOff = accountsPayable && accountsPayable.zoho_enabled === false;
@@ -57,12 +107,13 @@ export default function OwnerPulseTab({
   const apBills = Number(accountsPayable?.open_bill_count || 0);
   const apVendors = Number(accountsPayable?.vendor_count || 0);
   const apOverdue = Number(accountsPayable?.overdue_bill_count || 0);
+  const isApActive = activeArApTab === "payables";
 
   return (
     <div className="space-y-5">
       {/* Cash Galla + Supervisor Floats */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="bg-white rounded-2xl border border-tfc-blush-border p-4 space-y-2 shadow-sm">
+        <div className="bg-white rounded-lg border border-tfc-blush-border p-4 space-y-2 shadow-sm">
           <div className="flex items-center gap-2 text-xs font-bold uppercase text-tfc-oxblood">
             <Wallet className="w-4 h-4" />
             <span>Shop Cash Galla</span>
@@ -72,20 +123,20 @@ export default function OwnerPulseTab({
               key={c.id}
               type="button"
               onClick={() => openLedgerForAccount(c.display_name)}
-              className="w-full min-h-[44px] text-left flex items-baseline justify-between rounded-xl px-2 py-1 hover:bg-tfc-blush/70 transition cursor-pointer"
+              className="w-full min-h-[44px] text-left flex items-baseline justify-between rounded-lg px-2 py-1 hover:bg-tfc-blush/70 transition cursor-pointer"
               title={`View ${c.display_name} passbook`}
             >
               <span className="text-sm font-semibold text-stone-700 underline decoration-tfc-blush-border underline-offset-4">
                 {c.display_name}
               </span>
-              <span className="text-2xl font-extrabold text-stone-900">
+              <span className="text-2xl font-bold text-stone-900 tabular-nums">
                 {formatINR(c.cached_balance_inr)}
               </span>
             </button>
           ))}
         </div>
 
-        <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-2 shadow-sm">
+        <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-2 shadow-sm">
           <div className="text-xs font-bold uppercase text-stone-600">
             Supervisor Floats &amp; Wallets
           </div>
@@ -95,12 +146,12 @@ export default function OwnerPulseTab({
                 key={f.id}
                 type="button"
                 onClick={() => openLedgerForAccount(f.display_name)}
-                className="w-full min-h-[48px] text-left p-2.5 rounded-xl bg-stone-50 border border-stone-200 hover:border-tfc-oxblood/40 hover:bg-tfc-blush/50 transition cursor-pointer"
+                className="w-full min-h-[48px] text-left p-2.5 rounded-lg bg-stone-50 border border-stone-200 hover:border-tfc-oxblood/40 hover:bg-tfc-blush/50 transition cursor-pointer"
               >
                 <div className="text-xs text-stone-600 truncate">
                   {f.display_name}
                 </div>
-                <div className="text-sm font-bold text-stone-900">
+                <div className="text-sm font-bold text-stone-900 tabular-nums">
                   {formatINR(f.cached_balance_inr)}
                 </div>
               </button>
@@ -110,10 +161,15 @@ export default function OwnerPulseTab({
       </div>
 
       {/* 8 Banks & OD */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
-        <div className="flex items-center gap-2 text-xs font-bold uppercase text-stone-600">
-          <Building2 className="w-4 h-4" />
-          <span>Bank, OD &amp; UPI Accounts (Tap any account for Passbook)</span>
+      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase text-stone-600">
+            <Building2 className="w-4 h-4" />
+            <span>Bank, OD &amp; UPI Accounts</span>
+          </div>
+          <span className="text-[11px] font-medium text-stone-400">
+            Tap account for passbook
+          </span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
           {banks.map((b) => (
@@ -121,12 +177,12 @@ export default function OwnerPulseTab({
               key={b.id}
               type="button"
               onClick={() => openLedgerForAccount(b.display_name)}
-              className="w-full min-h-[52px] text-left p-3 rounded-xl bg-stone-50 border border-stone-200 hover:border-tfc-oxblood/40 hover:bg-tfc-blush/50 transition cursor-pointer"
+              className="w-full min-h-[52px] text-left p-3 rounded-lg bg-stone-50 border border-stone-200 hover:border-tfc-oxblood/40 hover:bg-tfc-blush/50 transition cursor-pointer"
             >
               <div className="text-xs font-medium text-stone-600 truncate">
                 {b.display_name}
               </div>
-              <div className="text-sm font-bold text-stone-900 mt-0.5">
+              <div className="text-sm font-bold text-stone-900 mt-0.5 tabular-nums">
                 {formatINR(b.cached_balance_inr)}
               </div>
             </button>
@@ -134,27 +190,39 @@ export default function OwnerPulseTab({
         </div>
       </div>
 
-      {/* Accounts Receivable & Accounts Payable */}
+      {/* Accounts Receivable & Accounts Payable Switcher Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <button
           type="button"
-          onClick={() => onOpenArApDrawer?.("receivables")}
-          className="w-full min-h-[96px] text-left bg-white rounded-2xl border border-emerald-200 hover:border-emerald-400 hover:bg-emerald-50/40 p-4 space-y-1.5 shadow-sm transition cursor-pointer"
+          aria-pressed={isArActive}
+          onClick={() => handleSelectArApTab("receivables")}
+          className={`w-full min-h-[96px] text-left rounded-lg border p-4 space-y-1.5 shadow-sm transition cursor-pointer ${
+            isArActive
+              ? "border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-50/40"
+              : "bg-white border-emerald-200 hover:border-emerald-400 hover:bg-emerald-50/40"
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase text-emerald-800">
               <ArrowDownLeft className="w-4 h-4" />
               <span>Accounts Receivable</span>
             </div>
-            <span className="text-[11px] font-semibold text-emerald-700">
-              Tap to view list →
-            </span>
+            {isArActive ? (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-bold">
+                Viewing
+              </span>
+            ) : (
+              <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-0.5">
+                <span>Tap to view</span>
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+              </span>
+            )}
           </div>
           <div className="text-xs text-stone-500">Customer Money Pending</div>
-          <div className="text-2xl font-extrabold text-stone-900">
+          <div className="text-2xl font-bold text-stone-900 tabular-nums">
             {formatINR(arTotal)}
           </div>
-          <div className="flex items-center gap-2 flex-wrap text-xs text-stone-600">
+          <div className="flex items-center gap-2 flex-wrap text-xs text-stone-600 tabular-nums">
             <span>
               {arOrders > 0
                 ? `${arOrders} confirmed order${arOrders === 1 ? "" : "s"} • ${arCustomers} customer${arCustomers === 1 ? "" : "s"}`
@@ -170,25 +238,37 @@ export default function OwnerPulseTab({
 
         <button
           type="button"
-          onClick={() => onOpenArApDrawer?.("payables")}
-          className="w-full min-h-[96px] text-left bg-white rounded-2xl border border-tfc-blush-border hover:border-tfc-oxblood/50 hover:bg-tfc-blush/50 p-4 space-y-1.5 shadow-sm transition cursor-pointer"
+          aria-pressed={isApActive}
+          onClick={() => handleSelectArApTab("payables")}
+          className={`w-full min-h-[96px] text-left rounded-lg border p-4 space-y-1.5 shadow-sm transition cursor-pointer ${
+            isApActive
+              ? "border-tfc-oxblood ring-2 ring-tfc-oxblood/15 bg-tfc-blush/60"
+              : "bg-white border-tfc-blush-border hover:border-tfc-oxblood/50 hover:bg-tfc-blush/50"
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase text-tfc-terracotta">
               <ArrowUpRight className="w-4 h-4" />
               <span>Accounts Payable</span>
             </div>
-            <span className="text-[11px] font-semibold text-tfc-oxblood">
-              Tap to view list →
-            </span>
+            {isApActive ? (
+              <span className="px-2 py-0.5 rounded-full bg-tfc-oxblood text-tfc-linen text-[10px] font-bold">
+                Viewing
+              </span>
+            ) : (
+              <span className="text-[11px] font-semibold text-tfc-oxblood inline-flex items-center gap-0.5">
+                <span>Tap to view</span>
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+              </span>
+            )}
           </div>
           <div className="text-xs text-stone-500">
             Vendors — Open Invoices
           </div>
-          <div className="text-2xl font-extrabold text-stone-900">
+          <div className="text-2xl font-bold text-stone-900 tabular-nums">
             {apHasError ? "—" : formatINR(apTotal)}
           </div>
-          <div className="flex items-center gap-2 flex-wrap text-xs text-stone-600">
+          <div className="flex items-center gap-2 flex-wrap text-xs text-stone-600 tabular-nums">
             {apHasError ? (
               <span className="text-rose-700 font-medium">
                 Unable to fetch open bills from Zoho
@@ -216,70 +296,14 @@ export default function OwnerPulseTab({
         </button>
       </div>
 
-      {/* Order Receivables & P&L */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-stone-600">
-          Customer Debtors &amp; Order P&amp;L ({pnlRows.length})
-        </h3>
-        {pnlRows.length === 0 ? (
-          <p className="text-xs text-stone-500">
-            No active customer orders yet.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {pnlRows.map((r) => {
-              const effTotal = Number(
-                r.effective_order_total ??
-                  (Number(r.quoted_total || 0) > 0
-                    ? r.quoted_total
-                    : r.items_total_inr || 0)
-              );
-              const totalSource =
-                r.order_total_source ||
-                (Number(r.quoted_total || 0) > 0
-                  ? "quoted"
-                  : Number(r.items_total_inr || 0) > 0
-                  ? "items_sum"
-                  : "unset");
-              const receivedAmt = r.total_revenue ?? r.received_total ?? 0;
-              const costAmt = r.total_cost ?? r.cost_total ?? 0;
-              return (
-                <div
-                  key={r.project_id || r.id}
-                  className="p-3 rounded-xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                >
-                  <div>
-                    <span className="font-mono font-bold text-tfc-oxblood">
-                      #{r.project_code}
-                    </span>{" "}
-                    <b className="text-sm text-stone-900">{r.customer_name}</b>
-                    {totalSource === "items_sum" && (
-                      <span className="ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
-                        {r.is_items_pricing_partial
-                          ? `Items ${r.priced_items_count}/${r.total_items_count}`
-                          : "Items Est."}
-                      </span>
-                    )}
-                    <div className="text-stone-500">
-                      {totalSource === "items_sum" ? "From Items" : "Quoted"}:{" "}
-                      {formatINR(effTotal)} • Received:{" "}
-                      {formatINR(receivedAmt)} • Cost: {formatINR(costAmt)}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-bold text-tfc-oxblood">
-                      Balance Due: {formatINR(r.balance_pending)}
-                    </div>
-                    <div className="text-stone-500">
-                      Net: {formatINR(r.net_profit ?? 0)}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      {/* Inline Receivables / Payables List */}
+      <ReceivablesPayablesPanel
+        activeTab={activeArApTab}
+        search={arApSearch}
+        onChangeSearch={setArApSearch}
+        accountsReceivable={arSummary}
+        accountsPayable={accountsPayable}
+      />
     </div>
   );
 }

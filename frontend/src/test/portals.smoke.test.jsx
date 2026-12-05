@@ -295,7 +295,7 @@ describe("Portal Split Smoke Tests", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Close$/i }));
     fireEvent.click(screen.getByRole("button", { name: /Upload Register/i }));
-    expect(screen.getByRole("button", { name: /Scan & Review Diff/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Scan & Check Entries/i })).toBeInTheDocument();
   });
 
   it("renders OrderDetailDrawer tabs, accordion, and pipeline toggle", () => {
@@ -376,7 +376,7 @@ describe("Portal Split Smoke Tests", () => {
       expect(screen.getByPlaceholderText(/Search Party \/ Worker/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Shared Master Directory/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Master Directory/i }));
     fireEvent.click(screen.getByText(/RP Wood/i));
     expect(screen.getByText(/Edit vendor/i)).toBeInTheDocument();
   });

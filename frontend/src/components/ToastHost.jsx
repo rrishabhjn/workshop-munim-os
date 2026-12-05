@@ -42,7 +42,7 @@ export default function ToastHost() {
           <div
             key={item.id}
             role={isErr ? "alert" : "status"}
-            className={`pointer-events-auto rounded-2xl border shadow-lg px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-semibold animate-toast-enter ${toneCls}`}
+            className={`pointer-events-auto rounded-xl border shadow-lg px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-semibold animate-toast-enter ${toneCls}`}
           >
             {isOk ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />

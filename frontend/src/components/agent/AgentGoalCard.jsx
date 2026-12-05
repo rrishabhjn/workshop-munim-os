@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { AlertTriangle, Check, Pencil, Undo2 } from "lucide-react";
+import { AlertTriangle, Check, Inbox, Pencil, Undo2 } from "lucide-react";
 import { formatDate, formatDateTimeLocal } from "../../lib/format";
+import { formatGoalStatus } from "../../lib/labels";
 
 function formatChannelLabel(raw) {
   if (!raw) return "";
@@ -67,13 +68,13 @@ export default function AgentGoalCard({
   }
 
   return (
-    <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2 text-xs">
+    <div className="p-3 rounded-lg bg-stone-50 border border-stone-200 space-y-2 text-xs">
       <div className="flex items-center justify-between gap-2">
         <span className="font-bold text-stone-900">
           {g.summary_title || g.goal_type || "Action"}
         </span>
         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 font-semibold shrink-0">
-          {g.status}
+          {formatGoalStatus(g.status)}
         </span>
       </div>
 
@@ -118,7 +119,7 @@ export default function AgentGoalCard({
       {isEditing && (
         <form
           onSubmit={(e) => handleSaveInlineEdit(e, g)}
-          className="bg-white border border-stone-300 rounded-xl p-2.5 space-y-2"
+          className="bg-white border border-stone-300 rounded-lg p-2.5 space-y-2"
         >
           {isFinancial && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -137,7 +138,7 @@ export default function AgentGoalCard({
                   setEditDraft((d) => ({ ...d, amount_inr: e.target.value }))
                 }
                 placeholder="Amount ₹"
-                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
+                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs tabular-nums"
               />
               <select
                 value={editDraft.payment_account_code}
@@ -215,7 +216,7 @@ export default function AgentGoalCard({
                   setEditDraft((d) => ({ ...d, quantity: e.target.value }))
                 }
                 placeholder="Qty"
-                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
+                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs tabular-nums"
               />
               <input
                 type="number"
@@ -226,7 +227,7 @@ export default function AgentGoalCard({
                   setEditDraft((d) => ({ ...d, unit_price_inr: e.target.value }))
                 }
                 placeholder="Unit Price ₹"
-                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
+                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs tabular-nums"
               />
             </div>
           )}
@@ -257,7 +258,7 @@ export default function AgentGoalCard({
       )}
 
       {dup && confirmDupArmed && (
-        <div className="bg-amber-100/80 border border-amber-400 rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
+        <div className="bg-amber-100/80 border border-amber-400 rounded-lg p-2.5 flex items-center justify-between gap-2 flex-wrap">
           <span className="text-[11px] font-semibold text-amber-950">
             Possible duplicate — confirm and post anyway?
           </span>
@@ -322,7 +323,7 @@ export default function AgentGoalCard({
                       g
                     );
                   }}
-                  className="min-h-[40px] px-3 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-semibold disabled:opacity-50 transition"
+                  className="min-h-[40px] px-3 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-semibold disabled:opacity-50 transition"
                 >
                   {ch.label}
                 </button>
@@ -336,7 +337,7 @@ export default function AgentGoalCard({
             <button
               disabled={sending}
               onClick={onConfirmClick}
-              className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 text-white font-bold flex items-center gap-1 disabled:opacity-50"
+              className="min-h-[40px] px-3.5 rounded-lg bg-emerald-700 text-white font-bold flex items-center gap-1 disabled:opacity-50"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Confirm</span>
@@ -347,7 +348,7 @@ export default function AgentGoalCard({
                 setConfirmDupArmed(false);
                 openInlineEdit({ ...g, goal_id: gid });
               }}
-              className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1 disabled:opacity-50"
+              className="min-h-[40px] px-3 rounded-lg border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1 disabled:opacity-50"
             >
               <Pencil className="w-3.5 h-3.5" />
               <span>Edit</span>
@@ -358,7 +359,7 @@ export default function AgentGoalCard({
                 setConfirmDupArmed(false);
                 handleGoalAction(gid, "discard", null, g);
               }}
-              className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700 disabled:opacity-50"
+              className="min-h-[40px] px-3 rounded-lg border border-rose-200 bg-rose-50 font-semibold text-rose-700 disabled:opacity-50"
             >
               Discard
             </button>
@@ -376,9 +377,10 @@ export default function AgentGoalCard({
                   setConfirmDupArmed(false);
                   handleGoalAction(gid, "park", null, g);
                 }}
-                className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 disabled:opacity-50"
+                className="min-h-[40px] px-3 rounded-lg border border-stone-300 bg-white font-semibold text-stone-800 disabled:opacity-50 inline-flex items-center gap-1.5"
               >
-                📥 Let Clerk Fix Later
+                <Inbox className="w-3.5 h-3.5 shrink-0" />
+                <span>Park for Clerk</span>
               </button>
             )}
 
@@ -386,9 +388,9 @@ export default function AgentGoalCard({
               <button
                 disabled={sending}
                 onClick={onConfirmClick}
-                className="min-h-[40px] px-3 rounded-xl bg-emerald-700 text-white font-bold disabled:opacity-50"
+                className="min-h-[40px] px-3 rounded-lg bg-emerald-700 text-white font-bold disabled:opacity-50"
               >
-                Retry Zoho Push
+                Retry Zoho Sync
               </button>
             )}
 
@@ -406,12 +408,12 @@ export default function AgentGoalCard({
                     setReplyDrafts((prev) => ({ ...prev, [gid]: e.target.value }))
                   }
                   placeholder="Type missing detail (e.g. Suresh Ji Painter, Jaipur, Axis)..."
-                  className="flex-1 min-h-[44px] px-3 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
+                  className="flex-1 min-h-[44px] px-3 rounded-lg border border-stone-300 bg-white text-xs text-stone-900"
                 />
                 <button
                   type="submit"
                   disabled={sending || !String(replyDrafts[gid] ?? "").trim()}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold text-xs disabled:opacity-40 shrink-0 transition"
+                  className="min-h-[44px] px-3.5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold text-xs disabled:opacity-40 shrink-0 transition"
                 >
                   Reply
                 </button>
@@ -426,7 +428,7 @@ export default function AgentGoalCard({
                   setConfirmDupArmed(false);
                   openInlineEdit({ ...g, goal_id: gid });
                 }}
-                className="min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1 disabled:opacity-50"
+                className="min-h-[40px] px-3 rounded-lg border border-stone-300 bg-white font-semibold text-stone-800 flex items-center gap-1 disabled:opacity-50"
               >
                 <Pencil className="w-3.5 h-3.5" />
                 <span>Edit</span>
@@ -439,7 +441,7 @@ export default function AgentGoalCard({
                 setConfirmDupArmed(false);
                 handleGoalAction(gid, "discard", null, g);
               }}
-              className="min-h-[40px] px-3 rounded-xl border border-rose-200 bg-rose-50 font-semibold text-rose-700 disabled:opacity-50"
+              className="min-h-[40px] px-3 rounded-lg border border-rose-200 bg-rose-50 font-semibold text-rose-700 disabled:opacity-50"
             >
               Discard
             </button>

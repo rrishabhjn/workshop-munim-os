@@ -16,14 +16,32 @@ const ENTRY_TYPE_PILLS = [
 ];
 
 const BADGE_MAP = {
-  in: "🟢 IN",
-  out: "🔴 OUT",
   transfer: "🔄 Transfer",
   bill: "🧾 Bill",
   invoice: "📄 Invoice",
   journal: "📘 Journal",
   opening: "🏦 Opening",
 };
+
+function renderEntryBadge(tx) {
+  if (tx.direction === "in") {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+        <span>IN</span>
+      </span>
+    );
+  }
+  if (tx.direction === "out") {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" />
+        <span>OUT</span>
+      </span>
+    );
+  }
+  return BADGE_MAP[tx.direction] || tx.entry_type;
+}
 
 const AMT_COLOR_MAP = {
   in: "text-emerald-700",
@@ -84,7 +102,7 @@ export default function MunimLedgerTab({
   return (
     <div className="space-y-4">
       {/* Ledger Filter Bar */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
+      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm">
         <form onSubmit={onSubmitSearch} className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5 pointer-events-none" />
@@ -92,7 +110,7 @@ export default function MunimLedgerTab({
               value={ledgerSearch}
               onChange={(e) => setLedgerSearch(e.target.value)}
               placeholder="Search Party / Worker / Note / Amount / Ref #..."
-              className="w-full min-h-[44px] pl-10 pr-11 rounded-xl border border-stone-300 text-sm"
+              className="w-full min-h-[44px] pl-10 pr-11 rounded-lg border border-stone-300 text-sm"
             />
             {ledgerSearch && (
               <button
@@ -108,7 +126,7 @@ export default function MunimLedgerTab({
           <select
             value={ledgerAccount}
             onChange={(e) => onSelectAccount(e.target.value)}
-            className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm bg-white"
+            className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm bg-white"
           >
             <option value="">All Accounts</option>
             {accounts.map((a) => (
@@ -119,7 +137,7 @@ export default function MunimLedgerTab({
           </select>
           <button
             type="submit"
-            className="min-h-[44px] px-4 rounded-xl bg-stone-900 text-white text-xs font-bold"
+            className="min-h-[44px] px-4 rounded-lg bg-stone-900 text-white text-xs font-bold"
           >
             Filter
           </button>
@@ -127,7 +145,7 @@ export default function MunimLedgerTab({
             type="button"
             disabled={ledgerLoading}
             onClick={onRefresh}
-            className="min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-700 flex items-center justify-center gap-1.5 disabled:opacity-60"
+            className="min-h-[44px] px-3.5 rounded-lg border border-stone-300 bg-white text-xs font-semibold text-stone-700 flex items-center justify-center gap-1.5 disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${ledgerLoading ? "animate-spin" : ""}`} />
             <span>Refresh</span>
@@ -143,7 +161,7 @@ export default function MunimLedgerTab({
               onClick={() => onSelectPreset?.(p.id)}
               className={`min-h-[44px] px-3 rounded-full text-xs font-semibold transition ${
                 ledgerPreset === p.id
-                  ? "bg-tfc-espresso text-tfc-linen shadow-xs"
+                  ? "bg-tfc-espresso text-tfc-linen shadow-sm"
                   : "bg-stone-100 text-stone-700 hover:bg-stone-200"
               }`}
             >
@@ -161,7 +179,7 @@ export default function MunimLedgerTab({
                 aria-label="Date from"
                 value={ledgerDateFrom}
                 onChange={(e) => onChangeDate?.("from", e.target.value)}
-                className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-xs bg-white text-stone-900"
+                className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-xs bg-white text-stone-900 tabular-nums"
               />
             </label>
             <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
@@ -171,7 +189,7 @@ export default function MunimLedgerTab({
                 aria-label="Date to"
                 value={ledgerDateTo}
                 onChange={(e) => onChangeDate?.("to", e.target.value)}
-                className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-xs bg-white text-stone-900"
+                className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-xs bg-white text-stone-900 tabular-nums"
               />
             </label>
           </div>
@@ -197,7 +215,7 @@ export default function MunimLedgerTab({
       </div>
 
       {/* Summary Strip */}
-      <div className="flex items-center justify-between gap-2 flex-wrap px-4 py-3 rounded-2xl bg-tfc-blush/70 border border-tfc-blush-border text-xs">
+      <div className="flex items-center justify-between gap-2 flex-wrap px-4 py-3 rounded-lg bg-tfc-blush/70 border border-tfc-blush-border text-xs tabular-nums">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-semibold text-stone-700">
             Showing <b>{ledgerRows.length}</b>
@@ -238,19 +256,19 @@ export default function MunimLedgerTab({
       </div>
 
       {ledgerError && (
-        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
           {ledgerError}
         </div>
       )}
 
       {/* Pending Confirmation (Needs Info — Excluded from Zoho Totals) */}
       {ledgerPending.length > 0 && (
-        <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2.5 shadow-xs">
+        <div className="rounded-lg border border-amber-300 bg-amber-50/80 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <button
               type="button"
               onClick={() => setPendingExpanded((v) => !v)}
-              className="min-h-[44px] flex items-center gap-1.5 text-xs font-bold text-amber-950 text-left"
+              className="min-h-[44px] flex items-center gap-1.5 text-xs font-bold text-amber-950 text-left tabular-nums"
             >
               {pendingExpanded ? (
                 <ChevronDown className="w-4 h-4 shrink-0" />
@@ -259,14 +277,14 @@ export default function MunimLedgerTab({
               )}
               <Clock className="w-4 h-4 shrink-0 text-amber-700" />
               <span>
-                ⏳ Pending Confirmation · Not yet in Zoho ({ledgerPending.length})
+                Pending Confirmation · Not yet in Zoho ({ledgerPending.length})
               </span>
             </button>
             {onOpenNeedsInfo && (
               <button
                 type="button"
                 onClick={onOpenNeedsInfo}
-                className="min-h-[44px] px-3.5 rounded-xl bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition"
+                className="min-h-[44px] px-3.5 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition"
               >
                 Open Needs Info
               </button>
@@ -277,12 +295,12 @@ export default function MunimLedgerTab({
               {ledgerPending.map((p) => (
                 <div
                   key={p.goal_id || p.id}
-                  className="p-2.5 rounded-xl bg-white border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  className="p-2.5 rounded-lg bg-white border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2 flex-wrap">
                       {p.date && (
-                        <span className="text-stone-500 font-semibold">
+                        <span className="text-stone-500 font-semibold tabular-nums">
                           {formatDate(p.date)}
                         </span>
                       )}
@@ -308,7 +326,7 @@ export default function MunimLedgerTab({
                       </div>
                     )}
                   </div>
-                  <div className="text-sm font-extrabold text-amber-950 shrink-0 sm:text-right">
+                  <div className="text-sm font-bold text-amber-950 shrink-0 sm:text-right tabular-nums">
                     {Number(p.amount_inr || 0) > 0 ? formatINR(p.amount_inr) : "Amount TBD"}
                   </div>
                 </div>
@@ -319,7 +337,7 @@ export default function MunimLedgerTab({
       )}
 
       {/* Transaction List */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
+      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm">
         {ledgerLoading && ledgerRows.length === 0 ? (
           <div className="py-6">
             <FurnitureLoader variant="inline" label="Loading Zoho passbook entries" />
@@ -341,15 +359,15 @@ export default function MunimLedgerTab({
               return (
                 <div
                   key={`${tx.entry_type}-${tx.id}-${tx.account_name || ""}-${tx.reference_number || ""}-${idx}`}
-                  className="p-3 rounded-xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  className="p-3 rounded-lg bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-stone-500">
+                      <span className="font-semibold text-stone-500 tabular-nums">
                         {formatDate(tx.date)}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-white border border-stone-200 font-bold text-[11px]">
-                        {BADGE_MAP[tx.direction] || tx.entry_type}
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-stone-200 font-bold text-[11px] inline-flex items-center">
+                        {renderEntryBadge(tx)}
                       </span>
                       <span className="text-stone-600 font-medium">
                         {tx.category_or_offset}
@@ -380,7 +398,7 @@ export default function MunimLedgerTab({
                     </div>
                   </div>
                   <div
-                    className={`text-base font-extrabold shrink-0 sm:text-right ${
+                    className={`text-base font-bold shrink-0 sm:text-right tabular-nums ${
                       AMT_COLOR_MAP[tx.direction] || "text-stone-900"
                     }`}
                   >
@@ -399,7 +417,7 @@ export default function MunimLedgerTab({
               type="button"
               disabled={ledgerLoadingMore || ledgerLoading}
               onClick={onLoadMore}
-              className="min-h-[44px] px-5 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-stone-800 flex items-center gap-2 disabled:opacity-60"
+              className="min-h-[44px] px-5 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-stone-800 flex items-center gap-2 tabular-nums disabled:opacity-60"
             >
               {ledgerLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>

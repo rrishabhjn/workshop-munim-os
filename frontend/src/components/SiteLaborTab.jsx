@@ -1,7 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { ClipboardCopy, Loader2, Lock, Plus, RotateCcw, Trash2, Unlock } from "lucide-react";
+import {
+  AlertTriangle,
+  ClipboardCopy,
+  Loader2,
+  Lock,
+  MapPin,
+  Plus,
+  RotateCcw,
+  Split,
+  Trash2,
+  Unlock,
+} from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { formatDate, formatINR } from "../lib/format";
+import { formatRateSource, formatZohoSyncStatus } from "../lib/labels";
 import { toast } from "../lib/toast";
 
 function currentMonthIST() {
@@ -274,13 +286,13 @@ export default function SiteLaborTab({ people = [], onMutated }) {
   return (
     <div className="space-y-5">
       {/* Month & Lock Header */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+      <div className="bg-white rounded-lg border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
         <div>
-          <div className="text-sm font-extrabold text-tfc-oxblood">
-            👷 Site Labor COGS &amp; Monthly Salary Sheet
+          <div className="text-sm font-bold text-tfc-oxblood">
+            Site Labor &amp; Monthly Salary Sheet
           </div>
           <div className="text-xs text-stone-500">
-            Dr. Labor [Customer Order] / Cr. Salaries Allocated to Projects (Non-Cash Contra Journal)
+            Allocate salaried worker days at customer sites to order cost.
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -288,13 +300,13 @@ export default function SiteLaborTab({ people = [], onMutated }) {
             type="month"
             value={month}
             onChange={(e) => setMonth(e.target.value)}
-            className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm font-semibold bg-white"
+            className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm font-semibold bg-white tabular-nums"
           />
           <button
             type="button"
             disabled={togglingLock || loading}
             onClick={handleToggleLock}
-            className={`min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 ${
+            className={`min-h-[44px] px-4 rounded-lg text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 ${
               isLocked
                 ? "bg-tfc-oxblood text-tfc-linen"
                 : "bg-stone-100 border border-stone-300 text-stone-800"
@@ -319,28 +331,33 @@ export default function SiteLaborTab({ people = [], onMutated }) {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
           {error}
         </div>
       )}
 
       {/* Unposted Tagged Site Groups -> 1-Click COGS Post */}
       {unpostedGroups.length > 0 && (
-        <div className="bg-white rounded-2xl border border-tfc-blush-border p-4 space-y-2.5 shadow-sm">
-          <div className="text-sm font-bold text-tfc-oxblood">
-            Ready to Post from Attendance Register ({unpostedGroups.length})
+        <div className="bg-white rounded-lg border border-tfc-blush-border p-4 space-y-2.5 shadow-sm">
+          <div>
+            <div className="text-sm font-bold text-tfc-oxblood tabular-nums">
+              Ready to Post from Attendance Register ({unpostedGroups.length})
+            </div>
+            <p className="text-[11px] text-stone-500">
+              Zoho journal: Dr. Labor [Order] / Cr. Salaries Allocated (non-cash).
+            </p>
           </div>
           <div className="space-y-2">
             {unpostedGroups.map((grp) => (
               <div
                 key={grp.group_key}
-                className="p-3 rounded-xl bg-tfc-blush/70 border border-tfc-blush-border flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="p-3 rounded-lg bg-tfc-blush/70 border border-tfc-blush-border flex flex-wrap items-center justify-between gap-2 text-xs"
               >
                 <div>
                   <div className="font-bold text-stone-900">
                     {grp.person_name} → #{grp.project_code} — {grp.customer_name}
                   </div>
-                  <div className="text-stone-600">
+                  <div className="text-stone-600 tabular-nums">
                     {grp.days}d ({grp.extra_hours >= 0 ? `+${grp.extra_hours}` : grp.extra_hours}h extra) ·{" "}
                     {(grp.worked_minutes / 60).toFixed(2)} hrs @ {formatINR(grp.hourly_rate_inr)}/hr ={" "}
                     <b className="text-tfc-oxblood">{formatINR(grp.estimated_cogs_inr)}</b>
@@ -350,7 +367,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                   type="button"
                   disabled={isLocked || postingGroupKey === grp.group_key}
                   onClick={() => handlePostGroup(grp)}
-                  className="min-h-[42px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold disabled:opacity-50 flex items-center gap-1.5 transition"
+                  className="min-h-[42px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold disabled:opacity-50 flex items-center gap-1.5 transition"
                 >
                   {postingGroupKey === grp.group_key && (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -366,15 +383,15 @@ export default function SiteLaborTab({ people = [], onMutated }) {
       )}
 
       {/* Attendance -> Site Tagging Section */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
+      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-sm font-bold text-stone-900">
+          <div className="text-sm font-bold text-stone-900 tabular-nums">
             Tag Register Days to Customer Site ({taggableAttendance.length})
           </div>
           <select
             value={tagWorkerId}
             onChange={(e) => setTagWorkerId(e.target.value)}
-            className="min-h-[42px] px-3 rounded-xl border border-stone-300 text-xs bg-white"
+            className="min-h-[42px] px-3 rounded-lg border border-stone-300 text-xs bg-white"
           >
             <option value="">All Workers</option>
             {salariedPeople.map((w) => (
@@ -385,7 +402,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
           </select>
         </div>
 
-        <div className="max-h-56 overflow-y-auto divide-y divide-stone-100 border border-stone-200 rounded-xl">
+        <div className="max-h-56 overflow-y-auto divide-y divide-stone-100 border border-stone-200 rounded-lg">
           {taggableAttendance.length === 0 ? (
             <div className="p-3 text-xs text-stone-500">
               No present attendance days recorded for {month} yet.
@@ -404,7 +421,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                   key={r.id}
                   className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-stone-50 cursor-pointer"
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2 tabular-nums">
                     <input
                       type="checkbox"
                       disabled={isLocked || Boolean(r.attributed_allocation_id) || hasSplit}
@@ -426,21 +443,31 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                   </span>
                   {hasSplit ? (
                     <span
-                      className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-950"
-                      title="Log each customer-site leg using Quick Manual Site Crew Attribution below"
+                      className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-950 inline-flex items-center gap-1 tabular-nums"
+                      title="Log each customer-site leg using Manual Site Labor Entry below"
                     >
-                      🔀 Split:{" "}
-                      {splits.map((s) => `${s.site_location} ${s.hours}h`).join(" · ")} (Manual Crew Log)
+                      <Split className="w-3 h-3 shrink-0" />
+                      <span>
+                        Split:{" "}
+                        {splits.map((s) => `${s.site_location} ${s.hours}h`).join(" · ")} (Manual Entry)
+                      </span>
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-stone-100 text-stone-700">
-                      {r.attributed_allocation_id
-                        ? `🔒 ${r.site_location}`
-                        : r.site_project_id
-                        ? `📍 ${r.site_location}`
-                        : r.site_location && r.site_location.toLowerCase() !== "factory"
-                        ? `📍 ${r.site_location}`
-                        : "Factory"}
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-stone-100 text-stone-700 inline-flex items-center gap-1">
+                      {r.attributed_allocation_id ? (
+                        <>
+                          <Lock className="w-3 h-3 shrink-0" />
+                          <span>{r.site_location}</span>
+                        </>
+                      ) : r.site_project_id ||
+                        (r.site_location && r.site_location.toLowerCase() !== "factory") ? (
+                        <>
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span>{r.site_location}</span>
+                        </>
+                      ) : (
+                        <span>Factory</span>
+                      )}
                     </span>
                   )}
                 </label>
@@ -453,9 +480,9 @@ export default function SiteLaborTab({ people = [], onMutated }) {
           <select
             value={tagProjectId}
             onChange={(e) => setTagProjectId(e.target.value)}
-            className="flex-1 min-w-[200px] min-h-[44px] px-3 rounded-xl border border-stone-300 text-xs bg-white"
+            className="flex-1 min-w-[200px] min-h-[44px] px-3 rounded-lg border border-stone-300 text-xs bg-white"
           >
-            <option value="">🏠 Reset to Factory (Untag Site)</option>
+            <option value="">Reset to Factory (Remove Site Tag)</option>
             {orders.map((o) => (
               <option key={o.id} value={o.id}>
                 #{o.project_code} — {o.customer_name}
@@ -466,7 +493,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
             type="button"
             disabled={isLocked || tagging || !selectedAttIds.length}
             onClick={handleTagDays}
-            className="min-h-[44px] px-4 rounded-xl bg-stone-900 text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1.5"
+            className="min-h-[44px] px-4 rounded-lg bg-stone-900 text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1.5 tabular-nums"
           >
             {tagging && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             <span>
@@ -479,16 +506,21 @@ export default function SiteLaborTab({ people = [], onMutated }) {
       {/* Quick Manual Crew Site Log */}
       <form
         onSubmit={handlePostManualCrew}
-        className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm"
+        className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm"
       >
-        <div className="text-sm font-bold text-stone-900">
-          Quick Manual Site Crew Attribution (Fallback / Multi-Day Log)
+        <div>
+          <div className="text-sm font-bold text-stone-900">
+            Manual Site Labor Entry (Multi-Day or Custom)
+          </div>
+          <p className="text-[11px] text-stone-500">
+            Zoho journal: Dr. Labor [Order] / Cr. Salaries Allocated (non-cash).
+          </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <select
             value={manualProjectId}
             onChange={(e) => setManualProjectId(e.target.value)}
-            className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-xs bg-white"
+            className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-xs bg-white"
             required
           >
             <option value="">Select Customer Order *</option>
@@ -502,14 +534,14 @@ export default function SiteLaborTab({ people = [], onMutated }) {
             type="date"
             value={manualDate}
             onChange={(e) => setManualDate(e.target.value)}
-            className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-xs"
+            className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-xs tabular-nums"
           />
           <input
             type="text"
             value={manualNotes}
             onChange={(e) => setManualNotes(e.target.value)}
             placeholder="Site note (e.g. Jaipur wardrobe fitout)"
-            className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-xs"
+            className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-xs"
           />
         </div>
 
@@ -528,7 +560,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
             return (
               <div
                 key={idx}
-                className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 grid grid-cols-2 sm:grid-cols-6 gap-2 items-center text-xs"
+                className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 grid grid-cols-2 sm:grid-cols-6 gap-2 items-center text-xs"
               >
                 <select
                   value={ln.person_id}
@@ -557,7 +589,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                     )
                   }
                   placeholder="Days"
-                  className="min-h-[42px] px-2 rounded-lg border border-stone-300 bg-white"
+                  className="min-h-[42px] px-2 rounded-lg border border-stone-300 bg-white tabular-nums"
                 />
                 <input
                   type="number"
@@ -569,7 +601,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                     )
                   }
                   placeholder="Extra Hrs (+/-)"
-                  className="min-h-[42px] px-2 rounded-lg border border-stone-300 bg-white"
+                  className="min-h-[42px] px-2 rounded-lg border border-stone-300 bg-white tabular-nums"
                 />
                 <input
                   type="number"
@@ -583,14 +615,15 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                     )
                   }
                   placeholder="Opt. ₹/day"
-                  className="min-h-[42px] px-2 rounded-lg border border-stone-300 bg-white"
+                  className="min-h-[42px] px-2 rounded-lg border border-stone-300 bg-white tabular-nums"
                 />
-                <div className="flex items-center justify-between gap-1 font-bold text-stone-900">
+                <div className="flex items-center justify-between gap-1 font-bold text-stone-900 tabular-nums">
                   <span>
                     {formatINR(previewAmt)}
                     {ln.person_id && projDays > 30 && (
-                      <span className="block text-[10px] text-amber-800">
-                        ⚠️ {projDays}d &gt; 30d
+                      <span className="inline-flex items-center gap-1 text-[10px] text-amber-800">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{projDays}d &gt; 30d</span>
                       </span>
                     )}
                   </span>
@@ -618,7 +651,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                 { person_id: "", days: "1", extra_hours: "0", override_daily_rate_inr: "" },
               ])
             }
-            className="min-h-[42px] px-3 rounded-xl border border-stone-300 text-xs font-bold flex items-center gap-1"
+            className="min-h-[42px] px-3 rounded-lg border border-stone-300 text-xs font-bold flex items-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Crew Member</span>
@@ -626,7 +659,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
           <button
             type="submit"
             disabled={postingManual}
-            className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold disabled:opacity-50 flex items-center gap-1.5 transition"
+            className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold disabled:opacity-50 flex items-center gap-1.5 transition"
           >
             {postingManual && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             <span>{postingManual ? "Posting..." : "Post Manual Crew COGS to Zoho"}</span>
@@ -635,7 +668,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
       </form>
 
       {/* Monthly Wage Estimate vs Site COGS vs Factory Overhead (Read-Only Sheet) */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-2.5 shadow-sm">
+      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-2.5 shadow-sm">
         <div className="text-sm font-bold text-stone-900">
           Monthly Wage Estimate &amp; Site vs Factory Split ({month})
         </div>
@@ -652,7 +685,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                 <th className="py-2 pl-2 text-right">FnF Slip</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-stone-100">
+            <tbody className="divide-y divide-stone-100 tabular-nums">
               {summaryRows.map((s) => (
                 <tr key={s.person_id}>
                   <td className="py-2 pr-2 font-bold text-stone-900">
@@ -689,9 +722,9 @@ export default function SiteLaborTab({ people = [], onMutated }) {
       </div>
 
       {/* Posted Site Labor Journals History */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-2.5 shadow-sm">
-        <div className="text-sm font-bold text-stone-900">
-          Posted Site Labor COGS Journals ({allocations.length})
+      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-2.5 shadow-sm">
+        <div className="text-sm font-bold text-stone-900 tabular-nums">
+          Posted Site Labor Journals ({allocations.length})
         </div>
         <div className="space-y-2">
           {allocations.map((a) => {
@@ -702,7 +735,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
             return (
               <div
                 key={a.id}
-                className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                className={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs ${
                   a.is_undone
                     ? "border-stone-200 bg-stone-50 opacity-60"
                     : "border-stone-200 bg-white"
@@ -717,13 +750,13 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                       </span>
                     )}
                   </div>
-                  <div className="text-stone-500">
+                  <div className="text-stone-500 tabular-nums">
                     {formatDate(a.allocation_date)} · {a.days}d ({a.extra_hours >= 0 ? `+${a.extra_hours}` : a.extra_hours}h) ·{" "}
-                    {a.rate_source} · Zoho: {a.zoho_sync_status}
+                    {formatRateSource(a.rate_source)} · Zoho: {formatZohoSyncStatus(a.zoho_sync_status)}
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-extrabold text-stone-900">
+                <div className="flex items-center gap-3 tabular-nums">
+                  <span className="font-bold text-stone-900">
                     {formatINR(a.total_inr)}
                   </span>
                   {canVoid && (

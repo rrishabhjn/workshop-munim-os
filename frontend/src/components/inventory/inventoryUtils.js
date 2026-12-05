@@ -14,8 +14,8 @@ export const UNIT_OPTIONS = [
 export const MOVEMENT_TYPE_LABELS = {
   stock_load: "Stock Load",
   direct_order_receipt: "Direct Order Receipt",
-  customer_attribution: "Pull → Order",
-  count_adjust: "± Count Adjust",
+  customer_attribution: "Issued to Order",
+  count_adjust: "Count Adjust",
   undo: "Reversal",
 };
 

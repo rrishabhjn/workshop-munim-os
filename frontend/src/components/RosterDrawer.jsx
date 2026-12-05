@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, Loader2, Pencil, UserPlus, X } from "lucide-react";
+import { Archive, Hammer, Loader2, Pencil, UserPlus, X } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { toast } from "../lib/toast";
 
@@ -114,12 +114,12 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
               Team &amp; Mistri Roster
             </h2>
             <p className="text-xs text-stone-500">
-              Office Operators log in; Mistris stay offline &amp; get WhatsApp Job Cards
+              Office staff log in; Mistris &amp; Karigars receive WhatsApp Job Cards
             </p>
           </div>
           <button
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-stone-100"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-stone-100"
           >
             <X className="w-5 h-5 text-stone-600" />
           </button>
@@ -128,7 +128,7 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
         <div className="p-4 overflow-y-auto flex-1 space-y-5">
           <form
             onSubmit={handleSubmit}
-            className="bg-stone-50 rounded-2xl border border-stone-200 p-3.5 space-y-3"
+            className="bg-stone-50 rounded-lg border border-stone-200 p-3.5 space-y-3"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-xs font-bold text-tfc-oxblood uppercase">
@@ -141,7 +141,7 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
                 <button
                   type="button"
                   onClick={resetForm}
-                  className="text-xs font-semibold text-stone-500 underline"
+                  className="min-h-0 py-1 text-xs font-semibold text-stone-500 underline"
                 >
                   Cancel Edit
                 </button>
@@ -156,7 +156,7 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Full Name (e.g. Ramesh Mistri, Rahul)"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
               required
             />
             <div className="grid grid-cols-2 gap-2">
@@ -168,16 +168,16 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
                     e.target.value === "operator" ? "estimator" : "mistri"
                   );
                 }}
-                className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 text-sm bg-white"
+                className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 text-sm bg-white"
               >
-                <option value="salaried_karigar">Shop/Site Mistri (Offline)</option>
-                <option value="contractor_mistri">Contractor Mistri (Offline)</option>
-                <option value="operator">Office Operator (Logs In)</option>
+                <option value="salaried_karigar">Shop / Site Mistri (Salaried)</option>
+                <option value="contractor_mistri">Contractor Mistri</option>
+                <option value="operator">Office Staff (App Login)</option>
               </select>
               <select
                 value={roleTag}
                 onChange={(e) => setRoleTag(e.target.value)}
-                className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 text-sm bg-white"
+                className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 text-sm bg-white"
               >
                 <option value="mistri">Mistri / Karigar</option>
                 <option value="estimator">Estimator</option>
@@ -190,32 +190,32 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="WhatsApp Phone (optional)"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
             />
             {personType === "operator" && (
               <input
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="Google Login Email (optional)"
-                className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
               />
             )}
             <input
               value={aliases}
               onChange={(e) => setAliases(e.target.value)}
               placeholder="Nicknames / Voice Aliases (comma-separated, e.g. Ramu)"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
             />
             <input
               value={payoutAliases}
               onChange={(e) => setPayoutAliases(e.target.value)}
-              placeholder="Bank Proxy Payee Name (e.g. Ruksar Bano)"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-tfc-blush-border bg-white text-sm"
+              placeholder="Bank Account Holder Name (if paid via family/other, e.g. Ruksar Bano)"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-tfc-blush-border bg-white text-sm"
             />
             <button
               type="submit"
               disabled={saving}
-              className="w-full min-h-[44px] rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-semibold text-sm shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5 transition"
+              className="w-full min-h-[44px] rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-semibold text-sm shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5 transition"
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>
@@ -223,35 +223,43 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
                   ? "Saving..."
                   : editingId
                   ? "Save Roster Changes"
-                  : "+ Add to Roster"}
+                  : "Add to Roster"}
               </span>
             </button>
           </form>
 
           <div className="space-y-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500 tabular-nums">
               Active Roster ({(people || []).length})
             </h3>
             {(people || []).map((p) => (
               <div
                 key={p.id}
-                className="p-3 rounded-xl border border-stone-200 flex items-center justify-between gap-2 text-sm"
+                className="p-3 rounded-lg border border-stone-200 flex items-center justify-between gap-2 text-sm"
               >
                 <div className="min-w-0">
                   <div className="font-semibold text-stone-900 truncate">
                     {p.full_name}
                   </div>
-                  <div className="text-xs text-stone-500">
-                    {p.person_type === "operator"
-                      ? "🟢 App Operator"
-                      : "🔨 Offline Mistri"}{" "}
-                    • {(p.role_tags || []).join(", ")}
-                    {p.phone ? ` • ${p.phone}` : ""}
-                    {p.aliases?.length ? ` • aka ${p.aliases.join(", ")}` : ""}
+                  <div className="text-xs text-stone-500 flex items-center gap-1.5 flex-wrap">
+                    {p.person_type === "operator" ? (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                        <span>Office Staff</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1">
+                        <Hammer className="w-3 h-3 shrink-0" />
+                        <span>Mistri / Karigar</span>
+                      </span>
+                    )}
+                    <span>• {(p.role_tags || []).join(", ")}</span>
+                    {p.phone && <span>• {p.phone}</span>}
+                    {p.aliases?.length > 0 && <span>• aka {p.aliases.join(", ")}</span>}
                   </div>
                   {p.payout_aliases?.length > 0 && (
                     <div className="text-[11px] text-tfc-terracotta">
-                      Bank Proxy: {p.payout_aliases.join(", ")}
+                      Paid via: {p.payout_aliases.join(", ")}
                     </div>
                   )}
                 </div>
@@ -268,7 +276,7 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
                   <button
                     type="button"
                     onClick={() => handleArchivePerson(p.id)}
-                    title="Soft-Archive"
+                    title="Archive"
                     className="min-h-[38px] min-w-[38px] rounded-lg border border-rose-200 bg-rose-50 flex items-center justify-center hover:bg-rose-100"
                   >
                     <Archive className="w-3.5 h-3.5 text-rose-700" />

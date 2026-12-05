@@ -1,5 +1,6 @@
 import { IndianRupee, Loader2, Search, Undo2 } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
+import { formatZohoSyncStatus } from "../../lib/labels";
 import { MOVEMENT_TYPE_LABELS, fmtQty } from "./inventoryUtils";
 
 export default function StockLedgerTab({
@@ -28,13 +29,13 @@ export default function StockLedgerTab({
             value={ledgerSearch}
             onChange={(e) => setLedgerSearch(e.target.value)}
             placeholder="Search movement, customer, vendor or bill no..."
-            className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-stone-200 bg-white text-xs"
+            className="w-full min-h-[44px] pl-9 pr-3 rounded-lg border border-stone-200 bg-white text-xs"
           />
         </div>
         <button
           type="button"
           onClick={() => setOpeningPendingOnly((v) => !v)}
-          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold ${
+          className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-bold tabular-nums ${
             openingPendingOnly
               ? "bg-tfc-terracotta text-tfc-linen border-tfc-terracotta"
               : "bg-white text-stone-700 border-stone-200"
@@ -45,7 +46,7 @@ export default function StockLedgerTab({
         <button
           type="button"
           onClick={() => setRatePendingOnly((v) => !v)}
-          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold ${
+          className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-bold tabular-nums ${
             ratePendingOnly
               ? "bg-rose-700 text-white border-rose-700"
               : "bg-white text-stone-700 border-stone-200"
@@ -56,11 +57,11 @@ export default function StockLedgerTab({
       </div>
 
       {filteredMovements.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center text-xs text-stone-500">
+        <div className="bg-white rounded-lg border border-stone-200 p-8 text-center text-xs text-stone-500">
           No stock movements recorded yet.
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-stone-200 overflow-x-auto shadow-xs">
+        <div className="bg-white rounded-lg border border-stone-200 overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-stone-200 bg-stone-50 text-stone-600">
@@ -83,7 +84,7 @@ export default function StockLedgerTab({
                     key={mv.id}
                     className={mv.is_undone ? "opacity-50 line-through bg-stone-50" : "hover:bg-stone-50/70"}
                   >
-                    <td className="px-3 py-2.5 whitespace-nowrap text-stone-500">
+                    <td className="px-3 py-2.5 whitespace-nowrap text-stone-500 tabular-nums">
                       {formatDate(mv.created_at)}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap font-semibold">
@@ -96,14 +97,14 @@ export default function StockLedgerTab({
                       {mv.category_label}
                     </td>
                     <td
-                      className={`px-3 py-2.5 whitespace-nowrap font-extrabold ${
+                      className={`px-3 py-2.5 whitespace-nowrap font-bold tabular-nums ${
                         Number(mv.qty_delta) >= 0 ? "text-emerald-700" : "text-tfc-terracotta"
                       }`}
                     >
                       {Number(mv.qty_delta) >= 0 ? "+" : ""}
                       {fmtQty(mv.qty_delta)} {mv.unit}
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
+                    <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
                       {mv.total_inr != null ? (
                         <span className="font-bold text-stone-900">
                           {formatINR(mv.total_inr)}
@@ -117,7 +118,7 @@ export default function StockLedgerTab({
                         <button
                           type="button"
                           onClick={() => mv.project_id && onOpenOrder?.(mv.project_id)}
-                          className="font-semibold text-tfc-oxblood hover:underline mr-1"
+                          className="min-h-0 font-semibold text-tfc-oxblood hover:underline mr-1"
                         >
                           #{mv.project_code} {mv.customer_name}
                         </button>
@@ -144,11 +145,7 @@ export default function StockLedgerTab({
                             : "bg-stone-100 text-stone-600"
                         }`}
                       >
-                        {isRp
-                          ? "Rate Pending"
-                          : mv.zoho_sync_status === "opening_pending"
-                          ? "Opening Pending"
-                          : mv.zoho_sync_status}
+                        {formatZohoSyncStatus(mv.zoho_sync_status)}
                       </span>
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap text-right">

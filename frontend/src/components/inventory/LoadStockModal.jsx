@@ -1,4 +1,4 @@
-import { Loader2, X } from "lucide-react";
+import { BookOpen, Clock, FileText, Loader2, Package, User, Wallet, Warehouse, X } from "lucide-react";
 import { UNIT_OPTIONS, emptyLoadLine, fmtQty } from "./inventoryUtils";
 
 export default function LoadStockModal({
@@ -21,16 +21,16 @@ export default function LoadStockModal({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-2 sm:p-4">
       <form
         onSubmit={onSubmit}
-        className="bg-white w-full max-w-2xl rounded-2xl border border-stone-200 shadow-2xl max-h-[90vh] flex flex-col overflow-hidden"
+        className="bg-white w-full max-w-2xl rounded-xl border border-stone-200 shadow-2xl max-h-[90vh] flex flex-col overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
-          <h3 className="font-extrabold text-sm text-stone-900">
+          <h3 className="font-bold text-sm text-stone-900">
             Load Stock / Gate-In Delivery
           </h3>
           <button
             type="button"
             onClick={() => setLoadModal(null)}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-stone-100"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-stone-100"
           >
             <X className="w-4 h-4" />
           </button>
@@ -38,7 +38,7 @@ export default function LoadStockModal({
 
         <div className="p-4 overflow-y-auto space-y-3 text-xs">
           {modalErr && (
-            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
               {modalErr}
             </div>
           )}
@@ -46,48 +46,52 @@ export default function LoadStockModal({
           {/* Settlement Mode Tabs */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
             {[
-              { id: "paid_now", label: "💳 Paid Now" },
-              { id: "vendor_udhaar", label: "📝 Vendor Udhaar" },
-              { id: "opening_balance", label: "🏗️ Opening (Stage Only)" },
-              { id: "manual", label: "📘 Manual (Zoho)" },
-              { id: "rate_pending", label: "⏳ Rate Pending" },
-            ].map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() =>
-                  setLoadModal((prev) => ({
-                    ...prev,
-                    settlement_mode: m.id,
-                    lines:
-                      m.id === "opening_balance"
-                        ? prev.lines.map((ln) => ({
-                            ...ln,
-                            destination: "stock",
-                            project_id: "",
-                            item_id: "",
-                            matched_item_material_id: "",
-                          }))
-                        : prev.lines,
-                  }))
-                }
-                className={`min-h-[42px] px-2 rounded-xl border font-bold ${
-                  loadModal.settlement_mode === m.id
-                    ? m.id === "opening_balance"
-                      ? "bg-tfc-terracotta text-tfc-linen border-tfc-terracotta"
-                      : "bg-tfc-oxblood text-tfc-linen border-tfc-oxblood"
-                    : "bg-stone-50 text-stone-700 border-stone-200"
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
+              { id: "paid_now", label: "Paid Now", icon: Wallet },
+              { id: "vendor_udhaar", label: "Vendor Udhaar", icon: FileText },
+              { id: "opening_balance", label: "Opening Stock", icon: Warehouse },
+              { id: "manual", label: "Manual (Zoho)", icon: BookOpen },
+              { id: "rate_pending", label: "Rate Pending", icon: Clock },
+            ].map((m) => {
+              const Icon = m.icon;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() =>
+                    setLoadModal((prev) => ({
+                      ...prev,
+                      settlement_mode: m.id,
+                      lines:
+                        m.id === "opening_balance"
+                          ? prev.lines.map((ln) => ({
+                              ...ln,
+                              destination: "stock",
+                              project_id: "",
+                              item_id: "",
+                              matched_item_material_id: "",
+                            }))
+                          : prev.lines,
+                    }))
+                  }
+                  className={`min-h-[42px] px-2 rounded-lg border font-bold flex items-center justify-center gap-1.5 ${
+                    loadModal.settlement_mode === m.id
+                      ? m.id === "opening_balance"
+                        ? "bg-tfc-terracotta text-tfc-linen border-tfc-terracotta"
+                        : "bg-tfc-oxblood text-tfc-linen border-tfc-oxblood"
+                      : "bg-stone-50 text-stone-700 border-stone-200"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{m.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           {loadModal.settlement_mode === "opening_balance" && (
-            <div className="p-2.5 rounded-xl bg-tfc-blush border border-tfc-blush-border text-tfc-espresso font-semibold space-y-2">
+            <div className="p-2.5 rounded-lg bg-tfc-blush border border-tfc-blush-border text-tfc-espresso font-semibold space-y-2">
               <div>
-                Saves to Supabase Opening Pending only — zero Zoho/vendor/bank entries.
+                Saves as draft opening stock only — does not create any Zoho bill or payment entry yet.
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
@@ -96,7 +100,7 @@ export default function LoadStockModal({
                     setLoadModal((prev) => ({ ...prev, invoice_no: e.target.value }))
                   }
                   placeholder="Bill / Invoice No. (optional, duplicate checked)"
-                  className="min-h-[40px] px-2.5 rounded-xl border border-tfc-blush-border bg-white font-normal"
+                  className="min-h-[40px] px-2.5 rounded-lg border border-tfc-blush-border bg-white font-normal"
                 />
                 <input
                   type="date"
@@ -104,7 +108,7 @@ export default function LoadStockModal({
                   onChange={(e) =>
                     setLoadModal((prev) => ({ ...prev, txn_date: e.target.value }))
                   }
-                  className="min-h-[40px] px-2.5 rounded-xl border border-tfc-blush-border bg-white font-normal"
+                  className="min-h-[40px] px-2.5 rounded-lg border border-tfc-blush-border bg-white font-normal"
                 />
               </div>
               <label className="inline-flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
@@ -134,7 +138,7 @@ export default function LoadStockModal({
                     payment_account_id: e.target.value,
                   }))
                 }
-                className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white font-semibold"
+                className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold"
               >
                 <option value="">Select Payment Account...</option>
                 {accounts.map((a) => (
@@ -154,7 +158,7 @@ export default function LoadStockModal({
                   onChange={(e) =>
                     setLoadModal((prev) => ({ ...prev, vendor_id: e.target.value }))
                   }
-                  className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white font-semibold"
+                  className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold"
                 >
                   <option value="">
                     {loadModal.settlement_mode === "vendor_udhaar"
@@ -177,7 +181,7 @@ export default function LoadStockModal({
                       }))
                     }
                     placeholder="Or type supplier name"
-                    className="min-h-[44px] px-2.5 rounded-xl border border-stone-300"
+                    className="min-h-[44px] px-2.5 rounded-lg border border-stone-300"
                   />
                 )}
                 <input
@@ -186,7 +190,7 @@ export default function LoadStockModal({
                     setLoadModal((prev) => ({ ...prev, invoice_no: e.target.value }))
                   }
                   placeholder="Bill / Challan No."
-                  className="min-h-[44px] px-2.5 rounded-xl border border-stone-300"
+                  className="min-h-[44px] px-2.5 rounded-lg border border-stone-300"
                 />
               </>
             )}
@@ -200,20 +204,21 @@ export default function LoadStockModal({
               return (
                 <div
                   key={ln.key}
-                  className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 space-y-2"
+                  className="rounded-lg border border-stone-200 bg-stone-50/70 p-3 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => updateLoadLine(idx, { destination: "stock" })}
-                        className={`min-h-[38px] px-3 rounded-lg font-bold ${
+                        className={`min-h-[38px] px-3 rounded-lg font-bold inline-flex items-center gap-1.5 ${
                           ln.destination === "stock"
                             ? "bg-stone-900 text-white"
                             : "bg-white border border-stone-200 text-stone-700"
                         }`}
                       >
-                        🏪 Workshop Stock
+                        <Package className="w-3.5 h-3.5 shrink-0" />
+                        <span>Workshop Stock</span>
                       </button>
                       {loadModal.settlement_mode !== "opening_balance" && (
                         <button
@@ -224,13 +229,14 @@ export default function LoadStockModal({
                               project_id: ln.project_id || activeOrders[0]?.id || "",
                             })
                           }
-                          className={`min-h-[38px] px-3 rounded-lg font-bold ${
+                          className={`min-h-[38px] px-3 rounded-lg font-bold inline-flex items-center gap-1.5 ${
                             ln.destination === "order"
                               ? "bg-tfc-oxblood text-tfc-linen"
                               : "bg-white border border-stone-200 text-stone-700"
                           }`}
                         >
-                          👤 Customer Order
+                          <User className="w-3.5 h-3.5 shrink-0" />
+                          <span>Customer Order</span>
                         </button>
                       )}
                     </div>
@@ -272,7 +278,7 @@ export default function LoadStockModal({
                             });
                           }
                         }}
-                        className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white font-semibold"
+                        className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold"
                       >
                         <option value="">Select Stock SKU or create new...</option>
                         {items.map((it) => (
@@ -280,7 +286,7 @@ export default function LoadStockModal({
                             {it.name} ({fmtQty(it.on_hand_qty)} {it.unit})
                           </option>
                         ))}
-                        <option value="__new__">➕ Create New Stock SKU inline</option>
+                        <option value="__new__">Create new stock SKU</option>
                       </select>
 
                       {(ln.is_new_sku || !ln.inventory_item_id) && (
@@ -293,7 +299,7 @@ export default function LoadStockModal({
                             })
                           }
                           placeholder="New SKU Name (e.g. 18mm Century Ply)"
-                          className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white"
+                          className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
                         />
                       )}
                     </div>
@@ -309,7 +315,7 @@ export default function LoadStockModal({
                             fulfill_manual: false,
                           })
                         }
-                        className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white font-semibold"
+                        className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold"
                       >
                         <option value="">Select Customer Order...</option>
                         {activeOrders.map((o) => (
@@ -328,7 +334,7 @@ export default function LoadStockModal({
                           })
                         }
                         placeholder="Received Material (e.g. Walnut Charcoal Louver)"
-                        className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white"
+                        className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
                       />
 
                       <select
@@ -342,10 +348,10 @@ export default function LoadStockModal({
                             ...(matchOl ? { item_id: matchOl.item_id || "" } : {}),
                           });
                         }}
-                        className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white"
+                        className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
                       >
                         <option value="">
-                          ➕ New / Unlisted Material (Auto-add In Shop)
+                          New / unlisted material (mark In Shop)
                         </option>
                         {orderOpenMats.map((ol) => (
                           <option key={ol.material_id} value={ol.material_id}>
@@ -359,7 +365,7 @@ export default function LoadStockModal({
                         <select
                           value={ln.item_id}
                           onChange={(e) => updateLoadLine(idx, { item_id: e.target.value })}
-                          className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white"
+                          className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
                         >
                           <option value="">Order-Wide (no specific item)</option>
                           {(selectedOrder?.items || []).map((oi) => (
@@ -380,12 +386,12 @@ export default function LoadStockModal({
                       value={ln.quantity}
                       onChange={(e) => updateLoadLine(idx, { quantity: e.target.value })}
                       placeholder="Qty"
-                      className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white font-bold"
+                      className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-bold tabular-nums"
                     />
                     <select
                       value={ln.unit}
                       onChange={(e) => updateLoadLine(idx, { unit: e.target.value })}
-                      className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white"
+                      className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
                     >
                       {UNIT_OPTIONS.map((u) => (
                         <option key={u} value={u}>
@@ -396,7 +402,7 @@ export default function LoadStockModal({
                     <select
                       value={ln.category}
                       onChange={(e) => updateLoadLine(idx, { category: e.target.value })}
-                      className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white"
+                      className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
                     >
                       {categories.map((c) => (
                         <option key={c.code} value={c.code}>
@@ -415,10 +421,10 @@ export default function LoadStockModal({
                           updateLoadLine(idx, { unit_rate_inr: e.target.value })
                         }
                         placeholder="Rate ₹ / unit"
-                        className="min-h-[44px] px-2.5 rounded-xl border border-stone-300 bg-white font-bold"
+                        className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-bold tabular-nums"
                       />
                     ) : (
-                      <div className="min-h-[44px] px-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center text-[11px] font-semibold text-amber-900">
+                      <div className="min-h-[44px] px-2.5 rounded-lg bg-amber-50 border border-amber-200 flex items-center text-[11px] font-semibold text-amber-900">
                         Rate Pending
                       </div>
                     )}
@@ -434,9 +440,9 @@ export default function LoadStockModal({
                   lines: [...prev.lines, emptyLoadLine("stock")],
                 }))
               }
-              className="min-h-[40px] px-3 rounded-xl border border-dashed border-stone-300 text-stone-700 font-bold w-full"
+              className="min-h-[40px] px-3 rounded-lg border border-dashed border-stone-300 text-stone-700 font-bold w-full"
             >
-              + Add Another Line (Mix Stock &amp; Customer Items)
+              Add Another Line (Mix Stock &amp; Customer Items)
             </button>
           </div>
 
@@ -446,7 +452,7 @@ export default function LoadStockModal({
               setLoadModal((prev) => ({ ...prev, notes: e.target.value }))
             }
             placeholder="Notes (optional)"
-            className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300"
+            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300"
           />
         </div>
 
@@ -454,14 +460,14 @@ export default function LoadStockModal({
           <button
             type="button"
             onClick={() => setLoadModal(null)}
-            className="min-h-[44px] px-4 rounded-xl border border-stone-300 bg-white text-xs font-semibold"
+            className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white text-xs font-semibold"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={busyKey === "submit-load"}
-            className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
+            className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
           >
             {busyKey === "submit-load" && (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
