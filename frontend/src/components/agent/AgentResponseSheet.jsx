@@ -30,7 +30,7 @@ export default function AgentResponseSheet({
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => onTriggerUndoEvents(undoToast.eventIds)}
-              className="min-h-[36px] px-3 rounded-xl bg-amber-400 text-stone-950 font-bold flex items-center gap-1"
+              className="min-h-[36px] px-3 rounded-xl bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold flex items-center gap-1 transition"
             >
               <Undo2 className="w-3.5 h-3.5" />
               <span>Undo</span>
@@ -44,8 +44,8 @@ export default function AgentResponseSheet({
 
       {/* Optimistic Progress Pill While AI Turn Runs */}
       {pendingStatus && (
-        <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-3.5 py-2.5 shadow-md flex items-center gap-2.5 text-xs font-semibold">
-          <Loader2 className="w-4 h-4 animate-spin text-amber-800 shrink-0" />
+        <div className="bg-tfc-blush border border-tfc-blush-border text-tfc-espresso rounded-2xl px-3.5 py-2.5 shadow-md flex items-center gap-2.5 text-xs font-semibold">
+          <Loader2 className="w-4 h-4 animate-spin text-tfc-oxblood shrink-0" />
           <span className="truncate">{pendingStatus}</span>
         </div>
       )}
@@ -55,7 +55,7 @@ export default function AgentResponseSheet({
         <div className="bg-stone-900 text-white rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-2.5 text-xs">
           <div className="min-w-0 flex-1 space-y-0.5">
             {aiToast.heardTranscript && (
-              <div className="text-amber-300 italic truncate">
+              <div className="text-tfc-linen/80 italic truncate">
                 🎙️ &ldquo;{aiToast.heardTranscript}&rdquo;
               </div>
             )}
@@ -71,7 +71,7 @@ export default function AgentResponseSheet({
                   dismissAiToast();
                   onViewOrder(pid);
                 }}
-                className="min-h-[36px] px-2.5 rounded-xl text-amber-300 hover:bg-stone-800 font-bold flex items-center gap-1 underline"
+                className="min-h-[36px] px-2.5 rounded-xl text-tfc-linen hover:bg-tfc-oxblood font-bold flex items-center gap-1 underline"
               >
                 <span>View Order</span>
                 <ExternalLink className="w-3 h-3" />
@@ -82,7 +82,7 @@ export default function AgentResponseSheet({
                 onClick={() =>
                   handleGoalAction(aiToast.goalId, "undo", null, null)
                 }
-                className="min-h-[36px] px-3 rounded-xl bg-amber-400 text-stone-950 font-bold flex items-center gap-1"
+                className="min-h-[36px] px-3 rounded-xl bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold flex items-center gap-1 transition"
               >
                 <Undo2 className="w-3.5 h-3.5" />
                 <span>Undo</span>
@@ -118,7 +118,7 @@ export default function AgentResponseSheet({
       {showSheet && (
         <div
           ref={sheetScrollRef}
-          className="bg-white rounded-2xl border-2 border-amber-300 p-3.5 shadow-xl space-y-2.5 max-h-80 overflow-y-auto"
+          className="bg-white rounded-2xl border-2 border-tfc-blush-border p-3.5 shadow-xl space-y-2.5 max-h-80 overflow-y-auto"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
@@ -149,10 +149,10 @@ export default function AgentResponseSheet({
               {recentThread.map((item) => (
                 <div key={item.id} className="space-y-1">
                   <div className="flex justify-end">
-                    <div className="bg-amber-900 text-white rounded-xl rounded-br-sm px-3 py-1.5 text-xs max-w-[85%] space-y-0.5">
+                    <div className="bg-tfc-oxblood text-tfc-linen rounded-xl rounded-br-sm px-3 py-1.5 text-xs max-w-[85%] space-y-0.5">
                       <div>{item.userText}</div>
                       {item.heardTranscript && (
-                        <div className="text-amber-200 italic text-[11px]">
+                        <div className="text-tfc-linen/80 italic text-[11px]">
                           🎙️ &ldquo;{item.heardTranscript}&rdquo;
                         </div>
                       )}

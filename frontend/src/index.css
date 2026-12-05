@@ -2,6 +2,34 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The Furniture Company — Official Brand Design Tokens */
+:root {
+  --tfc-oxblood: #4F171A;
+  --tfc-oxblood-rgb: 79, 23, 26;
+  --tfc-linen: #F6F1EA;
+  --tfc-linen-rgb: 246, 241, 234;
+  --tfc-terracotta: #7A2B24;
+  --tfc-espresso: #3E1518;
+  --tfc-travertine: #EFE9E0;
+  --tfc-sand: #E5DDD2;
+  --tfc-blush: #F9EFEF;
+  --tfc-blush-border: #DEC4C5;
+  --tfc-black: #000000;
+  --tfc-white: #FFFFFF;
+
+  --tfc-bg-dark: var(--tfc-oxblood);
+  --tfc-fg-dark: var(--tfc-linen);
+  --tfc-bg-light: var(--tfc-linen);
+  --tfc-fg-light: var(--tfc-oxblood);
+
+  --tfc-font-display: "TeX Gyre Heros", "Neue Haas Grotesk Display Pro", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --tfc-font-ui: "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
+
+  --tfc-logo-aspect: 1.826;
+  --tfc-logo-min-width-px: 96px;
+  --tfc-logo-min-width-mm: 25mm;
+}
+
 @layer base {
   button,
   [role="button"],

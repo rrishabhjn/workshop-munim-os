@@ -47,7 +47,7 @@ export default function MasterDirectoryTab({
               onClick={() => setAddMode("vendor")}
               className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1 ${
                 addMode === "vendor"
-                  ? "bg-amber-900 text-white"
+                  ? "bg-tfc-oxblood text-tfc-linen"
                   : "bg-stone-100 text-stone-700"
               }`}
             >
@@ -59,7 +59,7 @@ export default function MasterDirectoryTab({
               onClick={() => setAddMode("customer")}
               className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1 ${
                 addMode === "customer"
-                  ? "bg-amber-900 text-white"
+                  ? "bg-tfc-oxblood text-tfc-linen"
                   : "bg-stone-100 text-stone-700"
               }`}
             >
@@ -93,7 +93,7 @@ export default function MasterDirectoryTab({
               <button
                 type="submit"
                 disabled={busyAddVendor}
-                className="min-h-[44px] px-4 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60 transition"
               >
                 {busyAddVendor && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{busyAddVendor ? "Saving..." : "+ Save Vendor"}</span>
@@ -147,7 +147,7 @@ export default function MasterDirectoryTab({
             <button
               type="submit"
               disabled={busyAddCustomer}
-              className="min-h-[44px] px-4 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+              className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60 transition"
             >
               {busyAddCustomer && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{busyAddCustomer ? "Saving..." : "+ Save Customer"}</span>
@@ -179,7 +179,7 @@ export default function MasterDirectoryTab({
                 key={c.id}
                 type="button"
                 onClick={() => openEditModal("customer", c)}
-                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-amber-50/70 border border-transparent hover:border-amber-200 transition flex items-start justify-between gap-2"
+                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
               >
                 <div>
                   <b>{c.full_name}</b>{" "}
@@ -206,7 +206,7 @@ export default function MasterDirectoryTab({
                 key={v.id}
                 type="button"
                 onClick={() => openEditModal("vendor", v)}
-                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-amber-50/70 border border-transparent hover:border-amber-200 transition flex items-start justify-between gap-2"
+                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
               >
                 <div>
                   <b>{v.canonical_name}</b>{" "}
@@ -233,7 +233,7 @@ export default function MasterDirectoryTab({
                 key={p.id}
                 type="button"
                 onClick={() => openEditModal("person", p)}
-                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-amber-50/70 border border-transparent hover:border-amber-200 transition flex items-start justify-between gap-2"
+                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
               >
                 <div>
                   <b>{p.full_name}</b>
@@ -249,14 +249,14 @@ export default function MasterDirectoryTab({
                       <span className="px-1.5 py-0.5 rounded bg-stone-200 text-stone-700">Prod</span>
                     )}
                     {p.can_login_munim && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">Munim</span>
+                      <span className="px-1.5 py-0.5 rounded bg-tfc-blush text-tfc-oxblood">Munim</span>
                     )}
                     {p.can_login_attendance && (
                       <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900">Attend</span>
                     )}
                   </div>
                   {p.payout_aliases?.length > 0 && (
-                    <div className="text-[11px] text-amber-800">
+                    <div className="text-[11px] text-tfc-terracotta">
                       Bank Alias: {p.payout_aliases.join(", ")}
                     </div>
                   )}

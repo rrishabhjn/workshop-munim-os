@@ -50,7 +50,7 @@ export default function WorkshopStockTab({
           onClick={() => setLowStockOnly((v) => !v)}
           className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold ${
             lowStockOnly
-              ? "bg-amber-900 text-white border-amber-900"
+              ? "bg-tfc-oxblood text-tfc-linen border-tfc-oxblood"
               : "bg-white text-stone-700 border-stone-200"
           }`}
         >
@@ -76,7 +76,7 @@ export default function WorkshopStockTab({
               <button
                 type="button"
                 onClick={() => openLoadStockModal(null)}
-                className="min-h-[44px] px-4 rounded-xl bg-amber-900 text-white text-xs font-bold"
+                className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold transition"
               >
                 + Load First Delivery
               </button>

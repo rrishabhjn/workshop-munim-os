@@ -74,8 +74,8 @@ export default function LoadStockModal({
                 className={`min-h-[42px] px-2 rounded-xl border font-bold ${
                   loadModal.settlement_mode === m.id
                     ? m.id === "opening_balance"
-                      ? "bg-indigo-800 text-white border-indigo-800"
-                      : "bg-amber-900 text-white border-amber-900"
+                      ? "bg-tfc-terracotta text-tfc-linen border-tfc-terracotta"
+                      : "bg-tfc-oxblood text-tfc-linen border-tfc-oxblood"
                     : "bg-stone-50 text-stone-700 border-stone-200"
                 }`}
               >
@@ -85,7 +85,7 @@ export default function LoadStockModal({
           </div>
 
           {loadModal.settlement_mode === "opening_balance" && (
-            <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 font-semibold space-y-2">
+            <div className="p-2.5 rounded-xl bg-tfc-blush border border-tfc-blush-border text-tfc-espresso font-semibold space-y-2">
               <div>
                 Saves to Supabase Opening Pending only — zero Zoho/vendor/bank entries.
               </div>
@@ -96,7 +96,7 @@ export default function LoadStockModal({
                     setLoadModal((prev) => ({ ...prev, invoice_no: e.target.value }))
                   }
                   placeholder="Bill / Invoice No. (optional, duplicate checked)"
-                  className="min-h-[40px] px-2.5 rounded-xl border border-indigo-200 bg-white font-normal"
+                  className="min-h-[40px] px-2.5 rounded-xl border border-tfc-blush-border bg-white font-normal"
                 />
                 <input
                   type="date"
@@ -104,7 +104,7 @@ export default function LoadStockModal({
                   onChange={(e) =>
                     setLoadModal((prev) => ({ ...prev, txn_date: e.target.value }))
                   }
-                  className="min-h-[40px] px-2.5 rounded-xl border border-indigo-200 bg-white font-normal"
+                  className="min-h-[40px] px-2.5 rounded-xl border border-tfc-blush-border bg-white font-normal"
                 />
               </div>
               <label className="inline-flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
@@ -226,7 +226,7 @@ export default function LoadStockModal({
                           }
                           className={`min-h-[38px] px-3 rounded-lg font-bold ${
                             ln.destination === "order"
-                              ? "bg-amber-900 text-white"
+                              ? "bg-tfc-oxblood text-tfc-linen"
                               : "bg-white border border-stone-200 text-stone-700"
                           }`}
                         >
@@ -461,7 +461,7 @@ export default function LoadStockModal({
           <button
             type="submit"
             disabled={busyKey === "submit-load"}
-            className="min-h-[44px] px-5 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+            className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
           >
             {busyKey === "submit-load" && (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

@@ -667,7 +667,7 @@ export default function AgentCommandBar({
                 title="Attach bill PDF or photo"
                 className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center ${
                   attachedFile
-                    ? "bg-amber-100 text-amber-900"
+                    ? "bg-tfc-blush text-tfc-oxblood"
                     : "text-stone-500 hover:bg-stone-100"
                 }`}
               >
@@ -679,7 +679,7 @@ export default function AgentCommandBar({
                 onClick={startVoiceRecording}
                 disabled={sending}
                 title="Record voice note (Hinglish)"
-                className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-stone-600 hover:bg-amber-50 hover:text-amber-900 disabled:opacity-40"
+                className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-stone-600 hover:bg-tfc-blush hover:text-tfc-oxblood disabled:opacity-40 transition"
               >
                 <Mic className="w-5 h-5" />
               </button>
@@ -700,7 +700,7 @@ export default function AgentCommandBar({
               <button
                 type="submit"
                 disabled={sending || (!inputText.trim() && !attachedFile)}
-                className="min-h-[44px] px-4 rounded-xl bg-amber-900 text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-40"
+                className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold text-xs flex items-center gap-1.5 disabled:opacity-40 transition"
               >
                 <Send className="w-4 h-4" />
                 <span className="hidden sm:inline">

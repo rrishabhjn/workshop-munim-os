@@ -12,8 +12,8 @@ export default function OwnerPulseTab({
     <div className="space-y-5">
       {/* Cash Galla + Supervisor Floats */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="bg-white rounded-2xl border border-amber-200 p-4 space-y-2 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase text-amber-900">
+        <div className="bg-white rounded-2xl border border-tfc-blush-border p-4 space-y-2 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase text-tfc-oxblood">
             <Wallet className="w-4 h-4" />
             <span>Shop Cash Galla</span>
           </div>
@@ -22,10 +22,10 @@ export default function OwnerPulseTab({
               key={c.id}
               type="button"
               onClick={() => openLedgerForAccount(c.display_name)}
-              className="w-full min-h-[44px] text-left flex items-baseline justify-between rounded-xl px-2 py-1 hover:bg-amber-50/70 transition cursor-pointer"
+              className="w-full min-h-[44px] text-left flex items-baseline justify-between rounded-xl px-2 py-1 hover:bg-tfc-blush/70 transition cursor-pointer"
               title={`View ${c.display_name} passbook`}
             >
-              <span className="text-sm font-semibold text-stone-700 underline decoration-amber-200 underline-offset-4">
+              <span className="text-sm font-semibold text-stone-700 underline decoration-tfc-blush-border underline-offset-4">
                 {c.display_name}
               </span>
               <span className="text-2xl font-extrabold text-stone-900">
@@ -45,7 +45,7 @@ export default function OwnerPulseTab({
                 key={f.id}
                 type="button"
                 onClick={() => openLedgerForAccount(f.display_name)}
-                className="w-full min-h-[48px] text-left p-2.5 rounded-xl bg-stone-50 border border-stone-200 hover:border-amber-300 hover:bg-amber-50/60 transition cursor-pointer"
+                className="w-full min-h-[48px] text-left p-2.5 rounded-xl bg-stone-50 border border-stone-200 hover:border-tfc-oxblood/40 hover:bg-tfc-blush/50 transition cursor-pointer"
               >
                 <div className="text-xs text-stone-600 truncate">
                   {f.display_name}
@@ -71,7 +71,7 @@ export default function OwnerPulseTab({
               key={b.id}
               type="button"
               onClick={() => openLedgerForAccount(b.display_name)}
-              className="w-full min-h-[52px] text-left p-3 rounded-xl bg-stone-50 border border-stone-200 hover:border-amber-300 hover:bg-amber-50/60 transition cursor-pointer"
+              className="w-full min-h-[52px] text-left p-3 rounded-xl bg-stone-50 border border-stone-200 hover:border-tfc-oxblood/40 hover:bg-tfc-blush/50 transition cursor-pointer"
             >
               <div className="text-xs font-medium text-stone-600 truncate">
                 {b.display_name}
@@ -101,7 +101,7 @@ export default function OwnerPulseTab({
                 className="p-3 rounded-xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
               >
                 <div>
-                  <span className="font-mono font-bold text-amber-900">
+                  <span className="font-mono font-bold text-tfc-oxblood">
                     #{r.project_code}
                   </span>{" "}
                   <b className="text-sm text-stone-900">{r.customer_name}</b>
@@ -112,7 +112,7 @@ export default function OwnerPulseTab({
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="font-bold text-amber-950">
+                  <div className="font-bold text-tfc-oxblood">
                     Balance Due: {formatINR(r.balance_pending)}
                   </div>
                   <div className="text-stone-500">

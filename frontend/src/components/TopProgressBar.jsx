@@ -30,9 +30,9 @@ export default function TopProgressBar() {
   return (
     <div
       aria-hidden="true"
-      className="fixed top-0 inset-x-0 h-[3px] z-[90] pointer-events-none overflow-hidden bg-amber-100/80"
+      className="fixed top-0 inset-x-0 h-[3px] z-[90] pointer-events-none overflow-hidden bg-tfc-espresso/70"
     >
-      <div className="h-full w-2/5 bg-amber-700 animate-progress-slide rounded-full" />
+      <div className="h-full w-2/5 bg-tfc-linen animate-progress-slide rounded-full" />
     </div>
   );
 }

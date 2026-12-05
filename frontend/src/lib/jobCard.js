@@ -1,4 +1,22 @@
+import tfcV10cIvoryUrl from "../assets/brand/tfc-v10c-ivory.svg";
 import { formatDate } from "./format";
+
+function loadLogoImage(src) {
+  if (typeof Image === "undefined" || !src) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => resolve(null), 1500);
+    img.onload = () => {
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = src;
+  });
+}
 
 /**
  * Generate a clean, price-free vertical PNG Karigar Job Card and share via Web Share API
@@ -30,32 +48,50 @@ export async function shareKarigarJobCard({
   canvas.height = height;
   const ctx = canvas.getContext("2d");
 
-  ctx.fillStyle = "#fafaf9";
+  const logoImg = await loadLogoImage(tfcV10cIvoryUrl);
+
+  // Warm Linen Cream background
+  ctx.fillStyle = "#F6F1EA";
   ctx.fillRect(0, 0, width, height);
 
-  ctx.fillStyle = "#78350f";
-  ctx.fillRect(0, 0, width, 165);
+  // Deep Oxblood header band + Terracotta accent rule
+  ctx.fillStyle = "#4F171A";
+  ctx.fillRect(0, 0, width, 168);
+  ctx.fillStyle = "#7A2B24";
+  ctx.fillRect(0, 168, width, 4);
 
-  ctx.fillStyle = "#fef3c7";
-  ctx.font = "bold 24px sans-serif";
+  if (logoImg) {
+    ctx.drawImage(logoImg, width - padding - 148, 44, 148, 81);
+  }
+
+  const headerMaxWidth = width - padding * 2 - 176;
+
+  ctx.fillStyle = "#EFE9E0";
+  ctx.font = "bold 22px Inter, Helvetica Neue, Arial, sans-serif";
   ctx.fillText(
     `KARIGAR JOB CARD  •  #${projectCode}${customerArea ? ` (${customerArea})` : ""}`,
     padding,
-    56
+    62,
+    headerMaxWidth
   );
 
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 42px sans-serif";
-  ctx.fillText(item.item_name || "Furniture Piece", padding, 118);
+  ctx.fillStyle = "#F6F1EA";
+  ctx.font = "bold 40px Inter, Helvetica Neue, Arial, sans-serif";
+  ctx.fillText(
+    item.item_name || "Furniture Piece",
+    padding,
+    122,
+    headerMaxWidth
+  );
 
-  let y = 225;
+  let y = 228;
   const drawField = (label, value) => {
-    ctx.fillStyle = "#78716c";
-    ctx.font = "bold 20px sans-serif";
+    ctx.fillStyle = "#7A2B24";
+    ctx.font = "bold 19px Inter, Helvetica Neue, Arial, sans-serif";
     ctx.fillText(label.toUpperCase(), padding, y);
-    ctx.fillStyle = "#1c1917";
-    ctx.font = "28px sans-serif";
-    ctx.fillText(value || "—", padding, y + 36);
+    ctx.fillStyle = "#3E1518";
+    ctx.font = "28px Inter, Helvetica Neue, Arial, sans-serif";
+    ctx.fillText(value || "—", padding, y + 36, width - padding * 2);
     y += 96;
   };
 
@@ -70,27 +106,35 @@ export async function shareKarigarJobCard({
 
   if (matLines.length > 0) {
     y += 8;
-    ctx.fillStyle = "#78716c";
-    ctx.font = "bold 20px sans-serif";
+    ctx.fillStyle = "#7A2B24";
+    ctx.font = "bold 19px Inter, Helvetica Neue, Arial, sans-serif";
     ctx.fillText("RAW MATERIALS", padding, y);
     y += 38;
-    ctx.fillStyle = "#1c1917";
-    ctx.font = "24px sans-serif";
+    ctx.fillStyle = "#3E1518";
+    ctx.font = "24px Inter, Helvetica Neue, Arial, sans-serif";
     for (const line of matLines) {
-      ctx.fillText(line.slice(0, 58), padding, y);
+      ctx.fillText(line.slice(0, 58), padding, y, width - padding * 2);
       y += 36;
     }
   }
 
-  ctx.fillStyle = "#e7e5e4";
-  ctx.fillRect(padding, height - 90, width - padding * 2, 2);
-  ctx.fillStyle = "#57534e";
-  ctx.font = "20px sans-serif";
+  ctx.fillStyle = "#D6C8B8";
+  ctx.fillRect(padding, height - 88, width - padding * 2, 2);
+
+  ctx.fillStyle = "#5D4D45";
+  ctx.font = "18px Inter, Helvetica Neue, Arial, sans-serif";
   ctx.fillText(
     "Check finish & hardware with Head Karigar before bubble-wrap.",
     padding,
-    height - 46
+    height - 44,
+    width - padding * 2 - 250
   );
+
+  ctx.fillStyle = "#4F171A";
+  ctx.font = "bold 16px Inter, Helvetica Neue, Arial, sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillText("THE FURNITURE COMPANY", width - padding, height - 44);
+  ctx.textAlign = "left";
 
   const blob = await new Promise((resolve) =>
     canvas.toBlob(resolve, "image/png")

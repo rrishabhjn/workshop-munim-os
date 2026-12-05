@@ -315,7 +315,7 @@ export default function OrderItemsTab({
                         <button
                           type="submit"
                           disabled={busyKey === `mat-${it.id}`}
-                          className="min-h-[42px] px-3 rounded-lg bg-amber-900 text-white text-xs font-bold flex items-center gap-1 shrink-0 disabled:opacity-60"
+                          className="min-h-[42px] px-3 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1 shrink-0 disabled:opacity-60 transition"
                         >
                           {busyKey === `mat-${it.id}` ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -396,7 +396,7 @@ export default function OrderItemsTab({
                               materials: itemMats,
                             })
                           }
-                          className="min-h-[38px] px-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-950 text-xs font-semibold flex items-center gap-1.5"
+                          className="min-h-[38px] px-3 rounded-lg border border-tfc-blush-border bg-tfc-blush text-tfc-oxblood text-xs font-semibold flex items-center gap-1.5"
                         >
                           <Share2 className="w-3.5 h-3.5" />
                           <span>Job Card</span>

@@ -189,7 +189,7 @@ export default function AllOrdersBoard({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search customer, city, sofa, Mistri, material..."
-              className="w-full min-h-[44px] pl-10 pr-9 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-amber-500 shadow-xs"
+              className="w-full min-h-[44px] pl-10 pr-9 rounded-xl border border-stone-200 bg-white text-sm outline-none focus:border-tfc-oxblood shadow-xs"
             />
             {searchQuery && (
               <button
@@ -205,7 +205,7 @@ export default function AllOrdersBoard({
           <button
             type="button"
             onClick={() => setShowNewLead((v) => !v)}
-            className="min-h-[44px] px-4 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shrink-0"
+            className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 shadow-sm shrink-0 transition"
           >
             <Plus className="w-4 h-4" />
             <span>New Lead</span>
@@ -233,7 +233,7 @@ export default function AllOrdersBoard({
               onClick={() => setFilter(f.id)}
               className={`min-h-[38px] px-3.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition ${
                 filter === f.id
-                  ? "bg-amber-900 text-white shadow-sm"
+                  ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
                   : "bg-white text-stone-700 border border-stone-200 hover:bg-stone-50"
               }`}
             >
@@ -247,9 +247,9 @@ export default function AllOrdersBoard({
       {showNewLead && (
         <form
           onSubmit={handleCreateLead}
-          className="bg-white rounded-2xl border-2 border-amber-300 p-4 space-y-3 shadow-sm"
+          className="bg-white rounded-2xl border-2 border-tfc-oxblood/40 p-4 space-y-3 shadow-sm"
         >
-          <div className="font-bold text-sm text-amber-950">
+          <div className="font-bold text-sm text-tfc-oxblood">
             New Customer Lead (Stays out of Zoho until conversion)
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -296,7 +296,7 @@ export default function AllOrdersBoard({
             <button
               type="submit"
               disabled={busyNew}
-              className="min-h-[44px] px-5 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+              className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
             >
               {busyNew && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{busyNew ? "Saving..." : "Save Lead"}</span>
@@ -344,14 +344,14 @@ export default function AllOrdersBoard({
                 onClick={() => onSelectOrder(order.id)}
                 className={`bg-white rounded-2xl border p-4 cursor-pointer transition flex flex-col justify-between gap-3 hover:shadow-md ${
                   isSelected
-                    ? "border-amber-500 ring-2 ring-amber-200 shadow-md"
+                    ? "border-tfc-oxblood ring-2 ring-tfc-blush-border shadow-md"
                     : "border-stone-200 shadow-xs"
                 }`}
               >
                 <div className="space-y-2.5">
                   {/* Header: Code + Deal Value */}
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono font-bold text-amber-950 bg-amber-100 px-2 py-0.5 rounded">
+                    <span className="text-[11px] font-mono font-bold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded">
                       #{order.project_code}
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -391,7 +391,7 @@ export default function AllOrdersBoard({
 
                   {/* Stage & Payment Pills */}
                   <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                    <span className="font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-950 border border-amber-200">
+                    <span className="font-semibold px-2 py-0.5 rounded-full bg-tfc-blush text-tfc-oxblood border border-tfc-blush-border">
                       {stageLabel}
                     </span>
                     <span

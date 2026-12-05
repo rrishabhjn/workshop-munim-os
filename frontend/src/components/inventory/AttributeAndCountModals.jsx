@@ -204,7 +204,7 @@ export default function AttributeAndCountModals({
           >
             <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
               <h3 className="font-extrabold text-sm text-stone-900 flex items-center gap-1.5">
-                <SlidersHorizontal className="w-4 h-4 text-amber-800" />
+                <SlidersHorizontal className="w-4 h-4 text-tfc-oxblood" />
                 <span>Physical Count Adjust</span>
               </h3>
               <button
@@ -235,8 +235,8 @@ export default function AttributeAndCountModals({
                     className={`min-h-[42px] px-2 rounded-xl border font-bold text-[11px] leading-tight ${
                       countModal.adjust_mode === m.id
                         ? m.id === "opening_balance"
-                          ? "bg-indigo-800 text-white border-indigo-800"
-                          : "bg-stone-900 text-white border-stone-900"
+                          ? "bg-tfc-terracotta text-tfc-linen border-tfc-terracotta"
+                          : "bg-tfc-espresso text-tfc-linen border-tfc-espresso"
                         : "bg-stone-50 text-stone-700 border-stone-200"
                     }`}
                   >
@@ -301,8 +301,10 @@ export default function AttributeAndCountModals({
               <button
                 type="submit"
                 disabled={busyKey === "submit-count"}
-                className={`min-h-[44px] px-4 rounded-xl text-white font-bold flex items-center gap-1.5 disabled:opacity-60 ${
-                  countModal.adjust_mode === "opening_balance" ? "bg-indigo-800" : "bg-stone-900"
+                className={`min-h-[44px] px-4 rounded-xl text-tfc-linen font-bold flex items-center gap-1.5 disabled:opacity-60 transition ${
+                  countModal.adjust_mode === "opening_balance"
+                    ? "bg-tfc-terracotta hover:bg-tfc-oxblood"
+                    : "bg-tfc-espresso hover:bg-tfc-oxblood"
                 }`}
               >
                 {busyKey === "submit-count" && (

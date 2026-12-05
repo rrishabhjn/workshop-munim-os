@@ -241,7 +241,7 @@ export default function DirectoryEditModal({
                 })
               }
               placeholder="Bank Proxy Payee Aliases (e.g. Ruksar Bano)"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-amber-300 bg-amber-50/40 text-sm"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-tfc-blush-border bg-tfc-blush/40 text-sm"
             />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
               <input
@@ -281,7 +281,7 @@ export default function DirectoryEditModal({
                         can_login_prod: e.target.checked,
                       })
                     }
-                    className="w-4 h-4 accent-amber-900"
+                    className="w-4 h-4 accent-tfc-oxblood"
                   />
                   <span>Production &amp; Stock</span>
                 </label>
@@ -295,7 +295,7 @@ export default function DirectoryEditModal({
                         can_login_munim: e.target.checked,
                       })
                     }
-                    className="w-4 h-4 accent-amber-900"
+                    className="w-4 h-4 accent-tfc-oxblood"
                   />
                   <span>Munim Finance</span>
                 </label>
@@ -309,7 +309,7 @@ export default function DirectoryEditModal({
                         can_login_attendance: e.target.checked,
                       })
                     }
-                    className="w-4 h-4 accent-amber-900"
+                    className="w-4 h-4 accent-tfc-oxblood"
                   />
                   <span>Attendance Portal</span>
                 </label>
@@ -323,7 +323,7 @@ export default function DirectoryEditModal({
                         track_attendance: e.target.checked,
                       })
                     }
-                    className="w-4 h-4 accent-amber-900"
+                    className="w-4 h-4 accent-tfc-oxblood"
                   />
                   <span>Track on Attendance Register</span>
                 </label>
@@ -365,7 +365,7 @@ export default function DirectoryEditModal({
             <button
               type="submit"
               disabled={savingEdit}
-              className="min-h-[42px] px-4 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+              className="min-h-[42px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
             >
               {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{savingEdit ? "Saving..." : "Save Changes"}</span>

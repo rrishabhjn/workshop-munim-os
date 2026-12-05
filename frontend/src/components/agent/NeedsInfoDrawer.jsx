@@ -38,7 +38,7 @@ export default function NeedsInfoDrawer({
       <div className="bg-white w-full max-w-md h-full flex flex-col shadow-2xl">
         <div className="p-4 border-b border-stone-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Inbox className="w-5 h-5 text-amber-900" />
+            <Inbox className="w-5 h-5 text-tfc-oxblood" />
             <div>
               <h2 className="font-bold text-base text-stone-900">
                 Needs Info &amp; Clerk Queue ({(needsInfo || []).length})
@@ -47,7 +47,7 @@ export default function NeedsInfoDrawer({
                 Open clarifications &amp; parked Zoho validation fixes (never auto-expires)
               </p>
               {checkingDuplicates && (
-                <div className="flex items-center gap-1.5 text-[11px] text-amber-800 font-medium mt-1">
+                <div className="flex items-center gap-1.5 text-[11px] text-tfc-terracotta font-medium mt-1">
                   <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                   <span>Checking Zoho &amp; recent entries for duplicates...</span>
                 </div>

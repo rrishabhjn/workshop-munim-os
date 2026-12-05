@@ -25,12 +25,12 @@ export default function MarkTodayTab({
   return (
     <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
       {/* Prominent Full-Width Date Banner */}
-      <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-3 space-y-2.5">
+      <div className="rounded-2xl border-2 border-tfc-blush-border bg-tfc-linen/70 p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => selectTodayDate(shiftYmd(todayDate, -1))}
-            className="min-h-[44px] px-3 rounded-xl border border-amber-300 bg-white text-xs font-bold text-stone-800 hover:bg-amber-100/60 shrink-0"
+            className="min-h-[44px] px-3 rounded-xl border border-tfc-blush-border bg-white text-xs font-bold text-stone-800 hover:bg-tfc-blush shrink-0"
           >
             ◀ Prev
           </button>
@@ -47,13 +47,13 @@ export default function MarkTodayTab({
           <button
             type="button"
             onClick={() => selectTodayDate(shiftYmd(todayDate, 1))}
-            className="min-h-[44px] px-3 rounded-xl border border-amber-300 bg-white text-xs font-bold text-stone-800 hover:bg-amber-100/60 shrink-0"
+            className="min-h-[44px] px-3 rounded-xl border border-tfc-blush-border bg-white text-xs font-bold text-stone-800 hover:bg-tfc-blush shrink-0"
           >
             Next ▶
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-amber-200/80">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-tfc-blush-border/80">
           <div className="flex flex-wrap items-center gap-2">
             <label className="relative min-h-[40px] px-3 rounded-xl border border-stone-300 bg-white text-xs font-bold text-stone-800 inline-flex items-center gap-1.5 cursor-pointer hover:bg-stone-50 overflow-hidden">
               <span>📅 Pick Date</span>
@@ -69,7 +69,7 @@ export default function MarkTodayTab({
               <button
                 type="button"
                 onClick={() => selectTodayDate(istToday)}
-                className="min-h-[40px] px-3 rounded-xl bg-amber-900 text-white text-xs font-bold"
+                className="min-h-[40px] px-3 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold transition"
               >
                 ↩ Back to Today
               </button>

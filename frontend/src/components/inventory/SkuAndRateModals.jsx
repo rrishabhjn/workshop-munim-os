@@ -131,7 +131,7 @@ export default function SkuAndRateModals({
               <button
                 type="submit"
                 disabled={busyKey === "submit-sku"}
-                className="min-h-[44px] px-5 rounded-xl bg-amber-900 text-white font-bold flex items-center gap-1.5 disabled:opacity-60"
+                className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
               >
                 {busyKey === "submit-sku" && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -189,7 +189,7 @@ export default function SkuAndRateModals({
                     }
                     className={`min-h-[40px] rounded-xl border font-bold ${
                       rateModal.settlement_mode === m.id
-                        ? "bg-amber-900 text-white border-amber-900"
+                        ? "bg-tfc-oxblood text-tfc-linen border-tfc-oxblood"
                         : "bg-white text-stone-700 border-stone-200"
                     }`}
                   >
@@ -303,7 +303,7 @@ export default function SkuAndRateModals({
             className="bg-white w-full max-w-lg rounded-2xl border border-stone-200 shadow-2xl max-h-[90vh] flex flex-col overflow-hidden text-xs"
           >
             <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
-              <h3 className="font-extrabold text-sm text-indigo-950">
+              <h3 className="font-extrabold text-sm text-tfc-espresso">
                 📒 Post Consolidated Opening Inventory to Zoho
               </h3>
               <button
@@ -320,20 +320,20 @@ export default function SkuAndRateModals({
                   {modalErr}
                 </div>
               )}
-              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 space-y-1">
+              <div className="p-3 rounded-xl bg-tfc-blush border border-tfc-blush-border space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-indigo-800">Gross Loaded Invoices:</span>
+                  <span className="text-tfc-terracotta">Gross Loaded Invoices:</span>
                   <b>{formatINR(openingBalance.gross_loaded_inr)}</b>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-indigo-800">Pre-Post Adjustments:</span>
+                  <span className="text-tfc-terracotta">Pre-Post Adjustments:</span>
                   <b>{formatINR(openingBalance.adjustments_inr)}</b>
                 </div>
-                <div className="flex justify-between text-sm pt-1 border-t border-indigo-200 text-indigo-950">
+                <div className="flex justify-between text-sm pt-1 border-t border-tfc-blush-border text-tfc-espresso">
                   <span className="font-bold">Net Zoho Opening Journal:</span>
                   <span className="font-extrabold">{formatINR(openingBalance.net_opening_value_inr)}</span>
                 </div>
-                <div className="text-[11px] text-indigo-800 pt-1">
+                <div className="text-[11px] text-stone-700 pt-1">
                   Posts 1 Manual Journal (Dr. Workshop Inventory Asset / Cr. Opening Balance Offset) across{" "}
                   {openingBalance.batch_count} batch(es). Zero Vendor AP or Bank/Cash entries.
                 </div>
@@ -393,7 +393,7 @@ export default function SkuAndRateModals({
               <button
                 type="submit"
                 disabled={busyKey === "submit-post-opening"}
-                className="min-h-[44px] px-5 rounded-xl bg-indigo-800 text-white font-bold flex items-center gap-1.5 disabled:opacity-60"
+                className="min-h-[44px] px-5 rounded-xl bg-tfc-terracotta hover:bg-tfc-oxblood text-tfc-linen font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
               >
                 {busyKey === "submit-post-opening" && (
                   <Loader2 className="w-4 h-4 animate-spin" />

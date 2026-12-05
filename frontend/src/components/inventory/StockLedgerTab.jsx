@@ -36,7 +36,7 @@ export default function StockLedgerTab({
           onClick={() => setOpeningPendingOnly((v) => !v)}
           className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold ${
             openingPendingOnly
-              ? "bg-indigo-800 text-white border-indigo-800"
+              ? "bg-tfc-terracotta text-tfc-linen border-tfc-terracotta"
               : "bg-white text-stone-700 border-stone-200"
           }`}
         >
@@ -97,7 +97,7 @@ export default function StockLedgerTab({
                     </td>
                     <td
                       className={`px-3 py-2.5 whitespace-nowrap font-extrabold ${
-                        Number(mv.qty_delta) >= 0 ? "text-emerald-700" : "text-amber-800"
+                        Number(mv.qty_delta) >= 0 ? "text-emerald-700" : "text-tfc-terracotta"
                       }`}
                     >
                       {Number(mv.qty_delta) >= 0 ? "+" : ""}
@@ -117,13 +117,13 @@ export default function StockLedgerTab({
                         <button
                           type="button"
                           onClick={() => mv.project_id && onOpenOrder?.(mv.project_id)}
-                          className="font-semibold text-amber-900 hover:underline mr-1"
+                          className="font-semibold text-tfc-oxblood hover:underline mr-1"
                         >
                           #{mv.project_code} {mv.customer_name}
                         </button>
                       )}
                       {mv.settlement_mode === "opening_balance" && (
-                        <span className="text-indigo-900 font-semibold">
+                        <span className="text-tfc-terracotta font-semibold">
                           Opening (No Vendor)
                           {mv.opening_supplier_name ? ` · ${mv.opening_supplier_name}` : ""}
                           {mv.invoice_no ? ` · #${mv.invoice_no}` : ""}
@@ -138,7 +138,7 @@ export default function StockLedgerTab({
                           isRp
                             ? "bg-rose-100 text-rose-800"
                             : mv.zoho_sync_status === "opening_pending"
-                            ? "bg-indigo-100 text-indigo-800"
+                            ? "bg-tfc-blush text-tfc-terracotta border border-tfc-blush-border"
                             : mv.zoho_sync_status === "synced"
                             ? "bg-emerald-100 text-emerald-800"
                             : "bg-stone-100 text-stone-600"

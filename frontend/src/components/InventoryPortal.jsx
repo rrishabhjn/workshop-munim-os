@@ -518,7 +518,7 @@ export default function InventoryPortal({
           <div className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
             Stock Value
           </div>
-          <div className="text-lg sm:text-xl font-extrabold text-amber-950 mt-0.5">
+          <div className="text-lg sm:text-xl font-extrabold text-tfc-oxblood mt-0.5">
             {formatINR(kpis.total_stock_value_inr)}
           </div>
           <div className="text-[11px] text-stone-500">{kpis.sku_count} active SKUs</div>
@@ -577,19 +577,19 @@ export default function InventoryPortal({
 
       {/* Pending Opening Balance Banner */}
       {openingBalance.movement_count > 0 && (
-        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/90 p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div className="rounded-2xl border border-tfc-blush-border bg-tfc-blush p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
           <div className="space-y-0.5">
-            <div className="text-[11px] font-extrabold uppercase tracking-wide text-indigo-800">
+            <div className="text-[11px] font-extrabold uppercase tracking-wide text-tfc-terracotta">
               🏗️ Pending Opening Inventory (Supabase Only · Zero Vendor/Payment Entries)
             </div>
-            <div className="text-sm font-extrabold text-indigo-950">
+            <div className="text-sm font-extrabold text-tfc-espresso">
               {formatINR(openingBalance.net_opening_value_inr)}{" "}
-              <span className="text-xs font-semibold text-indigo-800">
+              <span className="text-xs font-semibold text-tfc-terracotta">
                 ({openingBalance.batch_count} batch{openingBalance.batch_count === 1 ? "" : "es"} ·{" "}
                 {openingBalance.movement_count} line{openingBalance.movement_count === 1 ? "" : "s"})
               </span>
             </div>
-            <div className="text-[11px] text-indigo-800">
+            <div className="text-[11px] text-stone-700">
               Edit remaining quantities anytime via ± Count before posting to Zoho Books.
             </div>
           </div>
@@ -601,7 +601,7 @@ export default function InventoryPortal({
                 setOpeningPendingOnly(true);
                 setRatePendingOnly(false);
               }}
-              className="min-h-[42px] px-3 rounded-xl border border-indigo-300 bg-white text-indigo-900 text-xs font-bold"
+              className="min-h-[42px] px-3 rounded-xl border border-tfc-blush-border bg-white text-tfc-oxblood text-xs font-bold hover:bg-stone-50"
             >
               Review Opening Entries
             </button>
@@ -615,12 +615,12 @@ export default function InventoryPortal({
                     notes: "",
                   });
                 }}
-                className="min-h-[42px] px-4 rounded-xl bg-indigo-800 text-white text-xs font-bold shadow-sm"
+                className="min-h-[42px] px-4 rounded-xl bg-tfc-terracotta hover:bg-tfc-oxblood text-tfc-linen text-xs font-bold shadow-sm transition"
               >
                 Post Opening Balance to Zoho
               </button>
             ) : (
-              <span className="px-2.5 py-1.5 rounded-xl bg-indigo-100 text-indigo-900 text-[11px] font-semibold">
+              <span className="px-2.5 py-1.5 rounded-xl bg-tfc-travertine border border-tfc-blush-border text-tfc-espresso text-[11px] font-semibold">
                 Munim approval required to post to Zoho
               </span>
             )}
@@ -633,7 +633,7 @@ export default function InventoryPortal({
         <button
           type="button"
           onClick={() => openLoadStockModal(null)}
-          className="min-h-[44px] px-4 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+          className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
         >
           <Plus className="w-4 h-4" />
           <span>Load Stock / Gate-In</span>

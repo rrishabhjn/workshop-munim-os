@@ -54,7 +54,7 @@ export default function AttendanceModals({
               <button
                 type="submit"
                 disabled={addingWorker}
-                className="min-h-[44px] px-4 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+                className="min-h-[44px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
               >
                 {addingWorker && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{addingWorker ? "Adding..." : "Save Worker"}</span>
@@ -200,7 +200,7 @@ export default function AttendanceModals({
                 <button
                   type="submit"
                   disabled={savingCell}
-                  className="min-h-[44px] px-5 rounded-xl bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+                  className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
                 >
                   {savingCell && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>{savingCell ? "Saving..." : "Save"}</span>

@@ -48,7 +48,7 @@ export default function OrderPipelineHeader({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-mono font-bold text-amber-950 bg-amber-100 px-2 py-0.5 rounded">
+            <span className="text-xs font-mono font-bold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded">
               #{order.project_code}
             </span>
             <h2 className="font-extrabold text-lg text-stone-900 truncate">
@@ -146,7 +146,7 @@ export default function OrderPipelineHeader({
                 type="button"
                 disabled={busyKey === `att:${p}`}
                 onClick={() => handleOpenAttachment(p)}
-                className="min-h-[36px] px-2.5 rounded-lg border border-amber-200 bg-amber-50 font-semibold text-amber-950 flex items-center gap-1"
+                className="min-h-[36px] px-2.5 rounded-lg border border-tfc-blush-border bg-tfc-blush font-semibold text-tfc-oxblood flex items-center gap-1"
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>{label}</span>
@@ -294,7 +294,7 @@ export default function OrderPipelineHeader({
       {editingOrder && (
         <form
           onSubmit={handleSaveOrderDetails}
-          className="bg-amber-50/50 rounded-xl border border-amber-200 p-3 space-y-2"
+          className="bg-tfc-linen/70 rounded-xl border border-tfc-blush-border p-3 space-y-2"
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <label className="space-y-0.5">
@@ -416,7 +416,7 @@ export default function OrderPipelineHeader({
             <button
               type="submit"
               disabled={busyKey === "order-edit"}
-              className="min-h-[36px] px-4 rounded-lg bg-amber-900 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+              className="min-h-[36px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
             >
               {busyKey === "order-edit" && (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -461,7 +461,7 @@ export default function OrderPipelineHeader({
           onClick={() => setActiveTab("items")}
           className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
             activeTab === "items"
-              ? "bg-white text-amber-950 shadow-sm"
+              ? "bg-white text-tfc-oxblood shadow-sm"
               : "text-stone-600 hover:text-stone-900"
           }`}
         >
@@ -472,7 +472,7 @@ export default function OrderPipelineHeader({
           onClick={() => setActiveTab("materials")}
           className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
             activeTab === "materials"
-              ? "bg-white text-amber-950 shadow-sm"
+              ? "bg-white text-tfc-oxblood shadow-sm"
               : "text-stone-600 hover:text-stone-900"
           }`}
         >

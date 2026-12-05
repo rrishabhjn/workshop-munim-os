@@ -39,7 +39,7 @@ export default function OrderMaterialRollupTab({
               onClick={() => setMatFilter(f.id)}
               className={`min-h-[36px] px-3 rounded-full text-xs font-semibold transition ${
                 matFilter === f.id
-                  ? "bg-amber-900 text-white"
+                  ? "bg-tfc-oxblood text-tfc-linen"
                   : "bg-white border border-stone-200 text-stone-700"
               }`}
             >
@@ -52,7 +52,7 @@ export default function OrderMaterialRollupTab({
           <button
             type="button"
             onClick={handleCopyToOrderWhatsApp}
-            className="min-h-[38px] px-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs font-bold flex items-center gap-1.5"
+            className="min-h-[38px] px-3 rounded-xl border border-tfc-blush-border bg-tfc-blush text-tfc-oxblood text-xs font-bold flex items-center gap-1.5"
           >
             {copiedMsg ? (
               <>
@@ -109,7 +109,7 @@ export default function OrderMaterialRollupTab({
                         <span className="font-bold text-sm text-stone-900">
                           {g.materialName}
                         </span>
-                        <span className="text-xs font-extrabold text-amber-950 bg-amber-100 px-2 py-0.5 rounded-md">
+                        <span className="text-xs font-extrabold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded-md">
                           {fmtQty(g.totalQty)} {g.unit}
                         </span>
                       </div>
@@ -214,7 +214,7 @@ export default function OrderMaterialRollupTab({
         <button
           type="submit"
           disabled={busyKey === "mat-order-wide"}
-          className="min-h-[42px] px-3 rounded-lg bg-amber-900 text-white text-xs font-bold flex items-center gap-1 shrink-0 disabled:opacity-60"
+          className="min-h-[42px] px-3 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1 shrink-0 disabled:opacity-60 transition"
         >
           {busyKey === "mat-order-wide" ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />

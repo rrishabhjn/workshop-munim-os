@@ -276,7 +276,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
       {/* Month & Lock Header */}
       <div className="bg-white rounded-2xl border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
         <div>
-          <div className="text-sm font-extrabold text-amber-950">
+          <div className="text-sm font-extrabold text-tfc-oxblood">
             👷 Site Labor COGS &amp; Monthly Salary Sheet
           </div>
           <div className="text-xs text-stone-500">
@@ -296,7 +296,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
             onClick={handleToggleLock}
             className={`min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 ${
               isLocked
-                ? "bg-amber-900 text-white"
+                ? "bg-tfc-oxblood text-tfc-linen"
                 : "bg-stone-100 border border-stone-300 text-stone-800"
             }`}
           >
@@ -326,15 +326,15 @@ export default function SiteLaborTab({ people = [], onMutated }) {
 
       {/* Unposted Tagged Site Groups -> 1-Click COGS Post */}
       {unpostedGroups.length > 0 && (
-        <div className="bg-white rounded-2xl border border-amber-300 p-4 space-y-2.5 shadow-sm">
-          <div className="text-sm font-bold text-amber-950">
+        <div className="bg-white rounded-2xl border border-tfc-blush-border p-4 space-y-2.5 shadow-sm">
+          <div className="text-sm font-bold text-tfc-oxblood">
             Ready to Post from Attendance Register ({unpostedGroups.length})
           </div>
           <div className="space-y-2">
             {unpostedGroups.map((grp) => (
               <div
                 key={grp.group_key}
-                className="p-3 rounded-xl bg-amber-50/60 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="p-3 rounded-xl bg-tfc-blush/70 border border-tfc-blush-border flex flex-wrap items-center justify-between gap-2 text-xs"
               >
                 <div>
                   <div className="font-bold text-stone-900">
@@ -343,14 +343,14 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                   <div className="text-stone-600">
                     {grp.days}d ({grp.extra_hours >= 0 ? `+${grp.extra_hours}` : grp.extra_hours}h extra) ·{" "}
                     {(grp.worked_minutes / 60).toFixed(2)} hrs @ {formatINR(grp.hourly_rate_inr)}/hr ={" "}
-                    <b className="text-amber-950">{formatINR(grp.estimated_cogs_inr)}</b>
+                    <b className="text-tfc-oxblood">{formatINR(grp.estimated_cogs_inr)}</b>
                   </div>
                 </div>
                 <button
                   type="button"
                   disabled={isLocked || postingGroupKey === grp.group_key}
                   onClick={() => handlePostGroup(grp)}
-                  className="min-h-[42px] px-4 rounded-xl bg-amber-900 text-white font-bold disabled:opacity-50 flex items-center gap-1.5"
+                  className="min-h-[42px] px-4 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold disabled:opacity-50 flex items-center gap-1.5 transition"
                 >
                   {postingGroupKey === grp.group_key && (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -416,7 +416,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                             : prev.filter((id) => id !== r.id)
                         )
                       }
-                      className="w-4 h-4 accent-amber-900"
+                      className="w-4 h-4 accent-tfc-oxblood"
                     />
                     <b>{r.work_date}</b>
                     <span>{wName}</span>
@@ -626,7 +626,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
           <button
             type="submit"
             disabled={postingManual}
-            className="min-h-[44px] px-5 rounded-xl bg-amber-900 text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1.5"
+            className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold disabled:opacity-50 flex items-center gap-1.5 transition"
           >
             {postingManual && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             <span>{postingManual ? "Posting..." : "Post Manual Crew COGS to Zoho"}</span>
@@ -665,7 +665,7 @@ export default function SiteLaborTab({ people = [], onMutated }) {
                     {s.days_present + s.paid_holidays}d ({s.extra_hours_label})
                   </td>
                   <td className="py-2 px-2 font-bold">{formatINR(s.estimated_earned_wage_inr)}</td>
-                  <td className="py-2 px-2 text-amber-900 font-bold">
+                  <td className="py-2 px-2 text-tfc-oxblood font-bold">
                     {formatINR(s.attributed_site_cogs_inr)} ({s.attributed_site_days}d)
                   </td>
                   <td className="py-2 px-2 text-stone-700 font-semibold">

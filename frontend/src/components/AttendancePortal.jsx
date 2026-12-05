@@ -522,7 +522,7 @@ export default function AttendancePortal({ me }) {
           onClick={() => setSubTab("today")}
           className={`min-h-[46px] rounded-xl text-xs font-bold px-2 flex items-center justify-center gap-1.5 ${
             subTab === "today"
-              ? "bg-amber-900 text-white shadow-sm"
+              ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
               : "bg-white border border-stone-200 text-stone-700"
           }`}
         >
@@ -534,7 +534,7 @@ export default function AttendancePortal({ me }) {
           onClick={() => setSubTab("grid")}
           className={`min-h-[46px] rounded-xl text-xs font-bold px-2 flex items-center justify-center gap-1.5 ${
             subTab === "grid"
-              ? "bg-amber-900 text-white shadow-sm"
+              ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
               : "bg-white border border-stone-200 text-stone-700"
           }`}
         >
@@ -545,7 +545,7 @@ export default function AttendancePortal({ me }) {
           onClick={() => setSubTab("upload")}
           className={`min-h-[46px] rounded-xl text-xs font-bold px-2 flex items-center justify-center gap-1.5 ${
             subTab === "upload"
-              ? "bg-amber-900 text-white shadow-sm"
+              ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
               : "bg-white border border-stone-200 text-stone-700"
           }`}
         >

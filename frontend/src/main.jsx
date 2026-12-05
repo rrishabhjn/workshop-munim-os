@@ -16,7 +16,7 @@ class ErrorBoundary extends Component {
   render() {
     if (this.state.error) {
       return (
-        <div className="min-h-screen bg-stone-100 flex items-center justify-center p-4">
+        <div className="min-h-screen bg-tfc-linen flex items-center justify-center p-4">
           <div className="bg-white max-w-md w-full rounded-2xl border border-rose-200 p-6 space-y-3 shadow-sm text-center">
             <div className="text-lg font-extrabold text-rose-900">
               Something went wrong on this screen
@@ -27,7 +27,7 @@ class ErrorBoundary extends Component {
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="min-h-[44px] px-5 rounded-xl bg-amber-900 text-white text-xs font-bold"
+              className="min-h-[44px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold transition"
             >
               Reload Workshop OS
             </button>

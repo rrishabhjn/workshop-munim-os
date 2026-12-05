@@ -359,7 +359,7 @@ export default function MunimPortal({ munimData, onRefresh }) {
             onClick={() => setSubTab("pulse")}
             className={`min-h-[44px] px-4 rounded-full text-xs font-bold ${
               subTab === "pulse"
-                ? "bg-amber-900 text-white"
+                ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
                 : "bg-white border border-stone-200 text-stone-700"
             }`}
           >
@@ -369,7 +369,7 @@ export default function MunimPortal({ munimData, onRefresh }) {
             onClick={() => setSubTab("ledger")}
             className={`min-h-[44px] px-4 rounded-full text-xs font-bold ${
               subTab === "ledger"
-                ? "bg-amber-900 text-white"
+                ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
                 : "bg-white border border-stone-200 text-stone-700"
             }`}
           >
@@ -379,7 +379,7 @@ export default function MunimPortal({ munimData, onRefresh }) {
             onClick={() => setSubTab("directory")}
             className={`min-h-[44px] px-4 rounded-full text-xs font-bold ${
               subTab === "directory"
-                ? "bg-amber-900 text-white"
+                ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
                 : "bg-white border border-stone-200 text-stone-700"
             }`}
           >
@@ -389,7 +389,7 @@ export default function MunimPortal({ munimData, onRefresh }) {
             onClick={() => setSubTab("labor")}
             className={`min-h-[44px] px-4 rounded-full text-xs font-bold ${
               subTab === "labor"
-                ? "bg-amber-900 text-white"
+                ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
                 : "bg-white border border-stone-200 text-stone-700"
             }`}
           >

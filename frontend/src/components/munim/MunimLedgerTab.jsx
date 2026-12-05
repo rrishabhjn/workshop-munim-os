@@ -91,7 +91,7 @@ export default function MunimLedgerTab({
               onClick={() => setLedgerType(val)}
               className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold ${
                 ledgerType === val
-                  ? "bg-amber-900 text-white"
+                  ? "bg-tfc-oxblood text-tfc-linen"
                   : "bg-stone-100 text-stone-700 hover:bg-stone-200"
               }`}
             >
@@ -102,7 +102,7 @@ export default function MunimLedgerTab({
       </div>
 
       {/* Summary Strip */}
-      <div className="flex items-center justify-between gap-2 flex-wrap px-4 py-3 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs">
+      <div className="flex items-center justify-between gap-2 flex-wrap px-4 py-3 rounded-2xl bg-tfc-blush/70 border border-tfc-blush-border text-xs">
         <span className="font-semibold text-stone-700">
           Showing <b>{ledgerRows.length}</b> entries
           {ledgerAccount ? ` • ${ledgerAccount}` : ""}
@@ -145,7 +145,7 @@ export default function MunimLedgerTab({
               in: "text-emerald-700",
               out: "text-rose-700",
               transfer: "text-sky-700",
-              bill: "text-amber-900",
+              bill: "text-tfc-terracotta",
             };
             return (
               <div
@@ -164,7 +164,7 @@ export default function MunimLedgerTab({
                       {tx.category_or_offset}
                     </span>
                     {tx.entry_type === "expense" && tx.customer_name && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold text-[11px]">
+                      <span className="px-2 py-0.5 rounded-full bg-tfc-blush text-tfc-oxblood font-semibold text-[11px]">
                         Customer: {tx.customer_name}
                       </span>
                     )}

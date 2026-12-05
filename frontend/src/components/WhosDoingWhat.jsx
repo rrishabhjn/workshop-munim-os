@@ -77,7 +77,7 @@ export default function WhosDoingWhat({
           className="cursor-pointer space-y-0.5 min-w-0 flex-1"
         >
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-mono font-bold text-amber-900 bg-amber-100/80 px-2 py-0.5 rounded">
+            <span className="text-xs font-mono font-bold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded">
               #{w.project_code}
             </span>
             <span className="font-semibold text-sm text-stone-900 truncate">
@@ -99,7 +99,7 @@ export default function WhosDoingWhat({
             type="button"
             disabled={isBusy}
             onClick={() => onQuickAdvance(w, nextStep.code)}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-900 hover:bg-amber-800 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 shadow-sm active:scale-[0.99]"
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso disabled:opacity-60 text-tfc-linen text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 shadow-sm active:scale-[0.99] transition"
           >
             {isBusy ? (
               <>
@@ -121,15 +121,15 @@ export default function WhosDoingWhat({
   return (
     <div className="space-y-6 pb-28">
       {/* 1. My Queue Strip */}
-      <section className="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm space-y-3">
+      <section className="bg-white rounded-2xl border border-tfc-blush-border p-4 shadow-sm space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <UserCheck className="w-5 h-5 text-amber-800" />
+            <UserCheck className="w-5 h-5 text-tfc-oxblood" />
             <h2 className="font-bold text-base text-stone-900">
               My Queue ({me?.display_name || "Operator"})
             </h2>
           </div>
-          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-950">
+          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-tfc-blush text-tfc-oxblood">
             {myItems.length} active
           </span>
         </div>
@@ -228,7 +228,7 @@ export default function WhosDoingWhat({
                     <span
                       className={`text-xs font-bold px-2.5 py-1 rounded-full ${
                         items.length > 0
-                          ? "bg-amber-100 text-amber-950"
+                          ? "bg-tfc-blush text-tfc-oxblood"
                           : "bg-emerald-50 text-emerald-800"
                       }`}
                     >

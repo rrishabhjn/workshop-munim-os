@@ -120,7 +120,7 @@ export default function MonthlyGridTab({
                     <td
                       className={`sticky left-0 z-10 p-2 border border-stone-200 font-bold text-center whitespace-nowrap ${
                         isRowToday
-                          ? "bg-amber-100 text-amber-950"
+                          ? "bg-tfc-blush text-tfc-oxblood"
                           : "bg-stone-50 text-stone-700"
                       }`}
                     >

@@ -35,7 +35,7 @@ export default function UploadRegisterTab({
           1. Snap or Upload Monthly Register Page(s)
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="min-h-[52px] px-4 py-2 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/40 flex items-center justify-center gap-2 text-xs font-bold text-amber-950 cursor-pointer">
+          <label className="min-h-[52px] px-4 py-2 rounded-xl border-2 border-dashed border-tfc-oxblood/40 bg-tfc-blush/50 hover:bg-tfc-blush flex items-center justify-center gap-2 text-xs font-bold text-tfc-oxblood cursor-pointer transition">
             <Upload className="w-4 h-4" />
             <span>
               {selectedFiles.length
@@ -81,7 +81,7 @@ export default function UploadRegisterTab({
           <button
             type="submit"
             disabled={uploading || !selectedFiles.length}
-            className="min-h-[46px] px-5 rounded-xl bg-amber-900 disabled:opacity-50 text-white text-sm font-bold flex items-center gap-2"
+            className="min-h-[46px] px-5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso disabled:opacity-50 text-tfc-linen text-sm font-bold flex items-center gap-2 transition"
           >
             {uploading && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>{uploading ? "Scanning Register..." : "🔍 Scan & Review Diff"}</span>
@@ -193,7 +193,7 @@ export default function UploadRegisterTab({
                           setNewWorkerCol(col.col_index);
                           setNewWorkerName(col.header_latin || col.header_raw || "");
                         }}
-                        className="w-full min-h-[36px] rounded-lg bg-amber-900 text-white text-xs font-bold flex items-center justify-center gap-1"
+                        className="w-full min-h-[36px] rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center justify-center gap-1 transition"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add New Worker</span>
@@ -275,7 +275,7 @@ export default function UploadRegisterTab({
                                 )
                               )
                             }
-                            className="w-5 h-5 accent-amber-900"
+                            className="w-5 h-5 accent-tfc-oxblood"
                           />
                           <span>
                             {cell.work_date} · {workerLabel}

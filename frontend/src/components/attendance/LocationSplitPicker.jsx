@@ -49,7 +49,7 @@ export default function LocationSplitPicker({
               })
             }
             placeholder="Type site / location name"
-            className="flex-1 min-w-[140px] min-h-[40px] px-2.5 rounded-lg border border-amber-300 text-xs bg-white"
+            className="flex-1 min-w-[140px] min-h-[40px] px-2.5 rounded-lg border border-tfc-blush-border focus:border-tfc-oxblood text-xs bg-white"
           />
         )}
 
@@ -85,9 +85,9 @@ export default function LocationSplitPicker({
   }
 
   return (
-    <div className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2 mt-1">
+    <div className="p-2.5 rounded-xl border border-tfc-blush-border bg-tfc-blush/40 space-y-2 mt-1">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span className="font-bold text-amber-950">🔀 Split Hours Across Locations</span>
+        <span className="font-bold text-tfc-oxblood">🔀 Split Hours Across Locations</span>
         <div className="flex items-center gap-2">
           {netHrs !== null && (
             <span
@@ -169,7 +169,7 @@ export default function LocationSplitPicker({
                   })
                 }
                 placeholder="Custom site"
-                className="w-28 min-h-[38px] px-2 rounded-lg border border-amber-300 text-xs bg-white"
+                className="w-28 min-h-[38px] px-2 rounded-lg border border-tfc-blush-border focus:border-tfc-oxblood text-xs bg-white"
               />
             )}
 
@@ -232,7 +232,7 @@ export default function LocationSplitPicker({
             ],
           })
         }
-        className="text-[11px] font-bold text-amber-900 underline"
+        className="text-[11px] font-bold text-tfc-oxblood underline"
       >
         + Add another location
       </button>

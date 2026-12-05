@@ -131,7 +131,7 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
             className="bg-stone-50 rounded-2xl border border-stone-200 p-3.5 space-y-3"
           >
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950 uppercase">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-tfc-oxblood uppercase">
                 <UserPlus className="w-4 h-4" />
                 <span>
                   {editingId ? "Edit Roster Member" : "Add Person / Mistri"}
@@ -210,12 +210,12 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
               value={payoutAliases}
               onChange={(e) => setPayoutAliases(e.target.value)}
               placeholder="Bank Proxy Payee Name (e.g. Ruksar Bano)"
-              className="w-full min-h-[44px] px-3 rounded-xl border border-amber-200 bg-white text-sm"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-tfc-blush-border bg-white text-sm"
             />
             <button
               type="submit"
               disabled={saving}
-              className="w-full min-h-[44px] rounded-xl bg-amber-900 text-white font-semibold text-sm shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5"
+              className="w-full min-h-[44px] rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-semibold text-sm shadow-sm disabled:opacity-50 flex items-center justify-center gap-1.5 transition"
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>
@@ -250,7 +250,7 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
                     {p.aliases?.length ? ` • aka ${p.aliases.join(", ")}` : ""}
                   </div>
                   {p.payout_aliases?.length > 0 && (
-                    <div className="text-[11px] text-amber-800">
+                    <div className="text-[11px] text-tfc-terracotta">
                       Bank Proxy: {p.payout_aliases.join(", ")}
                     </div>
                   )}

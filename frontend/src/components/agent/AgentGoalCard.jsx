@@ -210,7 +210,7 @@ export default function AgentGoalCard({
             <button
               type="submit"
               disabled={sending}
-              className="min-h-[36px] px-3.5 rounded-lg bg-amber-900 text-white font-bold"
+              className="min-h-[36px] px-3.5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold transition"
             >
               Save Edit
             </button>
@@ -231,7 +231,7 @@ export default function AgentGoalCard({
                 setConfirmDupArmed(false);
                 handleGoalAction(gid, "confirm", null, g);
               }}
-              className="min-h-[36px] px-3 rounded-lg bg-amber-900 text-white font-bold disabled:opacity-50"
+              className="min-h-[36px] px-3 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold disabled:opacity-50 transition"
             >
               Yes, Confirm Anyway
             </button>
@@ -284,7 +284,7 @@ export default function AgentGoalCard({
                       g
                     );
                   }}
-                  className="min-h-[40px] px-3 rounded-xl bg-amber-900 text-white font-semibold disabled:opacity-50"
+                  className="min-h-[40px] px-3 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-semibold disabled:opacity-50 transition"
                 >
                   {ch.label}
                 </button>
@@ -373,7 +373,7 @@ export default function AgentGoalCard({
                 <button
                   type="submit"
                   disabled={sending || !String(replyDrafts[gid] ?? "").trim()}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-amber-900 text-white font-bold text-xs disabled:opacity-40 shrink-0"
+                  className="min-h-[44px] px-3.5 rounded-xl bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold text-xs disabled:opacity-40 shrink-0 transition"
                 >
                   Reply
                 </button>

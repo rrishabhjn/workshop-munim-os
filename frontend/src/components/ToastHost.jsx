@@ -36,7 +36,7 @@ export default function ToastHost() {
           ? "bg-rose-950 text-white border-rose-800"
           : isOk
           ? "bg-emerald-950 text-white border-emerald-800"
-          : "bg-stone-900 text-white border-stone-700";
+          : "bg-tfc-espresso text-tfc-linen border-tfc-terracotta/50";
 
         return (
           <div
@@ -49,7 +49,7 @@ export default function ToastHost() {
             ) : isErr ? (
               <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
             ) : (
-              <Info className="w-4 h-4 text-amber-300 shrink-0" />
+              <Info className="w-4 h-4 text-tfc-linen shrink-0" />
             )}
 
             <span className="flex-1 min-w-0 break-words leading-snug">
@@ -61,7 +61,7 @@ export default function ToastHost() {
                 type="button"
                 disabled={busyId === item.id}
                 onClick={() => handleActionClick(item)}
-                className="min-h-[30px] px-2.5 rounded-lg bg-amber-400 text-amber-950 font-bold text-[11px] flex items-center gap-1 shrink-0 disabled:opacity-60"
+                className="min-h-[30px] px-2.5 rounded-lg bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold text-[11px] flex items-center gap-1 shrink-0 disabled:opacity-60 transition"
               >
                 {busyId === item.id && (
                   <Loader2 className="w-3 h-3 animate-spin" />
