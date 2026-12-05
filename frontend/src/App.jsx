@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Bell,
-  ClipboardList,
-  FolderKanban,
   LogOut,
   Users,
 } from "lucide-react";
@@ -14,7 +12,6 @@ import {
   parseErrorMessage,
 } from "./lib/api";
 import { toast } from "./lib/toast";
-import WhosDoingWhat from "./components/WhosDoingWhat";
 import AllOrdersBoard from "./components/AllOrdersBoard";
 import RosterDrawer from "./components/RosterDrawer";
 import MunimPortal from "./components/MunimPortal";
@@ -39,7 +36,6 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [sbClient, setSbClient] = useState(() => getSupabaseClient());
   const [domain, setDomain] = useState(detectInitialDomain);
-  const [prodTab, setProdTab] = useState("whos_doing_what");
   const [meProfile, setMeProfile] = useState(null);
   const [prodData, setProdData] = useState(null);
   const [munimData, setMunimData] = useState(null);
@@ -47,7 +43,6 @@ export default function App() {
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [showRoster, setShowRoster] = useState(false);
   const [showNeedsInfo, setShowNeedsInfo] = useState(false);
-  const [busyQueueKey, setBusyQueueKey] = useState(null);
   const [error, setError] = useState("");
   const loadedUserIdRef = useRef(null);
   const initialLoadInFlightRef = useRef(false);
@@ -370,80 +365,6 @@ export default function App() {
     }
   }
 
-  async function handleQuickAdvanceFromQueue(workRow, nextCode) {
-    const rowKey = `${workRow.work_kind}-${workRow.project_id}-${workRow.item_id || "p"}`;
-    const prevSnapshot = prodDataRef.current;
-    prodRefreshSeqRef.current += 1;
-    const isTerminal =
-      nextCode === "qc_done" ||
-      nextCode === "all_in_shop" ||
-      nextCode === "delivered" ||
-      nextCode === "execution";
-    const stageLookupList =
-      workRow.work_kind === "project_pipeline"
-        ? prodDataRef.current?.lookups?.pipeline_stages
-        : workRow.work_kind === "material_track"
-        ? prodDataRef.current?.lookups?.material_stages
-        : prodDataRef.current?.lookups?.item_stages;
-    const nextLabel =
-      (stageLookupList || []).find((s) => s.code === nextCode)?.label || nextCode;
-
-    setBusyQueueKey(rowKey);
-    applyProdData((prev) => {
-      if (!prev?.whos_doing_what) return prev;
-      const nextRows = prev.whos_doing_what
-        .filter((w) => {
-          const k = `${w.work_kind}-${w.project_id}-${w.item_id || "p"}`;
-          return !(isTerminal && k === rowKey);
-        })
-        .map((w) => {
-          const k = `${w.work_kind}-${w.project_id}-${w.item_id || "p"}`;
-          return k === rowKey
-            ? { ...w, stage_code: nextCode, stage_label: nextLabel, days_in_stage: 0 }
-            : w;
-        });
-      return { ...prev, whos_doing_what: nextRows };
-    });
-
-    try {
-      let res = null;
-      if (workRow.work_kind === "project_pipeline") {
-        res = await apiFetch(
-          `/api/production/orders/${workRow.project_id}/pipeline`,
-          {
-            method: "POST",
-            body: JSON.stringify({ to_stage: nextCode }),
-          }
-        );
-      } else if (workRow.work_kind === "material_track") {
-        res = await apiFetch(
-          `/api/production/orders/${workRow.project_id}/material`,
-          {
-            method: "POST",
-            body: JSON.stringify({ to_stage: nextCode }),
-          }
-        );
-      } else if (workRow.work_kind === "item_execution" && workRow.item_id) {
-        res = await apiFetch(`/api/production/items/${workRow.item_id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ to_stage: nextCode }),
-        });
-      }
-      if (res?.undo_event_ids?.length) {
-        showUndoBanner(res.receipt || `Moved to ${nextLabel}`, res.undo_event_ids);
-      } else {
-        toast.success(res?.receipt || `Moved to ${nextLabel}`);
-      }
-      await refreshActiveDomain("production");
-    } catch (err) {
-      prodRefreshSeqRef.current += 1;
-      if (prevSnapshot) applyProdData(prevSnapshot);
-      toast.error(parseErrorMessage(err, "Failed advancing stage."));
-    } finally {
-      setBusyQueueKey(null);
-    }
-  }
-
   if (!authChecked) {
     return (
       <>
@@ -682,38 +603,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Production 2-Screen Sub-Nav */}
-        {domain === "production" && (
-          <div className="bg-white/95 backdrop-blur border-b border-stone-200">
-            <div className="max-w-6xl mx-auto px-3 py-2 flex items-center gap-2">
-              <button
-                onClick={() => setProdTab("whos_doing_what")}
-                className={`flex-1 min-h-[42px] rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                  prodTab === "whos_doing_what"
-                    ? "bg-tfc-espresso text-tfc-linen shadow-sm"
-                    : "bg-tfc-travertine/80 text-stone-700 hover:bg-tfc-travertine"
-                }`}
-              >
-                <ClipboardList className="w-4 h-4" />
-                <span>Who&apos;s Doing What</span>
-              </button>
-              <button
-                onClick={() => setProdTab("all_orders")}
-                className={`flex-1 min-h-[42px] rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                  prodTab === "all_orders"
-                    ? "bg-tfc-espresso text-tfc-linen shadow-sm"
-                    : "bg-tfc-travertine/80 text-stone-700 hover:bg-tfc-travertine"
-                }`}
-              >
-                <FolderKanban className="w-4 h-4" />
-                <span>
-                  All Orders (
-                  <span className="tabular-nums">{(prodData.orders || []).length}</span>)
-                </span>
-              </button>
-            </div>
-          </div>
-        )}
       </header>
 
       {/* Main Content */}
@@ -727,40 +616,25 @@ export default function App() {
             onRefresh={() => refreshActiveDomain("inventory")}
             onOpenOrder={(projectId) => {
               switchDomain("production");
-              setProdTab("all_orders");
               setSelectedOrderId(projectId);
             }}
           />
         ) : domain === "production" || !canMunim ? (
-          prodTab === "whos_doing_what" ? (
-            <WhosDoingWhat
-              me={prodData.me}
-              people={prodData.people}
-              whosDoingWhat={prodData.whos_doing_what}
-              busyWorkKey={busyQueueKey}
-              onQuickAdvance={handleQuickAdvanceFromQueue}
-              onOpenOrder={(projectId) => {
-                setSelectedOrderId(projectId);
-                setProdTab("all_orders");
-              }}
-            />
-          ) : (
-            <AllOrdersBoard
-              lookups={prodData.lookups}
-              people={prodData.people}
-              orders={prodData.orders}
-              inventoryItems={inventoryData?.items || []}
-              selectedOrderId={selectedOrderId}
-              onSelectOrder={setSelectedOrderId}
-              onMutated={(opts) =>
-                refreshActiveDomain("production", {
-                  refreshInventory: Boolean(opts?.refreshInventory),
-                })
-              }
-              onOptimisticPatchOrder={patchOrderOptimistically}
-              onShowUndoToast={showUndoBanner}
-            />
-          )
+          <AllOrdersBoard
+            lookups={prodData.lookups}
+            people={prodData.people}
+            orders={prodData.orders}
+            inventoryItems={inventoryData?.items || []}
+            selectedOrderId={selectedOrderId}
+            onSelectOrder={setSelectedOrderId}
+            onMutated={(opts) =>
+              refreshActiveDomain("production", {
+                refreshInventory: Boolean(opts?.refreshInventory),
+              })
+            }
+            onOptimisticPatchOrder={patchOrderOptimistically}
+            onShowUndoToast={showUndoBanner}
+          />
         ) : (
           <MunimPortal
             munimData={munimData}
@@ -783,9 +657,7 @@ export default function App() {
         <AgentCommandBar
           domainScope={domain}
           viewingProjectId={
-            domain === "production" && prodTab === "all_orders"
-              ? selectedOrderId
-              : null
+            domain === "production" ? selectedOrderId : null
           }
           paymentAccounts={
             munimData?.payment_accounts || inventoryData?.payment_accounts || []
@@ -802,7 +674,6 @@ export default function App() {
           onAfterAgentMutation={() => refreshActiveDomain(domain)}
           onViewOrder={(projectId) => {
             switchDomain("production");
-            setProdTab("all_orders");
             setSelectedOrderId(projectId);
           }}
         />

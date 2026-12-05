@@ -1,40 +1,79 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, ChevronRight, Layers, Loader2, Plus, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Columns3,
+  LayoutGrid,
+  List,
+  Loader2,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
-import { formatDate, formatINR } from "../lib/format";
+import { formatINR } from "../lib/format";
 import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import OrderDetailDrawer from "./OrderDetailDrawer";
-import { computeOrderPricingSummary } from "./production/orderUtils";
+import OrderBoardViews from "./production/OrderBoardViews";
+import OrderCommandRow from "./production/OrderCommandRow";
+import OrdersKpiStrip from "./production/OrdersKpiStrip";
+import {
+  buildMistriFilterOptions,
+  computeOrderBoardMeta,
+  computeOrdersKpis,
+  groupEnrichedOrders,
+  PRE_PROD_CODES,
+  sortEnrichedOrders,
+} from "./production/ordersBoardUtils";
 
-const PRE_PROD_CODES = new Set([
-  "lead",
-  "design",
-  "estimating",
-  "quoted_awaiting_advance",
-  "site_sizing_boq",
-]);
+const VIEW_MODE_STORAGE_KEY = "tfc_orders_view_mode";
+const VALID_VIEW_MODES = new Set(["list", "cards", "board"]);
 
-const PAYMENT_STAGE_PILL_CLASS = {
-  advance_pending: "bg-stone-100 text-stone-700 border-stone-200",
-  advance_in: "bg-sky-50 text-sky-800 border-sky-200",
-  partial_paid: "bg-amber-50 text-amber-900 border-amber-200",
-  payment_complete: "bg-emerald-50 text-emerald-800 border-emerald-200",
-};
-
-const PAYMENT_STAGE_LABELS = {
-  advance_pending: "Advance Pending",
-  advance_in: "Advance In",
-  partial_paid: "Partial Paid",
-  payment_complete: "Complete",
-};
-
-function orderNeedsMaterial(order) {
-  const mats = order.item_materials || [];
-  if (mats.length > 0) {
-    return mats.some((m) => m.status === "needed");
+function readStoredViewMode() {
+  try {
+    const raw = window?.localStorage?.getItem(VIEW_MODE_STORAGE_KEY);
+    return VALID_VIEW_MODES.has(raw) ? raw : "list";
+  } catch {
+    return "list";
   }
-  return order.material_stage === "check_stock";
+}
+
+function writeStoredViewMode(mode) {
+  try {
+    window?.localStorage?.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors in private browsing or test environments
+  }
+}
+
+function matchesStatusFilter(entry, filter, hasSearch) {
+  const { order, meta } = entry;
+  if (filter === "pre_prod") return PRE_PROD_CODES.has(order.pipeline_stage);
+  if (filter === "execution") return order.pipeline_stage === "execution";
+  if (filter === "needs_material") return meta.isActive && meta.needsMaterial;
+  if (filter === "packed_gate") {
+    return (order.items || []).some((it) => it.stage === "packed_ready");
+  }
+  if (filter === "payment_pending") return meta.isActive && meta.balanceInr > 0;
+  if (filter === "completed") return order.pipeline_stage === "completed";
+  if (filter === "on_hold") {
+    return order.pipeline_stage === "on_hold" || order.status === "on_hold";
+  }
+  if (filter === "lost") {
+    return order.pipeline_stage === "lost" || order.status === "lost";
+  }
+  return (
+    meta.isActive ||
+    (hasSearch &&
+      (order.pipeline_stage === "completed" || order.status === "completed"))
+  );
+}
+
+function matchesMistriFilter(entry, mistriFilter) {
+  if (mistriFilter === "all") return true;
+  if (mistriFilter === "unassigned") return !entry.meta.mistris.hasMistri;
+  return entry.meta.mistris.keySet.has(mistriFilter);
 }
 
 export default function AllOrdersBoard({
@@ -49,7 +88,13 @@ export default function AllOrdersBoard({
   onShowUndoToast,
 }) {
   const [filter, setFilter] = useState("active_all");
+  const [mistriFilter, setMistriFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("default");
+  const [viewMode, setViewMode] = useState(readStoredViewMode);
   const [searchQuery, setSearchQuery] = useState("");
+  const [collapsedGroups, setCollapsedGroups] = useState({});
+  const [expandedOrderIds, setExpandedOrderIds] = useState({});
+
   const [showNewLead, setShowNewLead] = useState(false);
   const [fullName, setFullName] = useState("");
   const [areaLandmark, setAreaLandmark] = useState("");
@@ -62,64 +107,95 @@ export default function AllOrdersBoard({
     [people]
   );
 
-  const pipelineStages = lookups?.pipeline_stages || [];
-  const materialStages = lookups?.material_stages || [];
+  const enrichedOrders = useMemo(
+    () =>
+      (orders || []).map((order) => ({
+        order,
+        meta: computeOrderBoardMeta(order, peopleById, lookups),
+      })),
+    [orders, peopleById, lookups]
+  );
+
+  const kpis = useMemo(
+    () => computeOrdersKpis(enrichedOrders),
+    [enrichedOrders]
+  );
+
+  const mistriOptions = useMemo(
+    () => buildMistriFilterOptions(enrichedOrders, people),
+    [enrichedOrders, people]
+  );
+
+  const filterCounts = useMemo(() => {
+    let preProd = 0;
+    let execution = 0;
+    let packedGate = 0;
+    let completed = 0;
+    let onHold = 0;
+    let lost = 0;
+    for (const { order } of enrichedOrders) {
+      if (PRE_PROD_CODES.has(order.pipeline_stage)) preProd += 1;
+      if (order.pipeline_stage === "execution") execution += 1;
+      if ((order.items || []).some((it) => it.stage === "packed_ready")) {
+        packedGate += 1;
+      }
+      if (order.pipeline_stage === "completed") completed += 1;
+      if (order.pipeline_stage === "on_hold" || order.status === "on_hold") {
+        onHold += 1;
+      }
+      if (order.pipeline_stage === "lost" || order.status === "lost") {
+        lost += 1;
+      }
+    }
+    return {
+      active_all: kpis.activeCount,
+      pre_prod: preProd,
+      execution,
+      needs_material: kpis.needsMaterialCount,
+      packed_gate: packedGate,
+      payment_pending: kpis.pendingPaymentOrdersCount,
+      completed,
+      on_hold: onHold,
+      lost,
+    };
+  }, [enrichedOrders, kpis]);
+
+  const selectionGuardRef = useRef({ enrichedOrders: [], filter: "active_all", mistriFilter: "all" });
+  selectionGuardRef.current = { enrichedOrders, filter, mistriFilter };
 
   useEffect(() => {
     if (!selectedOrderId) return;
-    const target = (orders || []).find((o) => o.id === selectedOrderId);
-    if (!target) return;
-    const isVisible =
-      filter === "pre_prod"
-        ? PRE_PROD_CODES.has(target.pipeline_stage)
-        : filter === "execution"
-        ? target.pipeline_stage === "execution"
-        : filter === "needs_material"
-        ? target.status === "active" && orderNeedsMaterial(target)
-        : filter === "packed_gate"
-        ? (target.items || []).some((it) => it.stage === "packed_ready")
-        : filter === "completed"
-        ? target.pipeline_stage === "completed"
-        : target.status === "active";
-    if (!isVisible) {
-      setFilter(target.pipeline_stage === "completed" ? "completed" : "active_all");
+    const {
+      enrichedOrders: curOrders,
+      filter: curFilter,
+      mistriFilter: curMistri,
+    } = selectionGuardRef.current;
+    const entry = curOrders.find((e) => e.order.id === selectedOrderId);
+    if (!entry) return;
+    if (curMistri !== "all" && !matchesMistriFilter(entry, curMistri)) {
+      setMistriFilter("all");
     }
+    if (!matchesStatusFilter(entry, curFilter, false)) {
+      const stage = entry.order.pipeline_stage;
+      setFilter(
+        stage === "completed" || stage === "on_hold" || stage === "lost"
+          ? stage
+          : "active_all"
+      );
+    }
+    setCollapsedGroups((prev) =>
+      prev[entry.meta.phase] ? { ...prev, [entry.meta.phase]: false } : prev
+    );
   }, [selectedOrderId]);
 
-  const filterCounts = useMemo(() => {
-    const all = orders || [];
-    return {
-      active_all: all.filter((o) => o.status === "active").length,
-      pre_prod: all.filter((o) => PRE_PROD_CODES.has(o.pipeline_stage)).length,
-      execution: all.filter((o) => o.pipeline_stage === "execution").length,
-      needs_material: all.filter(
-        (o) => o.status === "active" && orderNeedsMaterial(o)
-      ).length,
-      packed_gate: all.filter((o) =>
-        (o.items || []).some((it) => it.stage === "packed_ready")
-      ).length,
-      completed: all.filter((o) => o.pipeline_stage === "completed").length,
-    };
-  }, [orders]);
-
-  const filteredOrders = useMemo(() => {
+  const filteredEnriched = useMemo(() => {
     const hasSearch = Boolean(searchQuery.trim());
-    return (orders || []).filter((o) => {
-      const stageMatch =
-        filter === "pre_prod"
-          ? PRE_PROD_CODES.has(o.pipeline_stage)
-          : filter === "execution"
-          ? o.pipeline_stage === "execution"
-          : filter === "needs_material"
-          ? o.status === "active" && orderNeedsMaterial(o)
-          : filter === "packed_gate"
-          ? (o.items || []).some((it) => it.stage === "packed_ready")
-          : filter === "completed"
-          ? o.pipeline_stage === "completed"
-          : o.status === "active" || (hasSearch && o.pipeline_stage === "completed");
-      if (!stageMatch) return false;
+    const matched = enrichedOrders.filter((entry) => {
+      if (!matchesStatusFilter(entry, filter, hasSearch)) return false;
+      if (!matchesMistriFilter(entry, mistriFilter)) return false;
       if (!hasSearch) return true;
 
+      const o = entry.order;
       const fields = [
         o.customer_name,
         o.project_code,
@@ -144,12 +220,37 @@ export default function AllOrdersBoard({
       ];
       return matchesSearchQuery(searchQuery, fields);
     });
-  }, [orders, filter, searchQuery, peopleById]);
+    return sortEnrichedOrders(matched, sortBy);
+  }, [enrichedOrders, filter, mistriFilter, searchQuery, sortBy, peopleById]);
+
+  const orderGroups = useMemo(
+    () => groupEnrichedOrders(filteredEnriched, filter),
+    [filteredEnriched, filter]
+  );
 
   const selectedOrder = useMemo(
     () => (orders || []).find((o) => o.id === selectedOrderId) || null,
     [orders, selectedOrderId]
   );
+
+  function handleChangeViewMode(nextMode) {
+    setViewMode(nextMode);
+    writeStoredViewMode(nextMode);
+  }
+
+  function handleToggleGroup(groupId) {
+    setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  }
+
+  function handleToggleExpandOrder(orderId) {
+    setExpandedOrderIds((prev) => ({ ...prev, [orderId]: !prev[orderId] }));
+  }
+
+  function handleResetFilters() {
+    setFilter("active_all");
+    setMistriFilter("all");
+    setSearchQuery("");
+  }
 
   async function handleCreateLead(e) {
     e.preventDefault();
@@ -181,12 +282,46 @@ export default function AllOrdersBoard({
     }
   }
 
+  const filterPills = [
+    { id: "active_all", label: `All Active (${filterCounts.active_all})` },
+    { id: "pre_prod", label: `Pre-Prod (${filterCounts.pre_prod})` },
+    { id: "execution", label: `In Execution (${filterCounts.execution})` },
+    {
+      id: "needs_material",
+      label: `Needs Material (${filterCounts.needs_material})`,
+    },
+    { id: "packed_gate", label: `Packed Gate (${filterCounts.packed_gate})` },
+    {
+      id: "payment_pending",
+      label: `Balance Due (${filterCounts.payment_pending})`,
+    },
+    { id: "completed", label: `Completed (${filterCounts.completed})` },
+    ...(filterCounts.on_hold > 0 || filter === "on_hold"
+      ? [{ id: "on_hold", label: `On Hold (${filterCounts.on_hold})` }]
+      : []),
+    ...(filterCounts.lost > 0 || filter === "lost"
+      ? [{ id: "lost", label: `Lost (${filterCounts.lost})` }]
+      : []),
+  ];
+
+  const hasActiveFilters =
+    filter !== "active_all" ||
+    mistriFilter !== "all" ||
+    Boolean(searchQuery.trim());
+
   return (
     <div className="space-y-4 pb-28">
-      {/* Instant Search + Filter Pills + New Lead */}
+      {/* Clickable Summary KPI Strip */}
+      <OrdersKpiStrip
+        kpis={kpis}
+        activeFilter={filter}
+        onSelectFilter={setFilter}
+      />
+
+      {/* Search + View Switcher + New Lead + Filters */}
       <div className="space-y-2.5">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[220px]">
             <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               value={searchQuery}
@@ -197,12 +332,40 @@ export default function AllOrdersBoard({
             {searchQuery && (
               <button
                 type="button"
+                aria-label="Clear search"
                 onClick={() => setSearchQuery("")}
                 className="min-h-0 absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Orders view switcher"
+            className="flex items-center bg-white border border-stone-200 rounded-lg p-1 gap-0.5 shrink-0"
+          >
+            {[
+              { id: "list", label: "List", Icon: List },
+              { id: "cards", label: "Cards", Icon: LayoutGrid },
+              { id: "board", label: "Board", Icon: Columns3 },
+            ].map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleChangeViewMode(id)}
+                aria-pressed={viewMode === id}
+                className={`min-h-[36px] px-2.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition ${
+                  viewMode === id
+                    ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
+                    : "text-stone-600 hover:text-stone-900 hover:bg-stone-100"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}</span>
+              </button>
+            ))}
           </div>
 
           <button
@@ -215,34 +378,55 @@ export default function AllOrdersBoard({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          {[
-            { id: "active_all", label: `All Active (${filterCounts.active_all})` },
-            { id: "pre_prod", label: `Pre-Prod (${filterCounts.pre_prod})` },
-            { id: "execution", label: `In Execution (${filterCounts.execution})` },
-            {
-              id: "needs_material",
-              label: `Needs Material (${filterCounts.needs_material})`,
-            },
-            {
-              id: "packed_gate",
-              label: `Packed Gate (${filterCounts.packed_gate})`,
-            },
-            { id: "completed", label: `Completed (${filterCounts.completed})` },
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setFilter(f.id)}
-              className={`min-h-[38px] px-3.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap tabular-nums transition ${
-                filter === f.id
-                  ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
-                  : "bg-white text-stone-700 border border-stone-200 hover:bg-stone-50"
-              }`}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {filterPills.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                className={`min-h-[38px] px-3.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap tabular-nums transition ${
+                  filter === f.id
+                    ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
+                    : "bg-white text-stone-700 border border-stone-200 hover:bg-stone-50"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <select
+              aria-label="Filter by Mistri"
+              value={mistriFilter}
+              onChange={(e) => setMistriFilter(e.target.value)}
+              className="min-h-[40px] px-3 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-700 outline-none focus:border-tfc-oxblood"
             >
-              {f.label}
-            </button>
-          ))}
+              <option value="all">All Mistris</option>
+              <option value="unassigned">
+                Unassigned ({mistriOptions.unassignedCount})
+              </option>
+              {mistriOptions.options.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.name} ({m.count})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Sort orders"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="min-h-[40px] px-3 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-700 outline-none focus:border-tfc-oxblood"
+            >
+              <option value="default">Sort: Phase &amp; Recent</option>
+              <option value="recent">Sort: Recent Activity</option>
+              <option value="balance_desc">Sort: Highest Balance Due</option>
+              <option value="value_desc">Sort: Highest Deal Value</option>
+              <option value="name_asc">Sort: Customer A–Z</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -290,8 +474,7 @@ export default function AllOrdersBoard({
             className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
           />
           <p className="text-[11px] text-stone-500">
-            Order code is generated automatically. Deal ₹ and target delivery
-            date can be added later.
+            Order code is generated automatically. Deal ₹ can be added later.
           </p>
           <div className="flex justify-end gap-2">
             <button
@@ -313,209 +496,109 @@ export default function AllOrdersBoard({
         </form>
       )}
 
-      {/* 3-Column Order Tiles Grid */}
-      {filteredOrders.length === 0 ? (
-        <div className="bg-white rounded-lg border border-stone-200 p-8 text-center text-sm text-stone-500">
-          No orders match this filter. Tap <b>New Lead</b> or tell the AI bar{" "}
-          <i>&ldquo;Manoj Sharma Ajmer Road ka naya lead daal do, modular kitchen&rdquo;</i>.
+      {/* Orders Display: Grouped Command List / Cards / Board */}
+      {orderGroups.length === 0 ? (
+        <div className="bg-white rounded-lg border border-stone-200 p-8 text-center space-y-3">
+          <p className="text-sm text-stone-500">
+            No orders match this filter. Tap <b>New Lead</b> or tell the AI bar{" "}
+            <i>
+              &ldquo;Manoj Sharma Ajmer Road ka naya lead daal do, modular
+              kitchen&rdquo;
+            </i>
+            .
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="min-h-[40px] px-4 rounded-lg border border-stone-300 text-xs font-bold text-stone-700 hover:bg-stone-50 transition"
+            >
+              Clear Filters
+            </button>
+          )}
         </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {filteredOrders.map((order) => {
-            const items = order.items || [];
-            const mats = order.item_materials || [];
-            const isSelected = selectedOrderId === order.id;
-
-            const inShopCount = items.filter((i) => i.stage === "in_shop").length;
-            const packedCount = items.filter((i) => i.stage === "packed_ready").length;
-            const atSiteCount = items.filter((i) => i.stage === "at_site").length;
-            const qcDoneCount = items.filter((i) => i.stage === "qc_done").length;
-
-            const needMatCount = mats.filter((m) => m.status === "needed").length;
-            const ordMatCount = mats.filter((m) => m.status === "ordered").length;
-            const shopMatCount = mats.filter((m) => m.status === "in_shop").length;
-
-            const showPaymentGateAlert =
-              packedCount > 0 && order.payment_stage !== "payment_complete";
-
-            const stageLabel =
-              pipelineStages.find((s) => s.code === order.pipeline_stage)?.label ||
-              order.pipeline_stage;
-            const matTrackLabel =
-              materialStages.find((m) => m.code === order.material_stage)?.label ||
-              order.material_stage;
-            const pricing = computeOrderPricingSummary(order);
-
+      ) : viewMode === "list" ? (
+        <div className="space-y-5">
+          {orderGroups.map((group) => {
+            const isCollapsed = Boolean(collapsedGroups[group.id]);
             return (
-              <div
-                key={order.id}
-                id={`order-card-${order.id}`}
-                onClick={() => onSelectOrder(order.id)}
-                className={`bg-white rounded-lg border p-4 cursor-pointer transition flex flex-col justify-between gap-3 hover:shadow-md ${
-                  isSelected
-                    ? "border-tfc-oxblood ring-2 ring-tfc-blush-border shadow-md"
-                    : "border-stone-200"
-                }`}
-              >
-                <div className="space-y-2.5">
-                  {/* Header: Code + Deal Value */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono font-bold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded">
-                      #{order.project_code}
-                    </span>
-                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                      {pricing.effectiveTotal > 0 ? (
-                        <span className="text-[11px] font-bold text-stone-700 bg-stone-100 px-2 py-0.5 rounded-md inline-flex items-center gap-1 tabular-nums">
-                          <span>
-                            {formatINR(order.paid_cache_inr)} /{" "}
-                            {formatINR(pricing.effectiveTotal)}
-                          </span>
-                          {pricing.totalSource === "items_sum" && (
-                            <span className="text-[10px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded">
-                              {pricing.isPartial
-                                ? `Items ${pricing.pricedCount}/${pricing.totalCount}`
-                                : "From items"}
-                            </span>
-                          )}
-                        </span>
-                      ) : Number(order.paid_cache_inr) > 0 ? (
-                        <span className="text-[11px] font-bold text-sky-900 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md tabular-nums">
-                          {formatINR(order.paid_cache_inr)} received
-                        </span>
-                      ) : null}
-                      <ChevronRight className="w-4 h-4 text-stone-400" />
-                    </div>
-                  </div>
-
-                  {/* Customer + Locality + Scope */}
-                  <div className="space-y-0.5">
-                    <h3 className="font-bold text-base text-stone-900 leading-snug">
-                      {order.customer_name}
-                    </h3>
-                    {order.site_area_landmark &&
-                      !(order.customer_name || "")
-                        .toLowerCase()
-                        .includes(order.site_area_landmark.toLowerCase()) && (
-                        <div className="text-[11px] font-medium text-stone-500">
-                          {order.site_area_landmark}
-                        </div>
-                      )}
-                    {order.rough_scope && (
-                      <p className="text-xs text-stone-600 line-clamp-2 pt-0.5">
-                        {order.rough_scope}
-                      </p>
+              <section key={group.id} className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleGroup(group.id)}
+                  aria-expanded={!isCollapsed}
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-white border border-stone-200 flex items-center justify-between gap-2 text-left hover:bg-stone-50 transition"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {isCollapsed ? (
+                      <ChevronRight className="w-4 h-4 text-stone-500 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-stone-500 shrink-0" />
                     )}
-                  </div>
-
-                  {/* Stage & Payment Pills */}
-                  <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
                     <span
-                      className={`font-semibold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${
-                        order.pipeline_stage === "completed"
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                          : "bg-tfc-blush text-tfc-oxblood border-tfc-blush-border"
-                      }`}
-                    >
-                      {order.pipeline_stage === "completed" && (
-                        <Check className="w-3 h-3 shrink-0" />
-                      )}
-                      <span>{stageLabel}</span>
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${group.dotClass}`}
+                    />
+                    <span className="font-bold text-sm text-stone-900">
+                      {group.title}
                     </span>
                     <span
-                      className={`font-semibold px-2 py-0.5 rounded-full border ${
-                        PAYMENT_STAGE_PILL_CLASS[order.payment_stage] ||
-                        "bg-stone-100 text-stone-700 border-stone-200"
-                      }`}
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full border tabular-nums ${group.badgeClass}`}
                     >
-                      Pay:{" "}
-                      {PAYMENT_STAGE_LABELS[order.payment_stage] ||
-                        order.payment_stage.replace(/_/g, " ")}
+                      {group.entries.length}
                     </span>
-                    {order.promised_delivery_date && (
-                      <span className="text-stone-500 font-medium">
-                        Due {formatDate(order.promised_delivery_date)}
-                      </span>
-                    )}
+                    <span className="hidden sm:inline text-xs text-stone-500 truncate">
+                      · {group.subtitle}
+                    </span>
                   </div>
-                </div>
-
-                {/* Bottom Status Strip: Item Stages + Material Status Side-by-Side */}
-                <div className="space-y-2 pt-2.5 border-t border-stone-100">
-                  <div className="flex items-center gap-1.5 flex-wrap text-[11px] tabular-nums">
-                    {items.length === 0 ? (
-                      <span className="px-2 py-0.5 rounded-md bg-stone-50 text-stone-400 border border-stone-200">
-                        No items yet
-                      </span>
-                    ) : (
-                      <>
-                        {inShopCount > 0 && (
-                          <span className="font-semibold px-2 py-0.5 rounded-md bg-stone-100 text-stone-800">
-                            In Shop: {inShopCount}
-                          </span>
-                        )}
-                        {packedCount > 0 && (
-                          <span className="font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950">
-                            Packed: {packedCount}
-                          </span>
-                        )}
-                        {atSiteCount > 0 && (
-                          <span className="font-semibold px-2 py-0.5 rounded-md bg-sky-100 text-sky-900">
-                            At Site: {atSiteCount}
-                          </span>
-                        )}
-                        {qcDoneCount > 0 && (
-                          <span className="font-semibold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900">
-                            QC Done: {qcDoneCount}
-                          </span>
-                        )}
-                      </>
-                    )}
-
-                    {/* Material Status Pill */}
-                    {mats.length > 0 ? (
-                      needMatCount > 0 ? (
-                        <span className="font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-200 inline-flex items-center gap-1">
-                          <Layers className="w-3 h-3 shrink-0" />
-                          <span>{needMatCount} To Order</span>
-                        </span>
-                      ) : ordMatCount > 0 ? (
-                        <span className="font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-900 border border-sky-200 inline-flex items-center gap-1">
-                          <Layers className="w-3 h-3 shrink-0" />
-                          <span>{ordMatCount} Ordered</span>
-                        </span>
-                      ) : (
-                        <span className="font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
-                          <Layers className="w-3 h-3 shrink-0" />
-                          <span>{shopMatCount} In Shop</span>
-                        </span>
-                      )
-                    ) : (
-                      order.material_stage !== "not_started" && (
-                        <span
-                          className={`font-semibold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${
-                            order.material_stage === "all_in_shop"
-                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                              : "bg-sky-50 text-sky-900 border-sky-200"
-                          }`}
-                        >
-                          <Layers className="w-3 h-3 shrink-0" />
-                          <span>{matTrackLabel}</span>
-                        </span>
-                      )
-                    )}
-                  </div>
-
-                  {showPaymentGateAlert && (
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-950 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                      <span>Pre-Dispatch Gate: Packed while payment pending</span>
-                    </div>
+                  {group.pendingInr > 0 && (
+                    <span className="text-xs font-bold text-tfc-oxblood tabular-nums shrink-0">
+                      {formatINR(group.pendingInr)} due
+                    </span>
                   )}
-                </div>
-              </div>
+                </button>
+
+                {!isCollapsed && (
+                  <div className="space-y-2">
+                    <div className="hidden md:grid md:grid-cols-12 gap-3 px-3.5 pt-0.5 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                      <div className="md:col-span-4 pl-10">
+                        Order &amp; Scope
+                      </div>
+                      <div className="md:col-span-2">Stage &amp; Material</div>
+                      <div className="md:col-span-2">Item Progress</div>
+                      <div className="md:col-span-2">Mistris</div>
+                      <div className="md:col-span-2 text-right pr-5">
+                        Payment
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {group.entries.map((entry) => (
+                        <OrderCommandRow
+                          key={entry.order.id}
+                          entry={entry}
+                          peopleById={peopleById}
+                          isSelected={selectedOrderId === entry.order.id}
+                          isExpanded={Boolean(expandedOrderIds[entry.order.id])}
+                          onToggleExpand={handleToggleExpandOrder}
+                          onSelectOrder={onSelectOrder}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
             );
           })}
         </div>
+      ) : (
+        <OrderBoardViews
+          viewMode={viewMode}
+          groups={orderGroups}
+          selectedOrderId={selectedOrderId}
+          collapsedGroups={collapsedGroups}
+          onToggleGroup={handleToggleGroup}
+          onSelectOrder={onSelectOrder}
+        />
       )}
 
       {/* Slide-Over Order Workspace Drawer */}
