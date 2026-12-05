@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Clock, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock, Loader2, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
 import AttachmentButton from "../AttachmentButton";
 import FurnitureLoader from "../FurnitureLoader";
@@ -83,7 +83,12 @@ export default function MunimLedgerTab({
 }) {
   const [pendingExpanded, setPendingExpanded] = useState(true);
   const [previewMedia, setPreviewMedia] = useState(null);
+  const [showFilters, setShowFilters] = useState(false);
   const datePresets = getLedgerDatePresets();
+  const activeFilterCount =
+    (ledgerAccount ? 1 : 0) +
+    (ledgerType ? 1 : 0) +
+    (ledgerPreset === "custom" ? 1 : 0);
 
   const totalIn =
     typeof ledgerMeta?.total_in_inr === "number"
@@ -105,9 +110,9 @@ export default function MunimLedgerTab({
   return (
     <div className="space-y-4">
       {/* Ledger Filter Bar */}
-      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm">
-        <form onSubmit={onSubmitSearch} className="flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1">
+      <div className="bg-white rounded-lg border border-stone-200 p-3.5 space-y-2.5 shadow-sm">
+        <form onSubmit={onSubmitSearch} className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5 pointer-events-none" />
             <input
               value={ledgerSearch}
@@ -126,23 +131,20 @@ export default function MunimLedgerTab({
               </button>
             )}
           </div>
-          <select
-            value={ledgerAccount}
-            onChange={(e) => onSelectAccount(e.target.value)}
-            className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm bg-white"
-          >
-            <option value="">All Accounts</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.display_name}>
-                {a.display_name}
-              </option>
-            ))}
-          </select>
           <button
-            type="submit"
-            className="min-h-[44px] px-4 rounded-lg bg-stone-900 text-white text-xs font-bold"
+            type="button"
+            aria-expanded={showFilters}
+            onClick={() => setShowFilters((v) => !v)}
+            className={`sm:hidden min-h-[44px] px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 tabular-nums transition ${
+              showFilters || activeFilterCount > 0
+                ? "bg-tfc-blush border-tfc-blush-border text-tfc-oxblood"
+                : "bg-white border-stone-300 text-stone-700"
+            }`}
           >
-            Filter
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+            </span>
           </button>
           <button
             type="button"
@@ -155,14 +157,14 @@ export default function MunimLedgerTab({
           </button>
         </form>
 
-        {/* Date Preset Pills + Custom Date Pickers */}
-        <div className="flex items-center gap-1.5 flex-wrap">
+        {/* Date Preset Pills (Single Horizontal Rail on Mobile) */}
+        <div className="flex items-center gap-1.5 flex-nowrap sm:flex-wrap overflow-x-auto no-scrollbar pb-0.5">
           {datePresets.map((p) => (
             <button
               key={p.id}
               type="button"
               onClick={() => onSelectPreset?.(p.id)}
-              className={`min-h-[44px] px-3 rounded-full text-xs font-semibold transition ${
+              className={`min-h-[40px] px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                 ledgerPreset === p.id
                   ? "bg-tfc-espresso text-tfc-linen shadow-sm"
                   : "bg-stone-100 text-stone-700 hover:bg-stone-200"
@@ -173,47 +175,70 @@ export default function MunimLedgerTab({
           ))}
         </div>
 
-        {ledgerPreset === "custom" && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
-              <span>From</span>
-              <input
-                type="date"
-                aria-label="Date from"
-                value={ledgerDateFrom}
-                onChange={(e) => onChangeDate?.("from", e.target.value)}
-                className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-xs bg-white text-stone-900 tabular-nums"
-              />
-            </label>
-            <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
-              <span>To</span>
-              <input
-                type="date"
-                aria-label="Date to"
-                value={ledgerDateTo}
-                onChange={(e) => onChangeDate?.("to", e.target.value)}
-                className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-xs bg-white text-stone-900 tabular-nums"
-              />
-            </label>
-          </div>
-        )}
-
-        {/* Entry Type Filter Pills */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {ENTRY_TYPE_PILLS.map(([val, label]) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => onSelectType(val)}
-              className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold ${
-                ledgerType === val
-                  ? "bg-tfc-oxblood text-tfc-linen"
-                  : "bg-stone-100 text-stone-700 hover:bg-stone-200"
-              }`}
+        {/* Collapsible Secondary Filters on Mobile, Always Open on Desktop */}
+        <div
+          className={`${
+            showFilters || ledgerPreset === "custom" ? "block" : "hidden sm:block"
+          } space-y-2.5 pt-2 border-t border-stone-100`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by account"
+              value={ledgerAccount}
+              onChange={(e) => onSelectAccount(e.target.value)}
+              className="min-h-[42px] px-3 rounded-lg border border-stone-300 text-xs sm:text-sm bg-white"
             >
-              {label}
-            </button>
-          ))}
+              <option value="">All Accounts</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.display_name}>
+                  {a.display_name}
+                </option>
+              ))}
+            </select>
+
+            {ledgerPreset === "custom" && (
+              <>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
+                  <span>From</span>
+                  <input
+                    type="date"
+                    aria-label="Date from"
+                    value={ledgerDateFrom}
+                    onChange={(e) => onChangeDate?.("from", e.target.value)}
+                    className="min-h-[42px] px-3 rounded-lg border border-stone-300 text-xs bg-white text-stone-900 tabular-nums"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
+                  <span>To</span>
+                  <input
+                    type="date"
+                    aria-label="Date to"
+                    value={ledgerDateTo}
+                    onChange={(e) => onChangeDate?.("to", e.target.value)}
+                    className="min-h-[42px] px-3 rounded-lg border border-stone-300 text-xs bg-white text-stone-900 tabular-nums"
+                  />
+                </label>
+              </>
+            )}
+          </div>
+
+          {/* Entry Type Filter Pills */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {ENTRY_TYPE_PILLS.map(([val, label]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => onSelectType(val)}
+                className={`min-h-[40px] px-3 rounded-full text-xs font-semibold transition ${
+                  ledgerType === val
+                    ? "bg-tfc-oxblood text-tfc-linen"
+                    : "bg-stone-100 text-stone-700 hover:bg-stone-200"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -348,37 +373,37 @@ export default function MunimLedgerTab({
         </div>
       )}
 
-      {/* Transaction List */}
-      <div className="bg-white rounded-lg border border-stone-200 p-4 space-y-3 shadow-sm">
+      {/* Transaction Passbook Rows */}
+      <div className="bg-white rounded-lg border border-stone-200 shadow-sm overflow-hidden">
         {ledgerLoading && ledgerRows.length === 0 ? (
-          <div className="py-6">
+          <div className="p-6">
             <FurnitureLoader variant="inline" label="Loading Zoho passbook entries" />
           </div>
         ) : ledgerRows.length === 0 ? (
-          <p className="text-xs text-stone-500 py-4 text-center">
+          <p className="text-xs text-stone-500 py-6 text-center">
             No ledger entries match the current filters.
           </p>
         ) : (
           <div
-            className={
+            className={`divide-y divide-stone-100 ${
               ledgerLoading && ledgerRows.length > 0
-                ? "space-y-2 opacity-60 transition-opacity"
-                : "space-y-2"
-            }
+                ? "opacity-60 transition-opacity"
+                : ""
+            }`}
           >
             {ledgerRows.map((tx, idx) => {
               const showSign = tx.direction === "in" ? "+" : tx.direction === "out" ? "-" : "";
               return (
                 <div
                   key={`${tx.entry_type}-${tx.id}-${tx.account_name || ""}-${tx.reference_number || ""}-${idx}`}
-                  className="p-3 rounded-lg bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  className="px-3.5 py-2.5 hover:bg-stone-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs transition"
                 >
-                  <div className="space-y-1 min-w-0">
+                  <div className="space-y-0.5 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-semibold text-stone-500 tabular-nums">
                         {formatDate(tx.date)}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-white border border-stone-200 font-bold text-[11px] inline-flex items-center">
+                      <span className="px-2 py-0.5 rounded-full bg-stone-50 border border-stone-200 font-bold text-[11px] inline-flex items-center">
                         {renderEntryBadge(tx)}
                       </span>
                       <span className="text-stone-600 font-medium">
@@ -398,20 +423,22 @@ export default function MunimLedgerTab({
                         {tx.description}
                       </div>
                     )}
-                    <div className="flex items-center gap-3 text-[11px] text-stone-500 flex-wrap">
-                      {tx.account_name && (
-                        <span>
-                          Account: <b>{tx.account_name}</b>
-                        </span>
-                      )}
-                      {tx.reference_number && (
-                        <span className="font-mono">{tx.reference_number}</span>
-                      )}
-                    </div>
+                    {(tx.account_name || tx.reference_number) && (
+                      <div className="flex items-center gap-3 text-[11px] text-stone-500 flex-wrap">
+                        {tx.account_name && (
+                          <span>
+                            Account: <b>{tx.account_name}</b>
+                          </span>
+                        )}
+                        {tx.reference_number && (
+                          <span className="font-mono">{tx.reference_number}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 tabular-nums">
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1.5 shrink-0 tabular-nums">
                     <div
-                      className={`text-base font-bold ${
+                      className={`text-sm sm:text-base font-bold ${
                         AMT_COLOR_MAP[tx.direction] || "text-stone-900"
                       }`}
                     >
@@ -435,12 +462,12 @@ export default function MunimLedgerTab({
         )}
 
         {ledgerMeta?.truncated && onLoadMore && (
-          <div className="pt-1 flex justify-center">
+          <div className="p-3 border-t border-stone-100 flex justify-center bg-stone-50/50">
             <button
               type="button"
               disabled={ledgerLoadingMore || ledgerLoading}
               onClick={onLoadMore}
-              className="min-h-[44px] px-5 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-stone-800 flex items-center gap-2 tabular-nums disabled:opacity-60"
+              className="min-h-[44px] px-5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-stone-800 flex items-center gap-2 tabular-nums disabled:opacity-60"
             >
               {ledgerLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>

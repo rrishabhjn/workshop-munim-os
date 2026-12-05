@@ -1,4 +1,5 @@
 import { Loader2 } from "lucide-react";
+import ModalShell from "../ui/ModalShell";
 import LocationSplitPicker from "./LocationSplitPicker";
 import { formatHhmm, formatReadableDate, previewCellMath } from "./attendanceUtils";
 
@@ -22,32 +23,19 @@ export default function AttendanceModals({
     <>
       {/* Inline Add New Worker Modal */}
       {newWorkerCol !== null && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateInlineWorker}
-            className="bg-white rounded-xl max-w-sm w-full p-4 space-y-3 shadow-xl"
-          >
-            <div className="text-sm font-bold text-stone-900">
-              Add New Workshop Worker
-            </div>
-            <input
-              value={newWorkerName}
-              onChange={(e) => setNewWorkerName(e.target.value)}
-              placeholder="Full Name (e.g. Suresh Ji) *"
-              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-              required
-            />
-            <input
-              value={newWorkerHindiName}
-              onChange={(e) => setNewWorkerHindiName(e.target.value)}
-              placeholder="Hindi Name (हिन्दी नाम, e.g. सुरेश जी)"
-              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-            />
-            <div className="flex justify-end gap-2">
+        <ModalShell
+          open
+          onClose={() => setNewWorkerCol(null)}
+          title="Add New Workshop Worker"
+          maxWidth="max-w-sm"
+          align="center"
+          onSubmit={handleCreateInlineWorker}
+          footer={
+            <>
               <button
                 type="button"
                 onClick={() => setNewWorkerCol(null)}
-                className="min-h-[44px] px-4 rounded-lg border border-stone-300 text-xs font-bold"
+                className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white text-xs font-bold"
               >
                 Cancel
               </button>
@@ -59,21 +47,56 @@ export default function AttendanceModals({
                 {addingWorker && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{addingWorker ? "Adding..." : "Save Worker"}</span>
               </button>
-            </div>
-          </form>
-        </div>
+            </>
+          }
+        >
+          <input
+            value={newWorkerName}
+            onChange={(e) => setNewWorkerName(e.target.value)}
+            placeholder="Full Name (e.g. Suresh Ji) *"
+            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
+            required
+          />
+          <input
+            value={newWorkerHindiName}
+            onChange={(e) => setNewWorkerHindiName(e.target.value)}
+            placeholder="Hindi Name (हिन्दी नाम, e.g. सुरेश जी)"
+            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
+          />
+        </ModalShell>
       )}
 
       {/* Single Cell Bottom-Sheet / Modal Editor */}
       {editingCell && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-3">
-          <form
-            onSubmit={handleSaveCellModal}
-            className="bg-white rounded-xl max-w-md w-full p-4 space-y-3 shadow-xl"
-          >
-            <div className="text-sm font-bold text-stone-900">
-              {editingCell.worker_name} · {formatReadableDate(editingCell.work_date, true)}
-            </div>
+        <ModalShell
+          open
+          onClose={() => setEditingCell(null)}
+          title={`${editingCell.worker_name} · ${formatReadableDate(editingCell.work_date, true)}`}
+          maxWidth="max-w-md"
+          align="sheet"
+          onSubmit={handleSaveCellModal}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setEditingCell(null)}
+                className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white text-xs font-bold"
+              >
+                Close
+              </button>
+              {!isLocked && !editingCell.is_attributed && (
+                <button
+                  type="submit"
+                  disabled={savingCell}
+                  className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
+                >
+                  {savingCell && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{savingCell ? "Saving..." : "Save"}</span>
+                </button>
+              )}
+            </>
+          }
+        >
             {(isLocked || editingCell.is_attributed) && (
               <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-950">
                 {isLocked
@@ -188,27 +211,7 @@ export default function AttendanceModals({
               placeholder="Optional note"
               className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
             />
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setEditingCell(null)}
-                className="min-h-[44px] px-4 rounded-lg border border-stone-300 text-xs font-bold"
-              >
-                Close
-              </button>
-              {!isLocked && !editingCell.is_attributed && (
-                <button
-                  type="submit"
-                  disabled={savingCell}
-                  className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
-                >
-                  {savingCell && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{savingCell ? "Saving..." : "Save"}</span>
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
+        </ModalShell>
       )}
     </>
   );

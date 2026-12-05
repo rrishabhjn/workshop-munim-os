@@ -190,7 +190,7 @@ describe("Unified Search, Date Presets & Ledger Regression Tests", () => {
 
     const searchInput = screen.getByPlaceholderText(/Search Party \/ Worker/i);
     fireEvent.change(searchInput, { target: { value: "jiten" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Filter$/i }));
+    fireEvent.submit(searchInput.closest("form"));
 
     await waitFor(() => {
       expect(screen.getByText("Jeetu")).toBeInTheDocument();

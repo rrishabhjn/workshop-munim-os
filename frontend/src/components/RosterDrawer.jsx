@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Archive, Hammer, Loader2, Pencil, UserPlus, X } from "lucide-react";
+import { Archive, Hammer, Loader2, Pencil, UserPlus } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { toast } from "../lib/toast";
+import DrawerShell from "./ui/DrawerShell";
+import Field from "./ui/Field";
 
 function csvToArray(val) {
   return (val || "")
@@ -21,6 +23,7 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
   const [payoutAliases, setPayoutAliases] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  const [confirmArchiveId, setConfirmArchiveId] = useState(null);
 
   if (!open) return null;
 
@@ -87,6 +90,7 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
   }
 
   async function handleArchivePerson(personId) {
+    setConfirmArchiveId(null);
     setSaving(true);
     try {
       await apiFetch(`/api/munim/people/${personId}`, {
@@ -105,31 +109,24 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex justify-end">
-      <div className="bg-white w-full max-w-md h-full flex flex-col shadow-2xl">
-        <div className="p-4 border-b border-stone-200 flex items-center justify-between">
-          <div>
-            <h2 className="font-bold text-base text-stone-900">
-              Team &amp; Mistri Roster
-            </h2>
-            <p className="text-xs text-stone-500">
-              Office staff log in; Mistris &amp; Karigars receive WhatsApp Job Cards
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-stone-100"
-          >
-            <X className="w-5 h-5 text-stone-600" />
-          </button>
-        </div>
+  function handleDrawerClose() {
+    setConfirmArchiveId(null);
+    onClose?.();
+  }
 
-        <div className="p-4 overflow-y-auto flex-1 space-y-5">
-          <form
-            onSubmit={handleSubmit}
-            className="bg-stone-50 rounded-lg border border-stone-200 p-3.5 space-y-3"
-          >
+  return (
+    <DrawerShell
+      open={open}
+      onClose={handleDrawerClose}
+      title="Team & Mistri Roster"
+      subtitle="Office staff log in; Mistris & Karigars receive WhatsApp Job Cards"
+      maxWidth="max-w-md"
+      bodyClassName="p-4 overflow-y-auto flex-1 space-y-5"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="bg-stone-50 rounded-lg border border-stone-200 p-3.5 space-y-3"
+      >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-xs font-bold text-tfc-oxblood uppercase">
                 <UserPlus className="w-4 h-4" />
@@ -152,66 +149,80 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
                 {err}
               </div>
             )}
-            <input
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Full Name (e.g. Ramesh Mistri, Rahul)"
-              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-              required
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={personType}
-                onChange={(e) => {
-                  setPersonType(e.target.value);
-                  setRoleTag(
-                    e.target.value === "operator" ? "estimator" : "mistri"
-                  );
-                }}
-                className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 text-sm bg-white"
-              >
-                <option value="salaried_karigar">Shop / Site Mistri (Salaried)</option>
-                <option value="contractor_mistri">Contractor Mistri</option>
-                <option value="operator">Office Staff (App Login)</option>
-              </select>
-              <select
-                value={roleTag}
-                onChange={(e) => setRoleTag(e.target.value)}
-                className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 text-sm bg-white"
-              >
-                <option value="mistri">Mistri / Karigar</option>
-                <option value="estimator">Estimator</option>
-                <option value="purchase">Inventory / Purchase</option>
-                <option value="qc">QC / Head Karigar</option>
-                <option value="clerk">Clerk / Munim</option>
-              </select>
-            </div>
-            <input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="WhatsApp Phone (optional)"
-              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-            />
-            {personType === "operator" && (
+            <Field label="Full Name" required>
               <input
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Google Login Email (optional)"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Full Name (e.g. Ramesh Mistri, Rahul)"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
+                required
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Worker Type">
+                <select
+                  value={personType}
+                  onChange={(e) => {
+                    setPersonType(e.target.value);
+                    setRoleTag(
+                      e.target.value === "operator" ? "estimator" : "mistri"
+                    );
+                  }}
+                  className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 text-sm bg-white"
+                >
+                  <option value="salaried_karigar">Shop / Site Mistri (Salaried)</option>
+                  <option value="contractor_mistri">Contractor Mistri</option>
+                  <option value="operator">Office Staff (App Login)</option>
+                </select>
+              </Field>
+              <Field label="Role">
+                <select
+                  value={roleTag}
+                  onChange={(e) => setRoleTag(e.target.value)}
+                  className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 text-sm bg-white"
+                >
+                  <option value="mistri">Mistri / Karigar</option>
+                  <option value="estimator">Estimator</option>
+                  <option value="purchase">Inventory / Purchase</option>
+                  <option value="qc">QC / Head Karigar</option>
+                  <option value="clerk">Clerk / Munim</option>
+                </select>
+              </Field>
+            </div>
+            <Field label="WhatsApp Phone">
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="WhatsApp Phone (optional)"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm tabular-nums"
+              />
+            </Field>
+            {personType === "operator" && (
+              <Field label="Google Login Email">
+                <input
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Google Login Email (optional)"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
+                />
+              </Field>
+            )}
+            <Field label="Nicknames / Voice Aliases">
+              <input
+                value={aliases}
+                onChange={(e) => setAliases(e.target.value)}
+                placeholder="Nicknames / Voice Aliases (comma-separated, e.g. Ramu)"
                 className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
               />
-            )}
-            <input
-              value={aliases}
-              onChange={(e) => setAliases(e.target.value)}
-              placeholder="Nicknames / Voice Aliases (comma-separated, e.g. Ramu)"
-              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-            />
-            <input
-              value={payoutAliases}
-              onChange={(e) => setPayoutAliases(e.target.value)}
-              placeholder="Bank Account Holder Name (if paid via family/other, e.g. Ruksar Bano)"
-              className="w-full min-h-[44px] px-3 rounded-lg border border-tfc-blush-border bg-white text-sm"
-            />
+            </Field>
+            <Field label="Bank Account Holder / Family Payee">
+              <input
+                value={payoutAliases}
+                onChange={(e) => setPayoutAliases(e.target.value)}
+                placeholder="Bank Account Holder Name (if paid via family/other, e.g. Ruksar Bano)"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-tfc-blush-border bg-white text-sm"
+              />
+            </Field>
             <button
               type="submit"
               disabled={saving}
@@ -273,20 +284,39 @@ export default function RosterDrawer({ open, onClose, people, onSaved }) {
                   >
                     <Pencil className="w-3.5 h-3.5 text-stone-600" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleArchivePerson(p.id)}
-                    title="Archive"
-                    className="min-h-[38px] min-w-[38px] rounded-lg border border-rose-200 bg-rose-50 flex items-center justify-center hover:bg-rose-100"
-                  >
-                    <Archive className="w-3.5 h-3.5 text-rose-700" />
-                  </button>
+                  {confirmArchiveId === p.id ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleArchivePerson(p.id)}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold disabled:opacity-60 transition"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmArchiveId(null)}
+                        className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 bg-white text-xs font-semibold text-stone-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmArchiveId(p.id)}
+                      title="Archive"
+                      aria-label={`Archive ${p.full_name}`}
+                      className="min-h-[38px] min-w-[38px] rounded-lg border border-rose-200 bg-rose-50 flex items-center justify-center hover:bg-rose-100"
+                    >
+                      <Archive className="w-3.5 h-3.5 text-rose-700" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
           </div>
-        </div>
-      </div>
-    </div>
+    </DrawerShell>
   );
 }

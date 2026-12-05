@@ -1,6 +1,7 @@
 import { Check, Loader2, Plus, Search, Upload } from "lucide-react";
 import { formatHhmm, formatWorkerLabel, previewCellMath } from "./attendanceUtils";
 import { formatAttendanceStatus, formatUploadStatus } from "../../lib/labels";
+import StatusBadge from "../ui/StatusBadge";
 
 export default function UploadRegisterTab({
   selectedFiles,
@@ -217,20 +218,20 @@ export default function UploadRegisterTab({
                 3. Review Changes ({editableCells.length})
               </div>
               <div className="text-xs text-stone-600 flex flex-wrap gap-2 tabular-nums">
-                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
+                <StatusBadge tone="attention">
                   Needs Review: {diffCounts.flagged || 0}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 font-bold">
+                </StatusBadge>
+                <StatusBadge tone="brand">
                   Changed: {diffCounts.changed || 0}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold">
+                </StatusBadge>
+                <StatusBadge tone="done">
                   New: {diffCounts.new || 0}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">
+                </StatusBadge>
+                <StatusBadge tone="neutral">
                   Skipped Unchanged/Old:{" "}
                   {(diffCounts.skipped_unchanged || 0) +
                     (diffCounts.skipped_outside_window || 0)}
-                </span>
+                </StatusBadge>
               </div>
             </div>
 
@@ -407,7 +408,7 @@ export default function UploadRegisterTab({
                 type="button"
                 disabled={isLocked || committing || approvedCount === 0}
                 onClick={handleCommitDraft}
-                className="min-h-[48px] px-6 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-bold flex items-center gap-2 tabular-nums"
+                className="min-h-[48px] px-6 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso disabled:opacity-50 text-tfc-linen text-sm font-bold flex items-center gap-2 tabular-nums transition"
               >
                 {committing ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

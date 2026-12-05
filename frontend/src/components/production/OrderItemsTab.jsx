@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -62,6 +63,7 @@ export default function OrderItemsTab({
   handleOpenAttachment,
   handleAddItem,
 }) {
+  const [confirmDeleteMatId, setConfirmDeleteMatId] = useState(null);
   const newItemQtyNum = Number(newItemQty || 1);
   const newItemPriceStr = String(newItemUnitPrice ?? "").trim();
   const newItemPreviewTotal =
@@ -327,15 +329,39 @@ export default function OrderItemsTab({
                                     ))}
                                   </select>
 
-                                  <button
-                                    type="button"
-                                    disabled={busyKey === m.id}
-                                    onClick={() => handleDeleteMaterial(m.id)}
-                                    title="Remove material line"
-                                    className="min-h-[36px] min-w-[36px] rounded-lg border border-stone-200 text-stone-400 hover:text-rose-700 hover:bg-rose-50 flex items-center justify-center"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  {confirmDeleteMatId === m.id ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={busyKey === m.id}
+                                        onClick={() => {
+                                          setConfirmDeleteMatId(null);
+                                          handleDeleteMaterial(m.id);
+                                        }}
+                                        className="min-h-[36px] px-2.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold disabled:opacity-60 transition"
+                                      >
+                                        Remove
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteMatId(null)}
+                                        className="min-h-[36px] px-2 rounded-lg border border-stone-300 bg-white text-xs font-semibold text-stone-700"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busyKey === m.id}
+                                      onClick={() => setConfirmDeleteMatId(m.id)}
+                                      title="Remove material line"
+                                      aria-label={`Remove ${m.material_name}`}
+                                      className="min-h-[36px] min-w-[36px] rounded-lg border border-stone-200 text-stone-400 hover:text-rose-700 hover:bg-rose-50 flex items-center justify-center"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -617,7 +643,7 @@ export default function OrderItemsTab({
                                 ...pricePatch,
                               }).then(() => setEditingMistriItemId(null));
                             }}
-                            className="min-h-[38px] px-3 rounded-lg bg-stone-900 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-60"
+                            className="min-h-[38px] px-3 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1 disabled:opacity-60 transition"
                           >
                             {busyKey === it.id && (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -703,7 +729,7 @@ export default function OrderItemsTab({
           <button
             type="submit"
             disabled={busyKey === "add-item"}
-            className="min-h-[42px] px-4 rounded-lg bg-stone-900 text-white text-xs font-bold shrink-0 flex items-center justify-center gap-1.5 disabled:opacity-60"
+            className="min-h-[42px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold shrink-0 flex items-center justify-center gap-1.5 disabled:opacity-60 transition"
           >
             {busyKey === "add-item" ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

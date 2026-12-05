@@ -1,5 +1,7 @@
-import { CheckCircle2, ClipboardCheck, Loader2, X } from "lucide-react";
+import { CheckCircle2, ClipboardCheck, Loader2 } from "lucide-react";
 import { formatINR } from "../../lib/format";
+import Field from "../ui/Field";
+import ModalShell from "../ui/ModalShell";
 import { UNIT_OPTIONS, fmtQty } from "./inventoryUtils";
 
 export default function SkuAndRateModals({
@@ -22,105 +24,15 @@ export default function SkuAndRateModals({
   return (
     <>
       {skuModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-2 sm:p-4">
-          <form
-            onSubmit={onSubmitSku}
-            className="bg-white w-full max-w-md rounded-xl border border-stone-200 shadow-2xl overflow-hidden text-xs"
-          >
-            <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-stone-900">
-                {skuModal.sku_id ? "Edit Stock SKU" : "Add Standing Stock SKU"}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSkuModal(null)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-stone-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-2.5">
-              {modalErr && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
-                  {modalErr}
-                </div>
-              )}
-              <input
-                value={skuModal.name}
-                onChange={(e) =>
-                  setSkuModal((prev) => ({ ...prev, name: e.target.value }))
-                }
-                placeholder="SKU Name (e.g. 18mm HDHMR Ply, Ebco Soft Close Hinges)"
-                className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 font-semibold"
-                required
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={skuModal.category}
-                  onChange={(e) =>
-                    setSkuModal((prev) => ({ ...prev, category: e.target.value }))
-                  }
-                  className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
-                >
-                  {categories.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={skuModal.unit}
-                  onChange={(e) =>
-                    setSkuModal((prev) => ({ ...prev, unit: e.target.value }))
-                  }
-                  className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
-                >
-                  {UNIT_OPTIONS.map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={skuModal.min_stock_qty}
-                  onChange={(e) =>
-                    setSkuModal((prev) => ({ ...prev, min_stock_qty: e.target.value }))
-                  }
-                  placeholder="Min Alert Qty"
-                  className="min-h-[44px] px-3 rounded-lg border border-stone-300 tabular-nums"
-                />
-                {!skuModal.sku_id && (
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={skuModal.avg_unit_cost_inr}
-                    onChange={(e) =>
-                      setSkuModal((prev) => ({
-                        ...prev,
-                        avg_unit_cost_inr: e.target.value,
-                      }))
-                    }
-                    placeholder="Default Cost ₹ (optional)"
-                    className="min-h-[44px] px-3 rounded-lg border border-stone-300 tabular-nums"
-                  />
-                )}
-              </div>
-              <input
-                value={skuModal.aliasesText}
-                onChange={(e) =>
-                  setSkuModal((prev) => ({ ...prev, aliasesText: e.target.value }))
-                }
-                placeholder="Hinglish nicknames, comma-separated (e.g. kabje, soft close)"
-                className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300"
-              />
-            </div>
-            <div className="p-3 border-t border-stone-200 flex justify-end gap-2 bg-stone-50">
+        <ModalShell
+          open
+          onClose={() => setSkuModal(null)}
+          title={skuModal.sku_id ? "Edit Stock SKU" : "Add Standing Stock SKU"}
+          maxWidth="max-w-md"
+          bodyClassName="space-y-2.5"
+          onSubmit={onSubmitSku}
+          footer={
+            <>
               <button
                 type="button"
                 onClick={() => setSkuModal(null)}
@@ -138,36 +50,140 @@ export default function SkuAndRateModals({
                 )}
                 <span>{busyKey === "submit-sku" ? "Saving..." : "Save SKU"}</span>
               </button>
+            </>
+          }
+        >
+          {modalErr && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+              {modalErr}
             </div>
-          </form>
-        </div>
+          )}
+              <Field label="SKU Name" required>
+                <input
+                  value={skuModal.name}
+                  onChange={(e) =>
+                    setSkuModal((prev) => ({ ...prev, name: e.target.value }))
+                  }
+                  placeholder="e.g. 18mm HDHMR Ply, Ebco Soft Close Hinges"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 font-semibold"
+                  required
+                />
+              </Field>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Category">
+                  <select
+                    value={skuModal.category}
+                    onChange={(e) =>
+                      setSkuModal((prev) => ({ ...prev, category: e.target.value }))
+                    }
+                    className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Unit">
+                  <select
+                    value={skuModal.unit}
+                    onChange={(e) =>
+                      setSkuModal((prev) => ({ ...prev, unit: e.target.value }))
+                    }
+                    className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
+                  >
+                    {UNIT_OPTIONS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Min Alert Qty">
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={skuModal.min_stock_qty}
+                    onChange={(e) =>
+                      setSkuModal((prev) => ({ ...prev, min_stock_qty: e.target.value }))
+                    }
+                    placeholder="Min Alert Qty"
+                    className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 tabular-nums"
+                  />
+                </Field>
+                {!skuModal.sku_id && (
+                  <Field label="Default Cost (₹)" hint="Optional">
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={skuModal.avg_unit_cost_inr}
+                      onChange={(e) =>
+                        setSkuModal((prev) => ({
+                          ...prev,
+                          avg_unit_cost_inr: e.target.value,
+                        }))
+                      }
+                      placeholder="Optional"
+                      className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 tabular-nums"
+                    />
+                  </Field>
+                )}
+              </div>
+              <Field label="Hinglish Nicknames" hint="Comma-separated">
+                <input
+                  value={skuModal.aliasesText}
+                  onChange={(e) =>
+                    setSkuModal((prev) => ({ ...prev, aliasesText: e.target.value }))
+                  }
+                  placeholder="e.g. kabje, soft close"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300"
+                />
+              </Field>
+        </ModalShell>
       )}
 
       {rateModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-2 sm:p-4">
-          <form
-            onSubmit={onSubmitRate}
-            className="bg-white w-full max-w-md rounded-xl border border-stone-200 shadow-2xl overflow-hidden text-xs"
-          >
-            <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-stone-900 flex items-center gap-1.5">
-                <ClipboardCheck className="w-4 h-4 text-rose-700" />
-                <span>Enter Rate (Sync to Zoho)</span>
-              </h3>
+        <ModalShell
+          open
+          onClose={() => setRateModal(null)}
+          title="Enter Rate (Sync to Zoho)"
+          icon={ClipboardCheck}
+          maxWidth="max-w-md"
+          onSubmit={onSubmitRate}
+          footer={
+            <>
               <button
                 type="button"
                 onClick={() => setRateModal(null)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-stone-100"
+                className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white font-semibold"
               >
-                <X className="w-4 h-4" />
+                Cancel
               </button>
+              <button
+                type="submit"
+                disabled={busyKey === "submit-rate"}
+                className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold flex items-center gap-1 disabled:opacity-60 transition"
+              >
+                {busyKey === "submit-rate" ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                <span>{busyKey === "submit-rate" ? "Syncing..." : "Save & Sync Zoho"}</span>
+              </button>
+            </>
+          }
+        >
+          {modalErr && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+              {modalErr}
             </div>
-            <div className="p-4 space-y-3">
-              {modalErr && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
-                  {modalErr}
-                </div>
-              )}
+          )}
               <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200">
                 <div className="font-bold text-stone-900">{rateModal.mv.material_label}</div>
                 <div className="text-stone-600 tabular-nums">
@@ -198,128 +214,130 @@ export default function SkuAndRateModals({
                 ))}
               </div>
 
-              <input
-                type="number"
-                min="0.01"
-                step="any"
-                required
-                value={rateModal.unit_rate_inr}
-                onChange={(e) =>
-                  setRateModal((prev) => ({ ...prev, unit_rate_inr: e.target.value }))
-                }
-                placeholder="Unit Rate ₹"
-                className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 font-bold tabular-nums"
-              />
+              <Field label="Unit Rate (₹)" required>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  required
+                  value={rateModal.unit_rate_inr}
+                  onChange={(e) =>
+                    setRateModal((prev) => ({ ...prev, unit_rate_inr: e.target.value }))
+                  }
+                  placeholder="Unit Rate ₹"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 font-bold tabular-nums"
+                />
+              </Field>
 
               {rateModal.settlement_mode === "paid_now" && (
-                <select
-                  value={rateModal.payment_account_id}
-                  onChange={(e) =>
-                    setRateModal((prev) => ({
-                      ...prev,
-                      payment_account_id: e.target.value,
-                    }))
-                  }
-                  className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold"
-                >
-                  <option value="">Select Payment Account...</option>
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.display_name}
-                    </option>
-                  ))}
-                </select>
+                <Field label="Payment Account" required>
+                  <select
+                    value={rateModal.payment_account_id}
+                    onChange={(e) =>
+                      setRateModal((prev) => ({
+                        ...prev,
+                        payment_account_id: e.target.value,
+                      }))
+                    }
+                    className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold"
+                  >
+                    <option value="">Select Payment Account...</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.display_name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
               )}
 
               {(rateModal.settlement_mode === "vendor_udhaar" ||
                 rateModal.settlement_mode === "paid_now") && (
                 <div className="space-y-2">
                   <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={rateModal.vendor_id}
-                      onChange={(e) =>
-                        setRateModal((prev) => ({ ...prev, vendor_id: e.target.value }))
-                      }
-                      className="min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
+                    <Field
+                      label="Supplier"
+                      required={rateModal.settlement_mode === "vendor_udhaar"}
                     >
-                      <option value="">Select Supplier...</option>
-                      {vendors.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.canonical_name}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      value={rateModal.invoice_no}
-                      onChange={(e) =>
-                        setRateModal((prev) => ({ ...prev, invoice_no: e.target.value }))
-                      }
-                      placeholder="Bill / Invoice No."
-                      className="min-h-[44px] px-2.5 rounded-lg border border-stone-300"
-                    />
+                      <select
+                        value={rateModal.vendor_id}
+                        onChange={(e) =>
+                          setRateModal((prev) => ({ ...prev, vendor_id: e.target.value }))
+                        }
+                        className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white"
+                      >
+                        <option value="">Select Supplier...</option>
+                        {vendors.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.canonical_name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Bill / Invoice No.">
+                      <input
+                        value={rateModal.invoice_no}
+                        onChange={(e) =>
+                          setRateModal((prev) => ({ ...prev, invoice_no: e.target.value }))
+                        }
+                        placeholder="Bill / Invoice No."
+                        className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300"
+                      />
+                    </Field>
                   </div>
                   {!rateModal.vendor_id && (
-                    <input
-                      value={rateModal.vendor_name}
-                      onChange={(e) =>
-                        setRateModal((prev) => ({ ...prev, vendor_name: e.target.value }))
-                      }
-                      placeholder="Or type supplier name"
-                      className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300"
-                    />
+                    <Field label="Or Type Supplier Name">
+                      <input
+                        value={rateModal.vendor_name}
+                        onChange={(e) =>
+                          setRateModal((prev) => ({ ...prev, vendor_name: e.target.value }))
+                        }
+                        placeholder="Supplier name"
+                        className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300"
+                      />
+                    </Field>
                   )}
                 </div>
               )}
-            </div>
-            <div className="p-3 border-t border-stone-200 flex justify-end gap-2 bg-stone-50">
+        </ModalShell>
+      )}
+
+      {postOpeningModal && (
+        <ModalShell
+          open
+          onClose={() => setPostOpeningModal(null)}
+          title="Post Opening Stock to Zoho Books"
+          maxWidth="max-w-lg"
+          onSubmit={onSubmitPostOpening}
+          footer={
+            <>
               <button
                 type="button"
-                onClick={() => setRateModal(null)}
+                onClick={() => setPostOpeningModal(null)}
                 className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={busyKey === "submit-rate"}
-                className="min-h-[44px] px-5 rounded-lg bg-rose-700 text-white font-bold flex items-center gap-1 disabled:opacity-60"
+                disabled={busyKey === "submit-post-opening"}
+                className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
               >
-                {busyKey === "submit-rate" ? (
+                {busyKey === "submit-post-opening" && (
                   <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4" />
                 )}
-                <span>{busyKey === "submit-rate" ? "Syncing..." : "Save & Sync Zoho"}</span>
+                <span>
+                  {busyKey === "submit-post-opening" ? "Posting..." : "Confirm & Post to Zoho"}
+                </span>
               </button>
+            </>
+          }
+        >
+          {modalErr && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+              {modalErr}
             </div>
-          </form>
-        </div>
-      )}
-
-      {postOpeningModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-2 sm:p-4">
-          <form
-            onSubmit={onSubmitPostOpening}
-            className="bg-white w-full max-w-lg rounded-xl border border-stone-200 shadow-2xl max-h-[90vh] flex flex-col overflow-hidden text-xs"
-          >
-            <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-tfc-espresso">
-                Post Opening Stock to Zoho Books
-              </h3>
-              <button
-                type="button"
-                onClick={() => setPostOpeningModal(null)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-stone-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 overflow-y-auto space-y-3">
-              {modalErr && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
-                  {modalErr}
-                </div>
-              )}
+          )}
               <div className="p-3 rounded-lg bg-tfc-blush border border-tfc-blush-border space-y-1 tabular-nums">
                 <div className="flex justify-between">
                   <span className="text-tfc-terracotta">Gross Loaded Invoices:</span>
@@ -383,30 +401,7 @@ export default function SkuAndRateModals({
                   />
                 </div>
               </div>
-            </div>
-            <div className="p-3 border-t border-stone-200 flex justify-end gap-2 bg-stone-50">
-              <button
-                type="button"
-                onClick={() => setPostOpeningModal(null)}
-                className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white font-semibold"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={busyKey === "submit-post-opening"}
-                className="min-h-[44px] px-5 rounded-lg bg-tfc-terracotta hover:bg-tfc-oxblood text-tfc-linen font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
-              >
-                {busyKey === "submit-post-opening" && (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                )}
-                <span>
-                  {busyKey === "submit-post-opening" ? "Posting..." : "Confirm & Post to Zoho"}
-                </span>
-              </button>
-            </div>
-          </form>
-        </div>
+        </ModalShell>
       )}
     </>
   );

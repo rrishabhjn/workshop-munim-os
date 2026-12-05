@@ -1,4 +1,5 @@
 import { ArrowDownUp, Loader2, Search, ShoppingCart } from "lucide-react";
+import StatusBadge from "../ui/StatusBadge";
 import { fmtQty } from "./inventoryUtils";
 
 export default function ToBuyGateInTab({
@@ -138,21 +139,21 @@ export default function ToBuyGateInTab({
                       )}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      <span
-                        className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
+                      <StatusBadge
+                        tone={
                           row.status === "needed"
-                            ? "bg-amber-100 text-amber-950"
+                            ? "attention"
                             : row.status === "ordered"
-                            ? "bg-sky-100 text-sky-900"
-                            : "bg-rose-100 text-rose-900"
-                        }`}
+                            ? "brand"
+                            : "alert"
+                        }
                       >
                         {row.status === "needed"
                           ? "To Order"
                           : row.status === "ordered"
                           ? "Ordered"
                           : "Low Stock"}
-                      </span>
+                      </StatusBadge>
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap text-right">
                       <div className="inline-flex items-center gap-1.5">
@@ -170,7 +171,7 @@ export default function ToBuyGateInTab({
                                   quantity: Math.min(neededLines[0].quantity, row.in_stock_qty),
                                 })
                               }
-                              className="min-h-[40px] px-2.5 rounded-lg bg-emerald-600 text-white font-bold"
+                              className="min-h-[40px] px-2.5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold transition"
                             >
                               Pull from Stock
                             </button>

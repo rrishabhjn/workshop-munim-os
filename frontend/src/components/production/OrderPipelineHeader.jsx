@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
 import { formatStageCode, formatTrackLabel } from "../../lib/labels";
+import Field from "../ui/Field";
 import { DEFAULT_PAYMENT_STAGES, PAYMENT_STAGE_PILL_CLASS } from "./orderUtils";
 
 export default function OrderPipelineHeader({
@@ -50,6 +52,12 @@ export default function OrderPipelineHeader({
   toOrderTotal,
   onClose,
 }) {
+  const [confirmLost, setConfirmLost] = useState(false);
+
+  useEffect(() => {
+    setConfirmLost(false);
+  }, [order?.id, order?.pipeline_stage]);
+
   const effTotal = orderPricing?.effectiveTotal ?? Number(order.quoted_total || 0);
   const totalSource =
     orderPricing?.totalSource ?? (Number(order.quoted_total || 0) > 0 ? "quoted" : "unset");
@@ -218,16 +226,41 @@ export default function OrderPipelineHeader({
           </button>
         </div>
 
-        {order.pipeline_stage !== "lost" && (
-          <button
-            type="button"
-            onClick={() => handlePipelineChange("lost")}
-            className="min-h-[36px] px-2.5 rounded-lg border border-rose-200 bg-rose-50 font-semibold text-rose-700 flex items-center gap-1"
-          >
-            <Archive className="w-3.5 h-3.5" />
-            <span>Mark Lost</span>
-          </button>
-        )}
+        {order.pipeline_stage !== "lost" &&
+          (confirmLost ? (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-semibold text-rose-800">
+                Mark order lost?
+              </span>
+              <button
+                type="button"
+                disabled={busyKey === "order"}
+                onClick={() => {
+                  setConfirmLost(false);
+                  handlePipelineChange("lost");
+                }}
+                className="min-h-[36px] px-2.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs disabled:opacity-60 transition"
+              >
+                Confirm Lost
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmLost(false)}
+                className="min-h-[36px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold text-stone-700 text-xs"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmLost(true)}
+              className="min-h-[36px] px-2.5 rounded-lg border border-rose-200 bg-rose-50 font-semibold text-rose-700 flex items-center gap-1"
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>Mark Lost</span>
+            </button>
+          ))}
       </div>
 
       {uploadErr && (
@@ -349,10 +382,7 @@ export default function OrderPipelineHeader({
           className="bg-tfc-linen/70 rounded-lg border border-tfc-blush-border p-3 space-y-2"
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <label className="space-y-0.5">
-              <span className="text-[10px] font-bold uppercase text-stone-500">
-                Deal Value ₹
-              </span>
+            <Field label="Deal Value (₹)">
               <input
                 type="number"
                 value={editingOrder.quoted_total}
@@ -362,11 +392,8 @@ export default function OrderPipelineHeader({
                 placeholder="Deal Value ₹"
                 className="w-full min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
               />
-            </label>
-            <label className="space-y-0.5">
-              <span className="text-[10px] font-bold uppercase text-stone-500">
-                Paid / Advance ₹
-              </span>
+            </Field>
+            <Field label="Paid / Advance (₹)">
               <input
                 type="number"
                 min="0"
@@ -407,11 +434,8 @@ export default function OrderPipelineHeader({
                 placeholder="Paid / Advance ₹"
                 className="w-full min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
               />
-            </label>
-            <label className="space-y-0.5">
-              <span className="text-[10px] font-bold uppercase text-stone-500">
-                Payment Status
-              </span>
+            </Field>
+            <Field label="Payment Status">
               <select
                 value={editingOrder.payment_stage}
                 onChange={(e) =>
@@ -428,49 +452,57 @@ export default function OrderPipelineHeader({
                   </option>
                 ))}
               </select>
-            </label>
+            </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input
-              type="date"
-              value={editingOrder.promised_delivery_date}
-              onChange={(e) =>
-                setEditingOrder({
-                  ...editingOrder,
-                  promised_delivery_date: e.target.value,
-                })
-              }
-              className="min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
-            />
-            <input
-              value={editingOrder.phone}
-              onChange={(e) =>
-                setEditingOrder({ ...editingOrder, phone: e.target.value })
-              }
-              placeholder="Phone"
-              className="min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
-            />
+            <Field label="Promised Delivery Date">
+              <input
+                type="date"
+                value={editingOrder.promised_delivery_date}
+                onChange={(e) =>
+                  setEditingOrder({
+                    ...editingOrder,
+                    promised_delivery_date: e.target.value,
+                  })
+                }
+                className="w-full min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
+              />
+            </Field>
+            <Field label="Phone">
+              <input
+                value={editingOrder.phone}
+                onChange={(e) =>
+                  setEditingOrder({ ...editingOrder, phone: e.target.value })
+                }
+                placeholder="Phone"
+                className="w-full min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
+              />
+            </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input
-              value={editingOrder.site_area_landmark}
-              onChange={(e) =>
-                setEditingOrder({
-                  ...editingOrder,
-                  site_area_landmark: e.target.value,
-                })
-              }
-              placeholder="Site Area / City"
-              className="min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
-            />
-            <input
-              value={editingOrder.rough_scope}
-              onChange={(e) =>
-                setEditingOrder({ ...editingOrder, rough_scope: e.target.value })
-              }
-              placeholder="Rough Scope"
-              className="min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
-            />
+            <Field label="Site Area / City">
+              <input
+                value={editingOrder.site_area_landmark}
+                onChange={(e) =>
+                  setEditingOrder({
+                    ...editingOrder,
+                    site_area_landmark: e.target.value,
+                  })
+                }
+                placeholder="Site Area / City"
+                className="w-full min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
+              />
+            </Field>
+            <Field label="Rough Scope">
+              <input
+                value={editingOrder.rough_scope}
+                onChange={(e) =>
+                  setEditingOrder({ ...editingOrder, rough_scope: e.target.value })
+                }
+                placeholder="Rough Scope"
+                className="w-full min-h-[40px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
+              />
+            </Field>
           </div>
           <div className="flex justify-end gap-2">
             <button

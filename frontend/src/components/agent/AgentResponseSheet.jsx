@@ -1,15 +1,8 @@
-import { ExternalLink, Loader2, MessageSquare, Mic, Undo2, X } from "lucide-react";
+import { Loader2, MessageSquare, Mic, X } from "lucide-react";
 import AgentGoalCard from "./AgentGoalCard";
 
 export default function AgentResponseSheet({
-  undoToast,
-  onTriggerUndoEvents,
-  onDismissUndoToast,
   pendingStatus,
-  aiToast,
-  onViewOrder,
-  dismissAiToast,
-  handleGoalAction,
   sheetHidden,
   setSheetHidden,
   recentThread,
@@ -23,25 +16,6 @@ export default function AgentResponseSheet({
 }) {
   return (
     <>
-      {/* Quick UI Stage Undo Toast */}
-      {undoToast && (
-        <div className="bg-stone-900 text-white rounded-xl px-4 py-2.5 shadow-lg flex items-center justify-between gap-3 text-xs">
-          <span className="truncate">{undoToast.message}</span>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => onTriggerUndoEvents(undoToast.eventIds)}
-              className="min-h-[36px] px-3 rounded-lg bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold flex items-center gap-1 transition"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span>Undo</span>
-            </button>
-            <button onClick={onDismissUndoToast} className="p-1">
-              <X className="w-4 h-4 text-stone-400" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Optimistic Progress Pill While AI Turn Runs */}
       {pendingStatus && (
         <div className="bg-tfc-blush border border-tfc-blush-border text-tfc-espresso rounded-xl px-3.5 py-2.5 shadow-md flex items-center gap-2.5 text-xs font-semibold">
@@ -50,60 +24,10 @@ export default function AgentResponseSheet({
         </div>
       )}
 
-      {/* Auto-Commit 6s Toast (with View Order + Undo) */}
-      {aiToast && (
-        <div className="bg-stone-900 text-white rounded-xl px-4 py-3 shadow-xl flex items-center justify-between gap-2.5 text-xs">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            {aiToast.heardTranscript && (
-              <div className="text-tfc-linen/80 italic inline-flex items-center gap-1 max-w-full">
-                <Mic className="w-3 h-3 shrink-0" />
-                <span className="truncate">&ldquo;{aiToast.heardTranscript}&rdquo;</span>
-              </div>
-            )}
-            <div className="font-medium break-words">
-              {aiToast.message}
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {aiToast.projectId && onViewOrder && (
-              <button
-                onClick={() => {
-                  const pid = aiToast.projectId;
-                  dismissAiToast();
-                  onViewOrder(pid);
-                }}
-                className="min-h-[36px] px-2.5 rounded-lg text-tfc-linen hover:bg-tfc-oxblood font-bold flex items-center gap-1 underline"
-              >
-                <span>View Order</span>
-                <ExternalLink className="w-3 h-3" />
-              </button>
-            )}
-            {aiToast.undoAvailable && aiToast.goalId && (
-              <button
-                onClick={() =>
-                  handleGoalAction(aiToast.goalId, "undo", null, null)
-                }
-                className="min-h-[36px] px-3 rounded-lg bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold flex items-center gap-1 transition"
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-                <span>Undo</span>
-              </button>
-            )}
-            <button
-              onClick={dismissAiToast}
-              className="p-1 rounded-lg hover:bg-stone-800"
-            >
-              <X className="w-4 h-4 text-stone-400" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Reopen Recent Q&A Chip When Sheet Is Hidden */}
       {sheetHidden &&
         recentThread.length > 0 &&
-        !pendingStatus &&
-        !aiToast && (
+        !pendingStatus && (
           <div className="flex justify-start">
             <button
               type="button"

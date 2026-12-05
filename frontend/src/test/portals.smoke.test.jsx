@@ -377,6 +377,7 @@ describe("Portal Split Smoke Tests", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Master Directory/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Vendors/i }));
     fireEvent.click(screen.getByText(/RP Wood/i));
     expect(screen.getByText(/Edit vendor/i)).toBeInTheDocument();
   });
@@ -400,9 +401,6 @@ describe("Portal Split Smoke Tests", () => {
         ]}
         showNeedsInfo={true}
         onCloseNeedsInfo={vi.fn()}
-        undoToast={null}
-        onDismissUndoToast={vi.fn()}
-        onTriggerUndoEvents={vi.fn()}
         onAfterAgentMutation={vi.fn()}
         onViewOrder={vi.fn()}
       />
@@ -467,9 +465,6 @@ describe("Portal Split Smoke Tests", () => {
         showNeedsInfo={true}
         onCloseNeedsInfo={vi.fn()}
         onNeedsInfoUpdated={vi.fn()}
-        undoToast={null}
-        onDismissUndoToast={vi.fn()}
-        onTriggerUndoEvents={vi.fn()}
         onAfterAgentMutation={onAfterMut}
         onViewOrder={vi.fn()}
       />

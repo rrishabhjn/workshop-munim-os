@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import calendar
 from datetime import datetime
 import logging
+import re
 import sys
 from typing import Any
 
@@ -15,6 +18,23 @@ from app.services.zoho.inventory_ledger import _clean_zoho_text, _extract_zoho_e
 logger = logging.getLogger(__name__)
 
 CONTRA_SALARY_ACCOUNT_NAME = "Salaries Allocated to Projects"
+
+_SALARY_CAT_RE = re.compile(
+    r"\b(?:salary|salaries|wage|wages|payroll|staff\s+advance|employee\s+advance|"
+    r"salary\s+advance|karigar\s+advance|labor|labour)\b",
+    re.IGNORECASE,
+)
+_SALARY_DESC_RE = re.compile(
+    r"\b(?:salary|salaries|wage|wages|payroll|advance|tankhwah|tankha|pagar|fnf|"
+    r"dihadi|kharchi|bonus|karigar\s+advance|salary\s+advance|staff\s+advance)\b",
+    re.IGNORECASE,
+)
+_NON_SALARY_RE = re.compile(
+    r"\b(?:raw\s+materials?|plywood|laminates?|sunmica|hardware|freight|transport|"
+    r"rent|electricity|loans?|petrol|diesel|fuel|tea|snacks|stationery|repairs?|"
+    r"maintenance|gst|tax(?:es)?|purchases?|reimburs\w*)\b",
+    re.IGNORECASE,
+)
 
 
 def _pkg() -> Any:
@@ -221,4 +241,172 @@ async def post_site_labor_journal_to_zoho(
             "status_code": 502,
             "error_kind": "transient_5xx",
             "error": {"message": f"Zoho Journal HTTP error: {exc}"},
+        }
+
+
+def _norm_space(val: Any) -> str:
+    return " ".join(str(val or "").strip().lower().split())
+
+
+def _is_salary_advance_ledger_row(row: dict[str, Any]) -> bool:
+    """Return True when an outgoing Zoho row looks like salary/karigar advance payout."""
+    if str(row.get("direction") or "").lower() != "out":
+        return False
+    if float(row.get("amount_inr") or 0) <= 0:
+        return False
+    cat = f"{row.get('category_or_offset') or ''} {row.get('offset_account_name') or ''}".strip()
+    desc = str(row.get("description") or "").strip()
+    if cat and _NON_SALARY_RE.search(cat):
+        return False
+    if cat and _SALARY_CAT_RE.search(cat):
+        if desc and _NON_SALARY_RE.search(desc) and not _SALARY_DESC_RE.search(desc):
+            return False
+        return True
+    return bool(desc and _SALARY_DESC_RE.search(desc) and not _NON_SALARY_RE.search(desc))
+
+
+def match_salary_advances_to_people(
+    ledger_rows: list[dict[str, Any]],
+    people: list[dict[str, Any]],
+    *,
+    month: str,
+) -> dict[str, list[dict[str, Any]]]:
+    """Deterministically assign month's outgoing salary/advance payouts to matching people."""
+    prefix = f"{month}-"
+    candidates: list[tuple[str, list[str]]] = []
+    for p in people or []:
+        if not p.get("is_active", True):
+            continue
+        if str(p.get("person_type") or "") == "contractor_mistri":
+            continue
+        pid = str(p.get("id") or "").strip()
+        if not pid:
+            continue
+        tokens: list[str] = []
+        seen_tok: set[str] = set()
+        raw_vals = [
+            p.get("full_name"),
+            p.get("hindi_name"),
+            *(p.get("aliases") or []),
+            *(p.get("payout_aliases") or []),
+        ]
+        for rv in raw_vals:
+            tok = _norm_space(rv)
+            if tok and tok not in seen_tok:
+                seen_tok.add(tok)
+                tokens.append(tok)
+        if tokens:
+            candidates.append((pid, tokens))
+
+    by_pid: dict[str, list[dict[str, Any]]] = {}
+    for row in ledger_rows or []:
+        dt = str(row.get("date") or "")
+        if not dt.startswith(prefix):
+            continue
+        if not _is_salary_advance_ledger_row(row):
+            continue
+        party_norm = _norm_space(row.get("party_name"))
+        desc_norm = _norm_space(row.get("description"))
+        best_pid: str | None = None
+        best_score = 0
+
+        for pid, tokens in candidates:
+            person_best = 0
+            for tok in tokens:
+                if party_norm and tok == party_norm:
+                    person_best = max(person_best, 100 + len(tok))
+                elif len(tok) >= 3:
+                    pat = re.compile(rf"(?<!\w){re.escape(tok)}(?!\w)")
+                    if party_norm and pat.search(party_norm):
+                        person_best = max(person_best, 60 + len(tok))
+                    elif desc_norm and pat.search(desc_norm):
+                        person_best = max(person_best, 30 + len(tok))
+            if person_best > best_score:
+                best_score = person_best
+                best_pid = pid
+
+        if best_pid:
+            by_pid.setdefault(best_pid, []).append(
+                {
+                    "id": str(row.get("id") or ""),
+                    "date": dt,
+                    "amount_inr": round(float(row.get("amount_inr") or 0), 2),
+                    "account_name": str(row.get("account_name") or ""),
+                    "category_or_offset": str(row.get("category_or_offset") or ""),
+                    "party_name": str(row.get("party_name") or ""),
+                    "description": str(row.get("description") or ""),
+                    "entry_type": str(row.get("entry_type") or "expense"),
+                    "reference_number": str(row.get("reference_number") or ""),
+                    "attachment_paths": list(row.get("attachment_paths") or []),
+                }
+            )
+
+    for rows_list in by_pid.values():
+        rows_list.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
+    return by_pid
+
+
+async def fetch_monthly_salary_advances(
+    sb: Any,
+    people: list[dict[str, Any]],
+    *,
+    month: str,
+) -> dict[str, Any]:
+    """Fetch Zoho outgoing expense/vendor_payment entries for `month` and match salary advances."""
+    pkg = _pkg()
+    settings = pkg.get_settings()
+    year, mon = int(month[:4]), int(month[5:7])
+    last_day = calendar.monthrange(year, mon)[1]
+    date_from = f"{year:04d}-{mon:02d}-01"
+    date_to = f"{year:04d}-{mon:02d}-{last_day:02d}"
+
+    try:
+        res_exp, res_vp = await asyncio.gather(
+            pkg.query_ledger_passbook(
+                sb,
+                limit=500,
+                entry_type="expense",
+                date_from=date_from,
+                date_to=date_to,
+                include_pending=False,
+            ),
+            pkg.query_ledger_passbook(
+                sb,
+                limit=500,
+                entry_type="vendor_payment",
+                date_from=date_from,
+                date_to=date_to,
+                include_pending=False,
+            ),
+            return_exceptions=True,
+        )
+        merged: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, str, str, float]] = set()
+        errors: list[str] = []
+        for res in (res_exp, res_vp):
+            if isinstance(res, Exception):
+                errors.append(str(res))
+                continue
+            for tx in (res or {}).get("transactions") or []:
+                key = (
+                    str(tx.get("entry_type") or ""),
+                    str(tx.get("id") or ""),
+                    str(tx.get("date") or ""),
+                    round(float(tx.get("amount_inr") or 0), 2),
+                )
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    merged.append(tx)
+        matched = match_salary_advances_to_people(merged, people, month=month)
+        return {
+            "by_person_id": matched,
+            "zoho_enabled": bool(getattr(settings, "zoho_enabled", False)),
+            "error": "; ".join(errors) if errors else None,
+        }
+    except Exception as exc:
+        logger.warning("fetch_monthly_salary_advances failed for %s: %s", month, exc)
+        return {
+            "by_person_id": {},
+            "zoho_enabled": bool(getattr(settings, "zoho_enabled", False)),
+            "error": str(exc),
         }

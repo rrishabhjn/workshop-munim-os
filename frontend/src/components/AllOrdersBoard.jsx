@@ -15,6 +15,7 @@ import { formatINR } from "../lib/format";
 import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import OrderDetailDrawer from "./OrderDetailDrawer";
+import Field from "./ui/Field";
 import OrderBoardViews from "./production/OrderBoardViews";
 import OrderCommandRow from "./production/OrderCommandRow";
 import OrdersKpiStrip from "./production/OrdersKpiStrip";
@@ -445,34 +446,42 @@ export default function AllOrdersBoard({
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Customer Full Name *"
-              className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-              required
-            />
-            <input
-              value={areaLandmark}
-              onChange={(e) => setAreaLandmark(e.target.value)}
-              placeholder="Site Area / City (e.g. Civil Lines, Jaipur) *"
-              className="min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-              required
-            />
+            <Field label="Customer Full Name" required>
+              <input
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Customer Full Name *"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
+                required
+              />
+            </Field>
+            <Field label="Site Area / City" required>
+              <input
+                value={areaLandmark}
+                onChange={(e) => setAreaLandmark(e.target.value)}
+                placeholder="Site Area / City (e.g. Civil Lines, Jaipur) *"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
+                required
+              />
+            </Field>
           </div>
-          <input
-            value={roughScope}
-            onChange={(e) => setRoughScope(e.target.value)}
-            placeholder="Rough Scope (e.g. Modular Kitchen + 2 Wardrobes) *"
-            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-            required
-          />
-          <input
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="Phone (optional)"
-            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-          />
+          <Field label="Rough Scope" required>
+            <input
+              value={roughScope}
+              onChange={(e) => setRoughScope(e.target.value)}
+              placeholder="Rough Scope (e.g. Modular Kitchen + 2 Wardrobes) *"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
+              required
+            />
+          </Field>
+          <Field label="Phone">
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Phone (optional)"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm tabular-nums"
+            />
+          </Field>
           <p className="text-[11px] text-stone-500">
             Order code is generated automatically. Deal ₹ can be added later.
           </p>

@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Inbox, Pencil, Undo2 } from "lucide-react";
 import { formatDate, formatDateTimeLocal } from "../../lib/format";
 import { formatGoalStatus } from "../../lib/labels";
 import AttachmentButton from "../AttachmentButton";
+import StatusBadge from "../ui/StatusBadge";
 
 function formatChannelLabel(raw) {
   if (!raw) return "";
@@ -82,9 +83,20 @@ export default function AgentGoalCard({
         <span className="font-bold text-stone-900">
           {g.summary_title || g.goal_type || "Action"}
         </span>
-        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 font-semibold shrink-0">
+        <StatusBadge
+          tone={
+            g.status === "completed"
+              ? "done"
+              : g.status === "needs_error_fix"
+              ? "alert"
+              : g.status === "discarded"
+              ? "neutral"
+              : "attention"
+          }
+          className="shrink-0"
+        >
           {formatGoalStatus(g.status)}
-        </span>
+        </StatusBadge>
       </div>
 
       {showTriggerLine && (
@@ -358,7 +370,7 @@ export default function AgentGoalCard({
             <button
               disabled={sending}
               onClick={onConfirmClick}
-              className="min-h-[40px] px-3.5 rounded-lg bg-emerald-700 text-white font-bold flex items-center gap-1 disabled:opacity-50"
+              className="min-h-[40px] px-3.5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold flex items-center gap-1 disabled:opacity-50 transition"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Confirm</span>
@@ -409,7 +421,7 @@ export default function AgentGoalCard({
               <button
                 disabled={sending}
                 onClick={onConfirmClick}
-                className="min-h-[40px] px-3 rounded-lg bg-emerald-700 text-white font-bold disabled:opacity-50"
+                className="min-h-[40px] px-3 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold disabled:opacity-50 transition"
               >
                 Retry Zoho Sync
               </button>

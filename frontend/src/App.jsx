@@ -508,20 +508,20 @@ export default function App() {
       {/* Top Header with TFC Brand Bar, Domain Switcher & Needs Info Bell */}
       <header className="sticky top-0 z-30 shadow-sm">
         <div className="bg-tfc-oxblood text-tfc-linen border-b border-tfc-espresso">
-          <div className="max-w-6xl mx-auto px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="max-w-6xl mx-auto px-3 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => switchDomain(defaultDomain)}
               title="The Furniture Company · Workshop OS"
-              className="min-h-[40px] px-1 flex items-center text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-tfc-linen/60"
+              className="min-h-[40px] px-1 flex items-center text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-tfc-linen/60 shrink-0"
             >
               <BrandMark variant="header" />
             </button>
 
-            <div className="order-3 lg:order-2 w-full lg:w-auto flex items-center gap-1 bg-tfc-espresso/75 p-1 rounded-lg border border-white/10 flex-wrap">
+            <div className="order-3 lg:order-2 w-full lg:w-auto flex flex-nowrap items-center gap-1 bg-tfc-espresso/75 p-1 rounded-lg border border-white/10 overflow-x-auto no-scrollbar">
               <button
                 onClick={() => switchDomain("production")}
-                className={`min-h-[38px] px-3 rounded-md text-xs font-bold transition ${
+                className={`min-h-[38px] px-3 rounded-md text-xs font-bold whitespace-nowrap shrink-0 transition ${
                   domain === "production"
                     ? "bg-tfc-linen text-tfc-oxblood shadow-sm"
                     : "text-tfc-linen/80 hover:text-tfc-linen hover:bg-white/10"
@@ -531,7 +531,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => switchDomain("inventory")}
-                className={`min-h-[38px] px-3 rounded-md text-xs font-bold transition ${
+                className={`min-h-[38px] px-3 rounded-md text-xs font-bold whitespace-nowrap shrink-0 transition ${
                   domain === "inventory"
                     ? "bg-tfc-linen text-tfc-oxblood shadow-sm"
                     : "text-tfc-linen/80 hover:text-tfc-linen hover:bg-white/10"
@@ -542,7 +542,7 @@ export default function App() {
               {canAtt && (
                 <button
                   onClick={() => switchDomain("attendance")}
-                  className={`min-h-[38px] px-3 rounded-md text-xs font-bold transition ${
+                  className={`min-h-[38px] px-3 rounded-md text-xs font-bold whitespace-nowrap shrink-0 transition ${
                     domain === "attendance"
                       ? "bg-tfc-linen text-tfc-oxblood shadow-sm"
                       : "text-tfc-linen/80 hover:text-tfc-linen hover:bg-white/10"
@@ -554,7 +554,7 @@ export default function App() {
               {canMunim && (
                 <button
                   onClick={() => switchDomain("munim")}
-                  className={`min-h-[38px] px-3 rounded-md text-xs font-bold transition ${
+                  className={`min-h-[38px] px-3 rounded-md text-xs font-bold whitespace-nowrap shrink-0 transition ${
                     domain === "munim"
                       ? "bg-tfc-linen text-tfc-oxblood shadow-sm"
                       : "text-tfc-linen/80 hover:text-tfc-linen hover:bg-white/10"
@@ -565,7 +565,7 @@ export default function App() {
               )}
             </div>
 
-            <div className="order-2 lg:order-3 flex items-center gap-1.5">
+            <div className="order-2 lg:order-3 flex items-center gap-1.5 shrink-0">
               {domain === "production" && (
                 <button
                   onClick={() => setShowRoster(true)}
@@ -578,7 +578,7 @@ export default function App() {
 
               <button
                 onClick={() => setShowNeedsInfo(true)}
-                className={`min-h-[40px] px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition ${
+                className={`min-h-[40px] px-2.5 sm:px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition ${
                   needsInfoList.length > 0
                     ? "bg-amber-300 border-amber-200 text-tfc-espresso shadow-sm"
                     : "bg-white/10 border-white/20 text-tfc-linen/90 hover:bg-white/15"
@@ -668,9 +668,6 @@ export default function App() {
           onNeedsInfoUpdated={(fresh) =>
             applyProdData((prev) => (prev ? { ...prev, needs_info: fresh } : prev))
           }
-          undoToast={null}
-          onDismissUndoToast={() => {}}
-          onTriggerUndoEvents={handleUndoEvents}
           onAfterAgentMutation={() => refreshActiveDomain(domain)}
           onViewOrder={(projectId) => {
             switchDomain("production");

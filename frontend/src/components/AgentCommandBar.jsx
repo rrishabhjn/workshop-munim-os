@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, Paperclip, Send, Square, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import { toast } from "../lib/toast";
 import AgentResponseSheet from "./agent/AgentResponseSheet";
 import NeedsInfoDrawer from "./agent/NeedsInfoDrawer";
 import MediaPreviewModal from "./MediaPreviewModal";
@@ -13,9 +14,6 @@ export default function AgentCommandBar({
   showNeedsInfo,
   onCloseNeedsInfo,
   onNeedsInfoUpdated,
-  undoToast,
-  onDismissUndoToast,
-  onTriggerUndoEvents,
   onAfterAgentMutation,
   onViewOrder,
 }) {
@@ -26,7 +24,6 @@ export default function AgentCommandBar({
   const [lastTurn, setLastTurn] = useState(null);
   const [qaThread, setQaThread] = useState([]);
   const [sheetHidden, setSheetHidden] = useState(false);
-  const [aiToast, setAiToast] = useState(null);
   const [editingGoalId, setEditingGoalId] = useState(null);
   const [editDraft, setEditDraft] = useState({});
   const [editNote, setEditNote] = useState("");
@@ -41,7 +38,6 @@ export default function AgentCommandBar({
 
   const WINDOW_MS = 30 * 60 * 1000;
   const fileInputRef = useRef(null);
-  const toastTimerRef = useRef(null);
   const sheetScrollRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const mediaStreamRef = useRef(null);
@@ -93,7 +89,6 @@ export default function AgentCommandBar({
 
   useEffect(() => {
     return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         try {
           mediaRecorderRef.current.onstop = null;
@@ -113,16 +108,20 @@ export default function AgentCommandBar({
   }, [qaThread.length, lastTurn, sheetHidden]);
 
   function showAiToast(payload, durationMs = 6000) {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setAiToast(payload);
-    toastTimerRef.current = setTimeout(() => {
-      setAiToast(null);
-    }, durationMs);
-  }
-
-  function dismissAiToast() {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setAiToast(null);
+    const hasUndo = Boolean(payload?.undoAvailable && payload?.goalId);
+    const hasOrder = Boolean(payload?.projectId && onViewOrder);
+    toast.success(payload?.message || "Updated", {
+      duration: durationMs,
+      subtitle: payload?.heardTranscript
+        ? `Heard: "${payload.heardTranscript}"`
+        : null,
+      secondaryActionLabel: hasOrder ? "View Order" : null,
+      onSecondaryAction: hasOrder ? () => onViewOrder(payload.projectId) : null,
+      actionLabel: hasUndo ? "Undo" : null,
+      onAction: hasUndo
+        ? () => handleGoalAction(payload.goalId, "undo", null, null)
+        : null,
+    });
   }
 
   async function startVoiceRecording() {
@@ -621,14 +620,7 @@ export default function AgentCommandBar({
       <div className="fixed bottom-0 inset-x-0 z-[45] pointer-events-none">
         <div className="max-w-4xl mx-auto px-3 pb-3 space-y-2 pointer-events-auto">
           <AgentResponseSheet
-            undoToast={undoToast}
-            onTriggerUndoEvents={onTriggerUndoEvents}
-            onDismissUndoToast={onDismissUndoToast}
             pendingStatus={pendingStatus}
-            aiToast={aiToast}
-            onViewOrder={onViewOrder}
-            dismissAiToast={dismissAiToast}
-            handleGoalAction={handleGoalAction}
             sheetHidden={sheetHidden}
             setSheetHidden={setSheetHidden}
             recentThread={recentThread}

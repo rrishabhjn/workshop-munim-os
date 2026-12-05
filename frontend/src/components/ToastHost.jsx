@@ -11,11 +11,11 @@ export default function ToastHost() {
 
   if (!items.length) return null;
 
-  async function handleActionClick(item) {
-    if (!item.onAction || busyId === item.id) return;
+  async function handleActionClick(item, actionFn) {
+    if (!actionFn || busyId === item.id) return;
     setBusyId(item.id);
     try {
-      await item.onAction();
+      await actionFn();
       toast.dismiss(item.id);
     } catch (err) {
       toast.error(parseErrorMessage(err, "Action failed."));
@@ -52,15 +52,33 @@ export default function ToastHost() {
               <Info className="w-4 h-4 text-tfc-linen shrink-0" />
             )}
 
-            <span className="flex-1 min-w-0 break-words leading-snug">
-              {item.message}
-            </span>
+            <div className="flex-1 min-w-0 space-y-0.5">
+              {item.subtitle && (
+                <div className="text-[11px] opacity-80 italic truncate">
+                  {item.subtitle}
+                </div>
+              )}
+              <span className="block break-words leading-snug">
+                {item.message}
+              </span>
+            </div>
+
+            {item.secondaryActionLabel && item.onSecondaryAction && (
+              <button
+                type="button"
+                disabled={busyId === item.id}
+                onClick={() => handleActionClick(item, item.onSecondaryAction)}
+                className="min-h-[30px] px-2 rounded-lg text-tfc-linen hover:bg-white/10 font-bold text-[11px] underline flex items-center gap-1 shrink-0 disabled:opacity-60 transition"
+              >
+                <span>{item.secondaryActionLabel}</span>
+              </button>
+            )}
 
             {item.actionLabel && item.onAction && (
               <button
                 type="button"
                 disabled={busyId === item.id}
-                onClick={() => handleActionClick(item)}
+                onClick={() => handleActionClick(item, item.onAction)}
                 className="min-h-[30px] px-2.5 rounded-lg bg-tfc-linen text-tfc-oxblood hover:bg-white font-bold text-[11px] flex items-center gap-1 shrink-0 disabled:opacity-60 transition"
               >
                 {busyId === item.id && (

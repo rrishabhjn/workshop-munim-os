@@ -4,6 +4,7 @@ import { formatDate, formatINR } from "../../lib/format";
 import { formatZohoSyncStatus } from "../../lib/labels";
 import AttachmentButton from "../AttachmentButton";
 import MediaPreviewModal from "../MediaPreviewModal";
+import StatusBadge from "../ui/StatusBadge";
 import { MOVEMENT_TYPE_LABELS, fmtQty } from "./inventoryUtils";
 
 export default function StockLedgerTab({
@@ -139,19 +140,19 @@ export default function StockLedgerTab({
                       {mv.account_name && <span> • {mv.account_name}</span>}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                          isRp
-                            ? "bg-rose-100 text-rose-800"
+                      <StatusBadge
+                        tone={
+                          mv.zoho_sync_status === "synced"
+                            ? "done"
+                            : isRp || mv.zoho_sync_status === "failed"
+                            ? "alert"
                             : mv.zoho_sync_status === "opening_pending"
-                            ? "bg-tfc-blush text-tfc-terracotta border border-tfc-blush-border"
-                            : mv.zoho_sync_status === "synced"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-stone-100 text-stone-600"
-                        }`}
+                            ? "attention"
+                            : "neutral"
+                        }
                       >
                         {formatZohoSyncStatus(mv.zoho_sync_status)}
-                      </span>
+                      </StatusBadge>
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap text-right">
                       <div className="inline-flex items-center gap-1.5">

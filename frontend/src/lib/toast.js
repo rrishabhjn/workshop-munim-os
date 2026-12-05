@@ -28,19 +28,33 @@ function dismiss(id) {
   notify();
 }
 
-function push({ kind = "info", message, duration, actionLabel = null, onAction = null }) {
+function push({
+  kind = "info",
+  message,
+  subtitle = null,
+  duration,
+  actionLabel = null,
+  onAction = null,
+  secondaryActionLabel = null,
+  onSecondaryAction = null,
+}) {
   const text = cleanMessage(message);
   if (!text) return null;
   const id = String(++seq);
-  const defaultMs = kind === "error" ? 0 : actionLabel ? 6000 : 3500;
+  const defaultMs =
+    kind === "error" ? 0 : actionLabel || secondaryActionLabel ? 6000 : 3500;
   const ms = duration === undefined ? defaultMs : Number(duration);
 
   const nextItem = {
     id,
     kind,
     message: text,
+    subtitle: subtitle ? cleanMessage(subtitle) : null,
     actionLabel: actionLabel || null,
     onAction: typeof onAction === "function" ? onAction : null,
+    secondaryActionLabel: secondaryActionLabel || null,
+    onSecondaryAction:
+      typeof onSecondaryAction === "function" ? onSecondaryAction : null,
   };
 
   let nextList = [...toasts, nextItem];

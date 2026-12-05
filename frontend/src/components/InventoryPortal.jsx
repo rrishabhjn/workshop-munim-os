@@ -6,6 +6,7 @@ import { suggestOpenOrderMaterial } from "../lib/inventoryMatch";
 import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import FurnitureLoader from "./FurnitureLoader";
+import SubNavTabs from "./ui/SubNavTabs";
 import AttributeAndCountModals from "./inventory/AttributeAndCountModals";
 import LoadStockModal from "./inventory/LoadStockModal";
 import OrderInventoryTab from "./inventory/OrderInventoryTab";
@@ -675,31 +676,18 @@ export default function InventoryPortal({
       </div>
 
       {/* 4 Sub-Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-white p-1.5 rounded-lg border border-stone-200">
-        {[
+      <SubNavTabs
+        layout="grid-4"
+        ariaLabel="Inventory sections"
+        activeId={subTab}
+        onChange={setSubTab}
+        tabs={[
           { id: "stock", label: `Workshop Stock (${items.length})`, icon: Package },
           { id: "to_buy", label: `To Buy & Gate-In (${toBuy.length})`, icon: ShoppingCart },
           { id: "by_order", label: `By Order (${orderInventory.length})`, icon: ClipboardList },
           { id: "ledger", label: `Stock Ledger (${movements.length})`, icon: ScrollText },
-        ].map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`min-h-[44px] px-2 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 tabular-nums transition ${
-                subTab === t.id
-                  ? "bg-stone-900 text-white shadow-sm"
-                  : "text-stone-600 hover:bg-stone-100"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{t.label}</span>
-            </button>
-          );
-        })}
-      </div>
+        ]}
+      />
 
       {subTab === "stock" && (
         <WorkshopStockTab

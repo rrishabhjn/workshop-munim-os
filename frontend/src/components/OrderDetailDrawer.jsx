@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { toast } from "../lib/toast";
+import DrawerShell from "./ui/DrawerShell";
 import OrderItemsTab from "./production/OrderItemsTab";
 import OrderMaterialRollupTab from "./production/OrderMaterialRollupTab";
 import OrderPipelineHeader from "./production/OrderPipelineHeader";
@@ -685,22 +686,21 @@ export default function OrderDetailDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
-      {/* Backdrop */}
-      <div
-        onClick={onClose}
-        className="fixed inset-0 bg-black/30 backdrop-blur-[1px]"
+    <DrawerShell
+      open={Boolean(order)}
+      onClose={onClose}
+      maxWidth="max-w-2xl"
+      zIndex="z-40"
+      panelBg="bg-stone-50"
+      ariaLabel={`Order #${order.project_code} ${order.customer_name}`}
+    >
+      <input
+        ref={itemPhotoRef}
+        type="file"
+        accept="image/*"
+        onChange={handleItemPhotoFile}
+        className="hidden"
       />
-
-      {/* Slide-Over Panel */}
-      <div className="relative z-10 w-full max-w-2xl bg-stone-50 h-full flex flex-col shadow-2xl border-l border-stone-200">
-        <input
-          ref={itemPhotoRef}
-          type="file"
-          accept="image/*"
-          onChange={handleItemPhotoFile}
-          className="hidden"
-        />
 
         <OrderPipelineHeader
           order={order}
@@ -794,7 +794,6 @@ export default function OrderDetailDrawer({
             />
           )}
         </div>
-      </div>
-    </div>
+    </DrawerShell>
   );
 }

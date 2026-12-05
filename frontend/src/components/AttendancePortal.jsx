@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Camera, Lock, RefreshCw, Zap } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { toast } from "../lib/toast";
+import SubNavTabs from "./ui/SubNavTabs";
 import AttendanceModals from "./attendance/AttendanceModals";
 import MarkTodayTab from "./attendance/MarkTodayTab";
 import MonthlyGridTab from "./attendance/MonthlyGridTab";
@@ -516,44 +517,17 @@ export default function AttendancePortal({ me }) {
       )}
 
       {/* 3 Sub-Tabs */}
-      <div className="grid grid-cols-3 gap-2">
-        <button
-          type="button"
-          onClick={() => setSubTab("today")}
-          className={`min-h-[46px] rounded-lg text-xs font-bold px-2 flex items-center justify-center gap-1.5 ${
-            subTab === "today"
-              ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
-              : "bg-white border border-stone-200 text-stone-700"
-          }`}
-        >
-          <Zap className="w-4 h-4 shrink-0" />
-          <span>Mark Today</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab("grid")}
-          className={`min-h-[46px] rounded-lg text-xs font-bold px-2 flex items-center justify-center gap-1.5 ${
-            subTab === "grid"
-              ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
-              : "bg-white border border-stone-200 text-stone-700"
-          }`}
-        >
-          <CalendarDays className="w-4 h-4 shrink-0" />
-          <span>Grid &amp; Summary</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab("upload")}
-          className={`min-h-[46px] rounded-lg text-xs font-bold px-2 flex items-center justify-center gap-1.5 ${
-            subTab === "upload"
-              ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
-              : "bg-white border border-stone-200 text-stone-700"
-          }`}
-        >
-          <Camera className="w-4 h-4 shrink-0" />
-          <span>Upload Register</span>
-        </button>
-      </div>
+      <SubNavTabs
+        layout="grid-3"
+        ariaLabel="Attendance sections"
+        activeId={subTab}
+        onChange={setSubTab}
+        tabs={[
+          { id: "today", label: "Mark Today", icon: Zap },
+          { id: "grid", label: "Grid & Summary", icon: CalendarDays },
+          { id: "upload", label: "Upload Register", icon: Camera },
+        ]}
+      />
 
       {subTab === "upload" && (
         <UploadRegisterTab

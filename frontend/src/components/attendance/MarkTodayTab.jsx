@@ -240,7 +240,7 @@ export default function MarkTodayTab({
           type="button"
           disabled={isLocked || savingToday}
           onClick={handleSaveMarkToday}
-          className="min-h-[48px] px-6 rounded-lg bg-emerald-700 text-white text-sm font-bold disabled:opacity-50 flex items-center gap-2"
+          className="min-h-[48px] px-6 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-sm font-bold disabled:opacity-50 flex items-center gap-2 transition"
         >
           {savingToday ? (
             <Loader2 className="w-4 h-4 animate-spin" />

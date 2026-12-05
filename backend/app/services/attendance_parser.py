@@ -612,9 +612,25 @@ def compute_worker_monthly_summary(
     month: str,
     include_financials: bool = False,
     allocations: list[dict[str, Any]] | None = None,
+    advances_by_pid: dict[str, list[dict[str, Any]]] | None = None,
+    include_salaried_nontracked: bool = False,
 ) -> list[dict[str, Any]]:
-    """Aggregate monthly attendance & optional Munim-only wage/COGS totals per worker."""
-    eligible = [p for p in people_rows if is_attendance_tracked_person(p)]
+    """Aggregate monthly attendance & optional Munim-only wage/advances/COGS totals per worker."""
+    adv_map = advances_by_pid or {}
+    eligible: list[dict[str, Any]] = []
+    for p in people_rows:
+        if is_attendance_tracked_person(p):
+            eligible.append(p)
+            continue
+        if include_financials and include_salaried_nontracked:
+            if not p.get("is_active", True):
+                continue
+            if str(p.get("person_type") or "") == "contractor_mistri":
+                continue
+            pid_str = str(p.get("id") or "")
+            if float(p.get("monthly_salary_inr") or 0.0) > 0 or bool(adv_map.get(pid_str)):
+                eligible.append(p)
+
     rows_by_pid: dict[str, list[dict[str, Any]]] = {}
     for r in attendance_rows:
         rows_by_pid.setdefault(str(r.get("person_id")), []).append(r)
@@ -627,6 +643,7 @@ def compute_worker_monthly_summary(
     summaries: list[dict[str, Any]] = []
     for p in eligible:
         pid = str(p["id"])
+        is_tracked = is_attendance_tracked_person(p)
         w_rows = rows_by_pid.get(pid, [])
         days_present = sum(1 for r in w_rows if r.get("attendance_status") == "present")
         paid_holidays = sum(1 for r in w_rows if r.get("attendance_status") == "paid_holiday")
@@ -662,6 +679,7 @@ def compute_worker_monthly_summary(
             "hindi_name": p.get("hindi_name") or None,
             "person_type": p.get("person_type") or "salaried_karigar",
             "role_tags": list(p.get("role_tags") or []),
+            "is_attendance_tracked": is_tracked,
             "days_present": days_present,
             "paid_holidays": paid_holidays,
             "absent_days": absent_days,
@@ -680,23 +698,68 @@ def compute_worker_monthly_summary(
             daily_rate = round(salary / 30.0, 2) if salary > 0 else 0.0
             earned_wage = round((total_worked_minutes / 60.0) * (salary / 240.0), 2) if salary > 0 else 0.0
 
+            absent_deduction = (
+                round(absent_days * (salary / 30.0), 2) if (is_tracked and salary > 0) else 0.0
+            )
+            extra_time_pay = (
+                round((total_extra_minutes / 60.0) * (salary / 240.0), 2)
+                if (is_tracked and salary > 0)
+                else 0.0
+            )
+            gross_payable = (
+                round(max(salary - absent_deduction + extra_time_pay, 0.0), 2)
+                if salary > 0
+                else 0.0
+            )
+            adv_entries = list(adv_map.get(pid, []))
+            advances_paid = round(
+                sum(float(a.get("amount_inr") or 0.0) for a in adv_entries),
+                2,
+            )
+            net_payable = round(gross_payable - advances_paid, 2)
+
             p_allocs = alloc_by_pid.get(pid, [])
             site_cogs = round(sum(float(a.get("total_inr") or 0.0) for a in p_allocs), 2)
             site_days = round(sum(float(a.get("days") or 0.0) for a in p_allocs), 2)
             site_extra_hrs = round(sum(float(a.get("extra_hours") or 0.0) for a in p_allocs), 2)
-            remaining_overhead = round(earned_wage - site_cogs, 2)
+            remaining_overhead = round(gross_payable - site_cogs, 2)
 
-            wa_fnf = (
-                f"{wa_att}\n"
-                f"• Monthly Salary: {format_inr(salary)} ({format_inr(hourly_rate)}/hr)\n"
-                f"• Est. Earned Wage: *{format_inr(earned_wage)}*"
+            fnf_lines = (
+                [wa_att] if is_tracked else [f"*{p['full_name']}* — Salary Slip ({month})"]
             )
+            fnf_lines.append(
+                f"• Monthly Salary: {format_inr(salary)} ({format_inr(hourly_rate)}/hr)"
+            )
+            if absent_days > 0 and salary > 0:
+                fnf_lines.append(
+                    f"• Absent ({absent_days}d): -{format_inr(absent_deduction)}"
+                )
+            if total_extra_minutes != 0 and salary > 0:
+                et_sign = "+" if extra_time_pay >= 0 else "-"
+                fnf_lines.append(
+                    f"• Extra Time ({extra_label}): {et_sign}{format_inr(abs(extra_time_pay))}"
+                )
+            fnf_lines.append(f"• Gross Payable: {format_inr(gross_payable)}")
+            if advances_paid > 0:
+                fnf_lines.append(f"• Advances Paid: -{format_inr(advances_paid)}")
+            net_prefix = "-" if net_payable < 0 else ""
+            fnf_lines.append(
+                f"• Net Payable Due: *{net_prefix}{format_inr(abs(net_payable))}*"
+            )
+            wa_fnf = "\n".join(fnf_lines)
+
             item.update(
                 {
                     "monthly_salary_inr": salary,
                     "hourly_rate_inr": hourly_rate,
                     "daily_rate_inr": daily_rate,
                     "estimated_earned_wage_inr": earned_wage,
+                    "absent_deduction_inr": absent_deduction,
+                    "extra_time_pay_inr": extra_time_pay,
+                    "gross_payable_inr": gross_payable,
+                    "advances_paid_inr": advances_paid,
+                    "advance_entries": adv_entries,
+                    "net_payable_inr": net_payable,
                     "attributed_site_cogs_inr": site_cogs,
                     "attributed_site_days": site_days,
                     "attributed_site_extra_hours": site_extra_hrs,

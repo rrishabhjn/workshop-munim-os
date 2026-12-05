@@ -1,5 +1,6 @@
-import { BookOpen, Loader2, SlidersHorizontal, Warehouse, X } from "lucide-react";
+import { BookOpen, Loader2, SlidersHorizontal, Warehouse } from "lucide-react";
 import { formatINR } from "../../lib/format";
+import ModalShell from "../ui/ModalShell";
 import { fmtQty } from "./inventoryUtils";
 
 export default function AttributeAndCountModals({
@@ -18,30 +19,39 @@ export default function AttributeAndCountModals({
   return (
     <>
       {attrModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-2 sm:p-4">
-          <form
-            onSubmit={onSubmitAttribute}
-            className="bg-white w-full max-w-md rounded-xl border border-stone-200 shadow-2xl overflow-hidden text-xs"
-          >
-            <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-stone-900">
-                Issue Stock to Customer Order
-              </h3>
+        <ModalShell
+          open
+          onClose={() => setAttrModal(null)}
+          title="Issue Stock to Customer Order"
+          maxWidth="max-w-md"
+          onSubmit={onSubmitAttribute}
+          footer={
+            <>
               <button
                 type="button"
                 onClick={() => setAttrModal(null)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-stone-100"
+                className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white font-semibold"
               >
-                <X className="w-4 h-4" />
+                Cancel
               </button>
+              <button
+                type="submit"
+                disabled={busyKey === "submit-attr"}
+                className="min-h-[44px] px-5 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
+              >
+                {busyKey === "submit-attr" && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>{busyKey === "submit-attr" ? "Pulling..." : "Pull & Sync to Zoho"}</span>
+              </button>
+            </>
+          }
+        >
+          {modalErr && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+              {modalErr}
             </div>
-
-            <div className="p-4 space-y-3">
-              {modalErr && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
-                  {modalErr}
-                </div>
-              )}
+          )}
 
               <select
                 value={attrModal.inventory_item_id}
@@ -171,56 +181,50 @@ export default function AttributeAndCountModals({
                 placeholder="Notes (optional)"
                 className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300"
               />
-            </div>
+        </ModalShell>
+      )}
 
-            <div className="p-3 border-t border-stone-200 flex justify-end gap-2 bg-stone-50">
+      {countModal && (
+        <ModalShell
+          open
+          onClose={() => setCountModal(null)}
+          title="Physical Count Adjust"
+          icon={SlidersHorizontal}
+          maxWidth="max-w-sm"
+          onSubmit={onSubmitCountAdjust}
+          footer={
+            <>
               <button
                 type="button"
-                onClick={() => setAttrModal(null)}
+                onClick={() => setCountModal(null)}
                 className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={busyKey === "submit-attr"}
-                className="min-h-[44px] px-5 rounded-lg bg-emerald-700 text-white font-bold flex items-center gap-1.5 disabled:opacity-60"
+                disabled={busyKey === "submit-count"}
+                className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
               >
-                {busyKey === "submit-attr" && (
+                {busyKey === "submit-count" && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>{busyKey === "submit-attr" ? "Pulling..." : "Pull & Sync to Zoho"}</span>
+                <span>
+                  {busyKey === "submit-count"
+                    ? "Saving..."
+                    : countModal.adjust_mode === "opening_balance"
+                    ? "Save Opening Qty"
+                    : "Update & Post to Zoho"}
+                </span>
               </button>
+            </>
+          }
+        >
+          {modalErr && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+              {modalErr}
             </div>
-          </form>
-        </div>
-      )}
-
-      {countModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-2 sm:p-4">
-          <form
-            onSubmit={onSubmitCountAdjust}
-            className="bg-white w-full max-w-sm rounded-xl border border-stone-200 shadow-2xl overflow-hidden text-xs"
-          >
-            <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-stone-900 flex items-center gap-1.5">
-                <SlidersHorizontal className="w-4 h-4 text-tfc-oxblood" />
-                <span>Physical Count Adjust</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setCountModal(null)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-stone-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-3">
-              {modalErr && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
-                  {modalErr}
-                </div>
-              )}
+          )}
               <div className="grid grid-cols-2 gap-1.5">
                 {[
                   { id: "opening_balance", label: "Opening Stock Adjust (No Zoho entry)", icon: Warehouse },
@@ -293,38 +297,7 @@ export default function AttributeAndCountModals({
                 }
                 className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300"
               />
-            </div>
-            <div className="p-3 border-t border-stone-200 flex justify-end gap-2 bg-stone-50">
-              <button
-                type="button"
-                onClick={() => setCountModal(null)}
-                className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white font-semibold"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={busyKey === "submit-count"}
-                className={`min-h-[44px] px-4 rounded-lg text-tfc-linen font-bold flex items-center gap-1.5 disabled:opacity-60 transition ${
-                  countModal.adjust_mode === "opening_balance"
-                    ? "bg-tfc-terracotta hover:bg-tfc-oxblood"
-                    : "bg-tfc-espresso hover:bg-tfc-oxblood"
-                }`}
-              >
-                {busyKey === "submit-count" && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                )}
-                <span>
-                  {busyKey === "submit-count"
-                    ? "Saving..."
-                    : countModal.adjust_mode === "opening_balance"
-                    ? "Save Opening Qty"
-                    : "Update & Post to Zoho"}
-                </span>
-              </button>
-            </div>
-          </form>
-        </div>
+        </ModalShell>
       )}
     </>
   );

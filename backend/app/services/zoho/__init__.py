@@ -48,6 +48,8 @@ from app.services.zoho.labor_ledger import (
     CONTRA_SALARY_ACCOUNT_NAME,
     _pick_direct_labor_cogs_account,
     _pick_or_create_contra_salary_account,
+    fetch_monthly_salary_advances,
+    match_salary_advances_to_people,
     post_site_labor_journal_to_zoho,
 )
 from app.services.zoho.ledger import (
@@ -113,6 +115,7 @@ __all__ = [
     "ensure_fresh_owner_pulse",
     "ensure_project_zoho_bridge",
     "extract_project_matched_doc_amount",
+    "fetch_monthly_salary_advances",
     "fetch_zoho_open_bills",
     "find_matching_active_orders",
     "get_open_payables_summary",
@@ -122,6 +125,7 @@ __all__ = [
     "match_existing_customer",
     "match_existing_order_or_customer",
     "match_existing_payee",
+    "match_salary_advances_to_people",
     "merge_notes_text",
     "pick_zoho_loan_liability_account",
     "post_site_labor_journal_to_zoho",

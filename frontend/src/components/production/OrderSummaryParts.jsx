@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, Hammer, Layers } from "lucide-react";
 import { formatINR } from "../../lib/format";
+import StatusBadge from "../ui/StatusBadge";
 import {
   PAYMENT_STAGE_LABELS,
   PAYMENT_STAGE_PILL_CLASS,
@@ -7,31 +8,26 @@ import {
 
 export function PipelineStageBadge({ order, stageLabel }) {
   const isCompleted = order.pipeline_stage === "completed";
+  const tone = isCompleted
+    ? "done"
+    : order.pipeline_stage === "on_hold"
+    ? "neutral"
+    : order.pipeline_stage === "lost"
+    ? "alert"
+    : "brand";
   return (
-    <span
-      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${
-        isCompleted
-          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-          : order.pipeline_stage === "on_hold"
-          ? "bg-stone-100 text-stone-700 border-stone-300"
-          : order.pipeline_stage === "lost"
-          ? "bg-rose-50 text-rose-700 border-rose-200"
-          : "bg-tfc-blush text-tfc-oxblood border-tfc-blush-border"
-      }`}
-    >
-      {isCompleted && <Check className="w-3 h-3 shrink-0" />}
-      <span>{stageLabel}</span>
-    </span>
+    <StatusBadge tone={tone} icon={isCompleted ? Check : null}>
+      {stageLabel}
+    </StatusBadge>
   );
 }
 
 export function ScopeChangedBadge({ show }) {
   if (!show) return null;
   return (
-    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 border border-amber-300 inline-flex items-center gap-1">
-      <AlertTriangle className="w-3 h-3 shrink-0 text-amber-700" />
-      <span>Scope Changed</span>
-    </span>
+    <StatusBadge tone="attention" size="xs" icon={AlertTriangle}>
+      Scope Changed
+    </StatusBadge>
   );
 }
 
@@ -40,40 +36,34 @@ export function MaterialStatusBadge({ order, meta }) {
   if (matCounts.total > 0) {
     if (matCounts.needed > 0) {
       return (
-        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-200 inline-flex items-center gap-1 tabular-nums">
-          <Layers className="w-3 h-3 shrink-0" />
-          <span>{matCounts.needed} To Order</span>
-        </span>
+        <StatusBadge tone="attention" pill={false} icon={Layers}>
+          {matCounts.needed} To Order
+        </StatusBadge>
       );
     }
     if (matCounts.ordered > 0) {
       return (
-        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-900 border border-sky-200 inline-flex items-center gap-1 tabular-nums">
-          <Layers className="w-3 h-3 shrink-0" />
-          <span>{matCounts.ordered} Ordered</span>
-        </span>
+        <StatusBadge tone="brand" pill={false} icon={Layers}>
+          {matCounts.ordered} Ordered
+        </StatusBadge>
       );
     }
     return (
-      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1 tabular-nums">
-        <Layers className="w-3 h-3 shrink-0" />
-        <span>{matCounts.in_shop} In Shop</span>
-      </span>
+      <StatusBadge tone="done" pill={false} icon={Layers}>
+        {matCounts.in_shop} In Shop
+      </StatusBadge>
     );
   }
 
   if (order.material_stage && order.material_stage !== "not_started") {
     return (
-      <span
-        className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${
-          order.material_stage === "all_in_shop"
-            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-            : "bg-sky-50 text-sky-900 border-sky-200"
-        }`}
+      <StatusBadge
+        tone={order.material_stage === "all_in_shop" ? "done" : "brand"}
+        pill={false}
+        icon={Layers}
       >
-        <Layers className="w-3 h-3 shrink-0" />
-        <span>{matTrackLabel}</span>
-      </span>
+        {matTrackLabel}
+      </StatusBadge>
     );
   }
 

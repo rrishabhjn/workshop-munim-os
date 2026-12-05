@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import re
 from typing import Any
@@ -56,20 +57,15 @@ def _normalize_month(month: str | None) -> str:
     return val
 
 
-@router.get("/munim/site-labor")
-def get_munim_site_labor_overview(
-    month: str | None = Query(default=None),
-    user: CurrentUser = Depends(get_current_user),
+def _load_site_labor_db_sync(
+    sb: Any,
+    user: CurrentUser,
+    start_date: str,
+    next_month_start: str,
+    ym: str,
 ) -> dict[str, Any]:
-    """Return Munim monthly attendance wage sheet, unposted site groups, and COGS journals."""
-    pkg = _pkg()
-    sb = pkg.get_supabase_admin()
     _require_munim_access(sb, user)
-    ym = _normalize_month(month)
-    prefix = f"{ym}-"
-    start_date, next_month_start = attendance_parser.month_date_bounds(ym)
-
-    wave = run_parallel(
+    return run_parallel(
         {
             "people": lambda: sb.table("people").select("*").eq("is_active", True).order("full_name").execute().data or [],
             "orders_raw": lambda: (
@@ -113,6 +109,23 @@ def get_munim_site_labor_overview(
             ),
         }
     )
+
+
+@router.get("/munim/site-labor")
+async def get_munim_site_labor_overview(
+    month: str | None = Query(default=None),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return Munim monthly attendance wage sheet, salary advances, unposted site groups, and COGS journals."""
+    pkg = _pkg()
+    sb = pkg.get_supabase_admin()
+    ym = _normalize_month(month)
+    prefix = f"{ym}-"
+    start_date, next_month_start = attendance_parser.month_date_bounds(ym)
+
+    wave = await asyncio.to_thread(
+        _load_site_labor_db_sync, sb, user, start_date, next_month_start, ym
+    )
     people = wave["people"]
     orders_raw = wave["orders_raw"]
     orders = [o for o in orders_raw if o.get("status") != "deleted"]
@@ -128,13 +141,29 @@ def get_munim_site_labor_overview(
     all_allocs = wave["all_allocs"]
     month_allocs = [a for a in all_allocs if str(a.get("allocation_date") or "").startswith(prefix)]
 
-    workers_summary = attendance_parser.compute_worker_monthly_summary(
+    adv_res = await pkg.zoho.fetch_monthly_salary_advances(sb, people, month=ym)
+
+    payroll_rows = attendance_parser.compute_worker_monthly_summary(
         people,
         att_rows,
         month=ym,
         include_financials=True,
         allocations=month_allocs,
+        advances_by_pid=adv_res["by_person_id"],
+        include_salaried_nontracked=True,
     )
+    workers_summary = [w for w in payroll_rows if w.get("is_attendance_tracked")]
+
+    payroll_totals = {
+        "worker_count": len(payroll_rows),
+        "total_monthly_salary_inr": round(sum(float(w.get("monthly_salary_inr") or 0) for w in payroll_rows), 2),
+        "total_absent_deduction_inr": round(sum(float(w.get("absent_deduction_inr") or 0) for w in payroll_rows), 2),
+        "total_extra_time_pay_inr": round(sum(float(w.get("extra_time_pay_inr") or 0) for w in payroll_rows), 2),
+        "total_gross_payable_inr": round(sum(float(w.get("gross_payable_inr") or 0) for w in payroll_rows), 2),
+        "total_advances_paid_inr": round(sum(float(w.get("advances_paid_inr") or 0) for w in payroll_rows), 2),
+        "total_net_payable_inr": round(sum(float(w.get("net_payable_inr") or 0) for w in payroll_rows), 2),
+        "total_site_cogs_inr": round(sum(float(w.get("attributed_site_cogs_inr") or 0) for w in payroll_rows), 2),
+    }
 
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for r in att_rows:
@@ -195,9 +224,15 @@ def get_munim_site_labor_overview(
         "lock_info": lock_info,
         "orders": orders,
         "workers_summary": workers_summary,
+        "payroll_rows": payroll_rows,
         "attendance_rows": att_rows,
         "unposted_site_groups": unposted_site_groups,
         "allocations": enriched_allocs,
+        "payroll_totals": payroll_totals,
+        "advances_meta": {
+            "zoho_enabled": bool(adv_res.get("zoho_enabled")),
+            "error": adv_res.get("error"),
+        },
     }
 
 

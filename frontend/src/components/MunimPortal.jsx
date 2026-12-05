@@ -4,6 +4,7 @@ import { apiFetch, parseErrorMessage } from "../lib/api";
 import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import SiteLaborTab from "./SiteLaborTab";
+import SubNavTabs from "./ui/SubNavTabs";
 import DirectoryEditModal from "./munim/DirectoryEditModal";
 import MasterDirectoryTab from "./munim/MasterDirectoryTab";
 import MunimLedgerTab from "./munim/MunimLedgerTab";
@@ -277,7 +278,7 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
   async function handleAddVendor(e) {
     e.preventDefault();
     const name = vendorName.trim();
-    if (!name) return;
+    if (!name) return false;
     setBusyAddVendor(true);
     try {
       await apiFetch("/api/munim/vendors", {
@@ -296,8 +297,10 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
       setVendorGstin("");
       toast.success(`Saved vendor: ${name}`);
       await onRefresh();
+      return true;
     } catch (err) {
       toast.error(parseErrorMessage(err, "Failed saving vendor."));
+      return false;
     } finally {
       setBusyAddVendor(false);
     }
@@ -306,7 +309,7 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
   async function handleAddCustomer(e) {
     e.preventDefault();
     const name = custName.trim();
-    if (!name) return;
+    if (!name) return false;
     setBusyAddCustomer(true);
     try {
       await apiFetch("/api/munim/customers", {
@@ -322,8 +325,10 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
       setCustPhone("");
       toast.success(`Saved customer: ${name}`);
       await onRefresh();
+      return true;
     } catch (err) {
       toast.error(parseErrorMessage(err, "Failed saving customer."));
+      return false;
     } finally {
       setBusyAddCustomer(false);
     }
@@ -476,63 +481,29 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
   return (
     <div className="space-y-5 pb-28">
       {/* Sub-navigation */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      <SubNavTabs
+        layout="wrap"
+        ariaLabel="Munim sections"
+        activeId={subTab}
+        onChange={setSubTab}
+        tabs={[
+          { id: "pulse", label: "Owner Pulse", icon: Activity },
+          { id: "ledger", label: "Ledger / Passbook", icon: BookOpen },
+          { id: "directory", label: "Master Directory & Archive", icon: Users },
+          { id: "labor", label: "Site Labor", icon: HardHat },
+        ]}
+        rightSlot={
           <button
-            onClick={() => setSubTab("pulse")}
-            className={`min-h-[44px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
-              subTab === "pulse"
-                ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
-                : "bg-white border border-stone-200 text-stone-700 hover:bg-stone-50"
-            }`}
+            type="button"
+            onClick={handleSyncZoho}
+            disabled={syncing}
+            className="min-h-[44px] px-3.5 rounded-lg bg-white border border-stone-300 text-xs font-semibold text-stone-800 flex items-center gap-1.5 disabled:opacity-60"
           >
-            <Activity className="w-3.5 h-3.5 shrink-0" />
-            <span>Owner Pulse</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+            <span>{syncing ? "Syncing Zoho..." : "Sync Zoho Balances"}</span>
           </button>
-          <button
-            onClick={() => setSubTab("ledger")}
-            className={`min-h-[44px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
-              subTab === "ledger"
-                ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
-                : "bg-white border border-stone-200 text-stone-700 hover:bg-stone-50"
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5 shrink-0" />
-            <span>Ledger / Passbook</span>
-          </button>
-          <button
-            onClick={() => setSubTab("directory")}
-            className={`min-h-[44px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
-              subTab === "directory"
-                ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
-                : "bg-white border border-stone-200 text-stone-700 hover:bg-stone-50"
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 shrink-0" />
-            <span>Master Directory &amp; Archive</span>
-          </button>
-          <button
-            onClick={() => setSubTab("labor")}
-            className={`min-h-[44px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
-              subTab === "labor"
-                ? "bg-tfc-oxblood text-tfc-linen shadow-sm"
-                : "bg-white border border-stone-200 text-stone-700 hover:bg-stone-50"
-            }`}
-          >
-            <HardHat className="w-3.5 h-3.5 shrink-0" />
-            <span>Site Labor</span>
-          </button>
-        </div>
-
-        <button
-          onClick={handleSyncZoho}
-          disabled={syncing}
-          className="min-h-[42px] px-3.5 rounded-lg bg-white border border-stone-300 text-xs font-semibold text-stone-800 flex items-center gap-1.5"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
-          <span>{syncing ? "Syncing Zoho..." : "Sync Zoho Balances"}</span>
-        </button>
-      </div>
+        }
+      />
 
       {subTab === "pulse" ? (
         <OwnerPulseTab
