@@ -368,6 +368,8 @@ async def _run_single_step(
             assembly_mistri_id=slots.get("assembly_mistri_id"),
             dimensions=slots.get("dimensions"),
             specs_notes=slots.get("specs_notes"),
+            quantity=slots.get("quantity"), unit_price_inr=slots.get("unit_price_inr"),
+            clear_unit_price=bool(slots.get("clear_unit_price")),
             actor_person_id=actor_person_id,
             source_channel=src,
             heard_transcript=heard_transcript,
@@ -714,7 +716,7 @@ async def apply_slot_patch_and_resume(
         }
 
     target_before_row = _fetch_target_row_for_slots(sb, op, merged_slots)
-    is_auto_commit = op in ("pipeline_stage_move", "material_stage_move", "item_upsert_or_move", "item_material_upsert") or inventory_ai.is_inventory_auto_commit(op, merged_slots) or (
+    is_auto_commit = op in ("pipeline_stage_move", "material_stage_move", "item_material_upsert") or (op == "item_upsert_or_move" and not step_executors.is_item_upsert_price_gated(merged_slots, target_before_row)) or inventory_ai.is_inventory_auto_commit(op, merged_slots) or (
         op in ("update_customer", "update_vendor", "update_person", "update_order_details")
         and not is_high_sensitivity_master_mutation(op, merged_slots, target_before_row)
     )

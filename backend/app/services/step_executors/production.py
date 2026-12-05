@@ -12,8 +12,10 @@ from app.services.goal_primitives import (
     MATERIAL_TRACK_STAGES,
     PROJECT_PIPELINE_STAGES,
     build_stage_undo_snapshot,
+    format_inr,
     merge_unique_str_list,
 )
+from app.services.step_executors.order_pricing import compute_item_line_total
 from app.services.step_executors.common import (
     _compute_duration_hours,
     _norm_phone10,
@@ -242,6 +244,9 @@ async def upsert_or_transition_item(
     qc_passed_by_id: str | None = None,
     dimensions: str | None = None,
     specs_notes: str | None = None,
+    quantity: float | None = None,
+    unit_price_inr: float | None = None,
+    clear_unit_price: bool = False,
     actor_person_id: str | None = None,
     source_channel: str = "web",
     heard_transcript: str | None = None,
@@ -254,6 +259,24 @@ async def upsert_or_transition_item(
             "error_kind": "validation_400",
             "error": {"message": f"Invalid item stage '{to_stage}'."},
         }
+    qty_val: float | None = None
+    if quantity is not None:
+        qty_val = round(float(quantity), 2)
+        if qty_val <= 0:
+            return {
+                "ok": False,
+                "error_kind": "validation_400",
+                "error": {"message": "Quantity must be greater than 0."},
+            }
+    price_val: float | None = None
+    if not clear_unit_price and unit_price_inr is not None:
+        price_val = round(float(unit_price_inr), 2)
+        if price_val < 0:
+            return {
+                "ok": False,
+                "error_kind": "validation_400",
+                "error": {"message": "Unit price ₹ cannot be negative."},
+            }
 
     prj_rows = sb.table("projects").select("id,project_code,customer_name,payment_stage,metadata").eq("id", project_id).limit(1).execute().data or []
     if not prj_rows:
@@ -298,21 +321,23 @@ async def upsert_or_transition_item(
         if not item_name or not item_name.strip():
             return {"ok": False, "error_kind": "validation_400", "error": {"message": "Item name is required (e.g., Kitchen, Master Bed)."}}
         m_name = _person_name(production_mistri_id)
+        eff_qty = qty_val if qty_val is not None else 1.0
+        ins_payload: dict[str, Any] = {
+            "project_id": project_id,
+            "item_name": item_name.strip(),
+            "stage": to_stage,
+            "dimensions": dimensions,
+            "specs_notes": specs_notes,
+            "quantity": eff_qty,
+            "unit_price_inr": None if clear_unit_price else price_val,
+            "production_mistri_id": production_mistri_id,
+            "assembly_mistri_id": assembly_mistri_id,
+            "assigned_karigar": m_name or None,
+            **({"pre_pack_photo_path": first_img_path} if first_img_path else {}),
+        }
         ins = (
             sb.table("project_items")
-            .insert(
-                {
-                    "project_id": project_id,
-                    "item_name": item_name.strip(),
-                    "stage": to_stage,
-                    "dimensions": dimensions,
-                    "specs_notes": specs_notes,
-                    "production_mistri_id": production_mistri_id,
-                    "assembly_mistri_id": assembly_mistri_id,
-                    "assigned_karigar": m_name or None,
-                    **({"pre_pack_photo_path": first_img_path} if first_img_path else {}),
-                }
-            )
+            .insert(ins_payload)
             .execute()
             .data
             or []
@@ -340,11 +365,14 @@ async def upsert_or_transition_item(
             or []
         )
         who = f" (Shop: {m_name})" if m_name else ""
+        qty_tag = f" ×{eff_qty:g}" if eff_qty != 1.0 else ""
+        line_tot = compute_item_line_total(eff_qty, created_item.get("unit_price_inr"))
+        price_tag = f" · *{format_inr(line_tot)}*" if line_tot is not None else ""
         return {
             "ok": True,
             "item_id": created_item["id"],
             "undo_event_ids": [str(ev[0]["id"])] if ev else [],
-            "receipt": f"Added *{created_item['item_name']}* on `{prj['customer_name']}` → *{to_stage.replace('_', ' ').title()}*{who}",
+            "receipt": f"Added *{created_item['item_name']}*{qty_tag} on `{prj['customer_name']}` → *{to_stage.replace('_', ' ').title()}*{who}{price_tag}",
         }
 
     cur_rows = sb.table("project_items").select("*").eq("id", item_id).limit(1).execute().data or []
@@ -352,6 +380,9 @@ async def upsert_or_transition_item(
         return {"ok": False, "error_kind": "validation_400", "error": {"message": "Furniture item not found."}}
     cur = cur_rows[0]
     prior_snap = build_stage_undo_snapshot(track="item", row_before=cur)
+    if qty_val is not None or price_val is not None or clear_unit_price:
+        prior_snap["quantity"] = cur.get("quantity", 1.0)
+        prior_snap["unit_price_inr"] = cur.get("unit_price_inr")
     if first_img_path:
         prior_snap["pre_pack_photo_path"] = cur.get("pre_pack_photo_path")
 
@@ -372,6 +403,12 @@ async def upsert_or_transition_item(
         patch["dimensions"] = dimensions
     if specs_notes:
         patch["specs_notes"] = specs_notes
+    if qty_val is not None:
+        patch["quantity"] = qty_val
+    if clear_unit_price:
+        patch["unit_price_inr"] = None
+    elif price_val is not None:
+        patch["unit_price_inr"] = price_val
 
     sb.table("project_items").update(patch).eq("id", item_id).execute()
 
@@ -409,11 +446,21 @@ async def upsert_or_transition_item(
     elif production_mistri_id:
         mistri_note = f" (Shop: {_person_name(production_mistri_id)})"
 
+    eff_q_after = patch.get("quantity", cur.get("quantity", 1.0))
+    eff_p_after = patch["unit_price_inr"] if "unit_price_inr" in patch else cur.get("unit_price_inr")
+    price_note = ""
+    if clear_unit_price:
+        price_note = " · Price cleared"
+    elif price_val is not None or (qty_val is not None and eff_p_after is not None):
+        lt_after = compute_item_line_total(eff_q_after, eff_p_after)
+        if lt_after is not None:
+            price_note = f" · *{format_inr(lt_after)}*"
+
     return {
         "ok": True,
         "item_id": item_id,
         "undo_event_ids": [str(ev[0]["id"])] if ev else [],
-        "receipt": f"*{cur['item_name']}* (`{prj['customer_name']}`) → *{to_stage.replace('_', ' ').title()}*{mistri_note}{pay_gate_warn}",
+        "receipt": f"*{cur['item_name']}* (`{prj['customer_name']}`) → *{to_stage.replace('_', ' ').title()}*{mistri_note}{price_note}{pay_gate_warn}",
     }
 
 

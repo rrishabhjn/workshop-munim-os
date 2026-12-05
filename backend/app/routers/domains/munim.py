@@ -51,12 +51,15 @@ async def get_munim_overview(
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
     actor_id, actor_name = await asyncio.to_thread(_require_munim_access, sb, user)
-    await pkg.zoho.ensure_fresh_owner_pulse(sb)
+    _, raw_payables = await asyncio.gather(
+        pkg.zoho.ensure_fresh_owner_pulse(sb),
+        pkg.zoho.fetch_zoho_open_bills(),
+    )
     wave = await asyncio.to_thread(
         run_parallel,
         {
             "accounts": lambda: sb.table("payment_accounts").select("*").eq("is_active", True).order("sort_order").execute().data or [],
-            "pnl": lambda: sb.table("v_project_pnl").select("*").eq("project_type", "customer").order("promised_delivery_date").limit(80).execute().data or [],
+            "pnl": lambda: sb.table("v_project_pnl").select("*").eq("project_type", "customer").order("promised_delivery_date").limit(500).execute().data or [],
             "customers": lambda: sb.table("customers").select("*").eq("is_active", True).order("full_name").limit(200).execute().data or [],
             "vendors": lambda: sb.table("vendors").select("*").eq("is_active", True).order("canonical_name").limit(200).execute().data or [],
             "people": lambda: sb.table("people").select("*").eq("is_active", True).order("full_name").limit(200).execute().data or [],
@@ -66,11 +69,45 @@ async def get_munim_overview(
     needs_info = await asyncio.to_thread(
         enrich_needs_info_rows_local, sb, wave["needs_info"], can_munim=True
     )
+    raw_pnl = wave["pnl"]
+    need_fb_ids = [
+        str(r["project_id"])
+        for r in raw_pnl
+        if r.get("project_id") and r.get("order_total_source") is None
+    ]
+    items_by_pid: dict[str, list[dict[str, Any]]] = {}
+    if need_fb_ids:
+        pi_rows = await asyncio.to_thread(
+            lambda: (
+                sb.table("project_items")
+                .select("id,project_id,quantity,unit_price_inr")
+                .in_("project_id", need_fb_ids)
+                .execute()
+                .data
+                or []
+            )
+        )
+        for pi in pi_rows:
+            items_by_pid.setdefault(str(pi.get("project_id") or ""), []).append(pi)
+    pnl_rows = [
+        pkg.step_executors.enrich_pnl_row_with_item_fallback(
+            r, items_by_pid.get(str(r.get("project_id") or ""))
+        )
+        for r in raw_pnl
+    ]
+    accounts_receivable = pkg.step_executors.build_confirmed_receivables_summary(
+        pnl_rows, customers_rows=wave["customers"]
+    )
+    accounts_payable = pkg.zoho.build_open_payables_summary(
+        raw_payables, vendors_rows=wave["vendors"]
+    )
 
     return {
         "me": {"person_id": actor_id, "display_name": actor_name, "can_login_munim": True},
         "payment_accounts": wave["accounts"],
-        "project_pnl": wave["pnl"],
+        "project_pnl": pnl_rows,
+        "accounts_receivable": accounts_receivable,
+        "accounts_payable": accounts_payable,
         "customers": wave["customers"],
         "vendors": wave["vendors"],
         "people": wave["people"],
@@ -117,6 +154,7 @@ async def trigger_zoho_pulse_sync(
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
     await asyncio.to_thread(_require_munim_access, sb, user)
+    pkg.zoho.invalidate_zoho_ledger_cache()
     pulse = await pkg.zoho.sync_owner_pulse_snapshot(sb)
     project_caches = await pkg.zoho.sync_project_financial_caches(sb, force=force)
     return {**pulse, "project_caches": project_caches}

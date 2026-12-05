@@ -12,7 +12,7 @@ import sys
 from typing import Any, Literal
 
 from app.services import (
-    action_tools, agent_tools, attachment_memory, decisions_triage, goal_intelligence, inventory_ai, labor_ai, storage, turn_cache,
+    action_tools, agent_tools, attachment_memory, decisions_triage, goal_intelligence, inventory_ai, labor_ai, step_executors, storage, turn_cache,
 )
 from app.services.agent_core.financial_amendments import prepare_turn_financial_amendment_and_choices
 from app.services.agent_core.formatting import (
@@ -823,7 +823,7 @@ async def _process_goal_intent_item(
     ) and not is_high_sensitivity_master_mutation(op, slots, target_before_row)
 
     # Case B: Unambiguous Production Lifecycle OR Low-Sensitivity Detail Edit -> AUTO-COMMIT + 1-Tap [↩️ Undo]!
-    if op in ("pipeline_stage_move", "material_stage_move", "item_upsert_or_move", "item_material_upsert") or inventory_ai.is_inventory_auto_commit(op, slots) or is_low_risk_entity_edit:
+    if op in ("pipeline_stage_move", "material_stage_move", "item_material_upsert") or (op == "item_upsert_or_move" and not step_executors.is_item_upsert_price_gated(slots, target_before_row)) or inventory_ai.is_inventory_auto_commit(op, slots) or is_low_risk_entity_edit:
         steps = _build_steps_for_slots(op, slots)
         goal_row = _upsert_goal_row(
             sb,

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 
 _NULL_STRINGS = {"", "null", "none", "nil", "n/a", "na", "undefined", "unknown", "tbd"}
 _LIST_FIELDS = {"aliases", "payout_aliases", "role_tags", "estimator_ids", "choices", "repair_options", "goal_items"}
-_FLOAT_FIELDS = {"amount_inr", "quoted_total", "advance_amount_inr", "quantity", "actual_qty", "unit_rate_inr"}
+_FLOAT_FIELDS = {"amount_inr", "quoted_total", "advance_amount_inr", "quantity", "actual_qty", "unit_rate_inr", "unit_price_inr"}
 _JSON_STRING_FIELDS = {"material_lines_json", "bill_line_items_json", "slot_patch_json", "initial_items_json", "inventory_lines_json", "labor_lines_json"}
 
 
@@ -245,11 +245,15 @@ class GoalIntentItem(BaseModel):
         default=None,
         description="Production/material/laminate/fabric/hardware specifications from text or PDF (e.g. '19mm 15-layer ply, Hafele hinges, Sainik LS 5134').",
     )
+    unit_price_inr: float | None = Field(
+        default=None,
+        description="Optional per-unit selling price ₹ for a furniture item (item_upsert_or_move). Leave null if not stated.",
+    )
     initial_items_json: str | None = Field(
         default=None,
         description=(
             'For new_lead or update_order_details when a production PDF/photo or multi-item list specifies concrete furniture items: '
-            'JSON array string of [{"item_name":"Mom Room (1) - 10ft Bed","dimensions":"Mattress 6ft x 6\'6\\", Back 10ft","specs_notes":"32mm 15-layer ply, Shade 133/230, Sleepwell foam"}] '
+            'JSON array string of [{"item_name":"Mom Room (1) - 10ft Bed","quantity":1,"unit_price_inr":65000,"dimensions":"Mattress 6ft x 6\'6\\", Back 10ft","specs_notes":"32mm 15-layer ply, Shade 133/230, Sleepwell foam"}] '
             'so every furniture item is auto-created under project_items.'
         ),
     )

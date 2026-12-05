@@ -421,6 +421,9 @@ export default function AgentCommandBar({
       rough_scope: slots.rough_scope ?? "",
       phone: slots.phone ?? "",
       quoted_total: slots.quoted_total ?? "",
+      item_name: slots.item_name ?? "",
+      quantity: slots.quantity ?? "1",
+      unit_price_inr: slots.unit_price_inr ?? "",
       notes: slots.notes ?? "",
     });
     setEditNote("");
@@ -439,6 +442,7 @@ export default function AgentCommandBar({
       "area_landmark",
       "rough_scope",
       "phone",
+      "item_name",
       "notes",
     ];
     for (const k of textKeys) {
@@ -462,6 +466,23 @@ export default function AgentCommandBar({
       const qNum = Number(editDraft.quoted_total);
       if (!Number.isNaN(qNum) && qNum !== Number(orig.quoted_total ?? NaN)) {
         patch.quoted_total = qNum;
+      }
+    }
+    if (editDraft.quantity !== "" && editDraft.quantity !== undefined) {
+      const qtyNum = Number(editDraft.quantity);
+      if (!Number.isNaN(qtyNum) && qtyNum > 0 && qtyNum !== Number(orig.quantity ?? 1)) {
+        patch.quantity = qtyNum;
+      }
+    }
+    const rawItemPrice = String(editDraft.unit_price_inr ?? "").trim();
+    if (rawItemPrice === "" && orig.unit_price_inr != null) {
+      patch.unit_price_inr = null;
+      patch.clear_unit_price = true;
+    } else if (rawItemPrice !== "") {
+      const pNum = Number(rawItemPrice);
+      if (!Number.isNaN(pNum) && pNum >= 0 && pNum !== Number(orig.unit_price_inr ?? NaN)) {
+        patch.unit_price_inr = pNum;
+        patch.clear_unit_price = false;
       }
     }
 

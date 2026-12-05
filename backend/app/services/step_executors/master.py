@@ -7,6 +7,7 @@ from typing import Any
 from app.services import zoho
 from app.services.goal_primitives import PAYMENT_TRACK_STAGES, format_inr, merge_unique_str_list
 from app.services.step_executors.common import _format_customer_order_display_name, sanitize_iso_date
+from app.services.step_executors.order_pricing import summarize_order_pricing
 from app.services.step_executors.production import transition_project_pipeline
 
 
@@ -465,15 +466,30 @@ def update_order_metadata(
     patch: dict[str, Any] = {}
     changes_desc: list[str] = []
 
+    p_items: list[dict[str, Any]] | None = None
+    if quoted_total is not None or (paid_cache_inr is not None and payment_stage is None):
+        p_items = (
+            sb.table("project_items")
+            .select("quantity,unit_price_inr")
+            .eq("project_id", project_id)
+            .execute()
+            .data
+            or []
+        )
+
     if quoted_total is not None:
         new_q = max(0.0, round(float(quoted_total), 2))
         if new_q != round(float(cur.get("quoted_total") or 0), 2):
             patch["quoted_total"] = new_q
             changes_desc.append(f"Deal Value → *{format_inr(new_q)}*")
             paid = float(cur.get("paid_cache_inr") or 0)
-            if new_q > 0 and paid >= new_q:
+            q_pricing = summarize_order_pricing(new_q, p_items)
+            eff_q = q_pricing["effective_order_total"]
+            if eff_q > 0 and paid >= eff_q and q_pricing["can_auto_complete_payment"]:
                 patch["payment_stage"] = "payment_complete"
-            elif paid > 0 and cur.get("payment_stage") == "payment_complete" and paid < new_q:
+            elif paid > 0 and cur.get("payment_stage") == "payment_complete" and (
+                eff_q <= 0 or paid < eff_q or not q_pricing["can_auto_complete_payment"]
+            ):
                 patch["payment_stage"] = "partial_paid"
     if paid_cache_inr is not None:
         new_paid = max(0.0, round(float(paid_cache_inr), 2))
@@ -481,15 +497,21 @@ def update_order_metadata(
             patch["paid_cache_inr"] = new_paid
             changes_desc.append(f"Paid → *{format_inr(new_paid)}*")
             if payment_stage is None:
-                eff_q = float(patch.get("quoted_total", cur.get("quoted_total") or 0))
+                eff_pricing = summarize_order_pricing(
+                    patch.get("quoted_total", cur.get("quoted_total") or 0),
+                    p_items,
+                )
+                eff_q = eff_pricing["effective_order_total"]
                 cur_ps = str(cur.get("payment_stage") or "advance_pending")
                 if new_paid <= 0:
                     patch["payment_stage"] = "advance_pending"
-                elif eff_q > 0 and new_paid >= eff_q:
+                elif eff_q > 0 and new_paid >= eff_q and eff_pricing["can_auto_complete_payment"]:
                     patch["payment_stage"] = "payment_complete"
                 elif cur_ps == "advance_pending":
                     patch["payment_stage"] = "advance_in"
-                elif cur_ps == "payment_complete" and eff_q > 0 and new_paid < eff_q:
+                elif cur_ps == "payment_complete" and (
+                    eff_q <= 0 or new_paid < eff_q or not eff_pricing["can_auto_complete_payment"]
+                ):
                     patch["payment_stage"] = "partial_paid"
     if payment_stage is not None and payment_stage in PAYMENT_TRACK_STAGES:
         if payment_stage != cur.get("payment_stage"):

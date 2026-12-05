@@ -75,10 +75,15 @@ export async function shareKarigarJobCard({
     headerMaxWidth
   );
 
+  const itemQtyNum = Number(item.quantity ?? 1);
+  const itemQtyTag =
+    Number.isFinite(itemQtyNum) && itemQtyNum !== 1
+      ? ` (×${Number.isInteger(itemQtyNum) ? itemQtyNum : itemQtyNum.toFixed(2)})`
+      : "";
   ctx.fillStyle = "#F6F1EA";
   ctx.font = "bold 40px Inter, Helvetica Neue, Arial, sans-serif";
   ctx.fillText(
-    item.item_name || "Furniture Piece",
+    `${item.item_name || "Furniture Piece"}${itemQtyTag}`,
     padding,
     122,
     headerMaxWidth

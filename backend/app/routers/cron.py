@@ -68,18 +68,44 @@ def _collect_morning_brief_snapshot(sb: Any, today: date) -> tuple[list, list, l
         .data
         or []
     )
-    pnl_rows = (
+    raw_pnl = (
         sb.table("v_project_pnl")
-        .select("customer_name,balance_pending")
+        .select("*")
         .eq("status", "active")
         .eq("project_type", "customer")
-        .gt("balance_pending", 0)
-        .order("balance_pending", desc=True)
-        .limit(4)
+        .limit(500)
         .execute()
         .data
         or []
     )
+    need_fb_ids = [
+        str(r["project_id"])
+        for r in raw_pnl
+        if r.get("project_id") and r.get("order_total_source") is None
+    ]
+    items_by_pid: dict[str, list[dict[str, Any]]] = {}
+    if need_fb_ids:
+        pi_rows = (
+            sb.table("project_items")
+            .select("id,project_id,quantity,unit_price_inr")
+            .in_("project_id", need_fb_ids)
+            .execute()
+            .data
+            or []
+        )
+        for pi in pi_rows:
+            items_by_pid.setdefault(str(pi.get("project_id") or ""), []).append(pi)
+    pnl_enriched = [
+        step_executors.enrich_pnl_row_with_item_fallback(
+            r, items_by_pid.get(str(r.get("project_id") or ""))
+        )
+        for r in raw_pnl
+    ]
+    pnl_rows = sorted(
+        [r for r in pnl_enriched if float(r.get("balance_pending") or 0) > 0],
+        key=lambda r: float(r.get("balance_pending") or 0),
+        reverse=True,
+    )[:4]
     return upcoming_projects, wdw, low_stock_names, rate_pending_cnt, needs_info, pnl_rows
 
 

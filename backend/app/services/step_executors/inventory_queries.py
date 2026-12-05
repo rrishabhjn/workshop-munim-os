@@ -13,6 +13,7 @@ from app.services.step_executors.inventory_matching import (
 )
 from app.services.step_executors.inventory_opening import compute_opening_pending_summary
 from app.services.step_executors.materials import infer_material_category
+from app.services.step_executors.order_pricing import build_order_inventory_summary
 
 
 def _is_same_day_ist(created_at_raw: Any) -> bool:
@@ -30,21 +31,96 @@ def _is_same_day_ist(created_at_raw: Any) -> bool:
 
 def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
     """Build complete data payload for /api/inventory/overview (flat tables, KPIs & To Buy)."""
-    wave = run_parallel(
+    wave1 = run_parallel(
         {
             "raw_items": lambda: sb.table("inventory_items").select("*").eq("is_active", True).order("name").execute().data or [],
             "categories": lambda: sb.table("material_categories").select("*").order("sort_order").execute().data or [],
-            "projects": lambda: sb.table("projects").select("id,project_code,customer_name,project_type,status").execute().data or [],
-            "order_items": lambda: sb.table("project_items").select("id,project_id,item_name").execute().data or [],
-            "all_mats": lambda: sb.table("item_materials").select("*").execute().data or [],
+            "active_projects": lambda: (
+                sb.table("projects")
+                .select("id,project_code,customer_name,project_type,status,pipeline_stage,site_area_landmark,updated_at")
+                .eq("status", "active")
+                .neq("project_type", "general_stock")
+                .order("updated_at", desc=True)
+                .limit(200)
+                .execute()
+                .data or []
+            ),
+            "recent_closed_projects": lambda: (
+                sb.table("projects")
+                .select("id,project_code,customer_name,project_type,status,pipeline_stage,site_area_landmark,updated_at")
+                .neq("status", "active")
+                .neq("project_type", "general_stock")
+                .order("updated_at", desc=True)
+                .limit(50)
+                .execute()
+                .data or []
+            ),
             "vendors": lambda: sb.table("vendors").select("id,canonical_name,vendor_kind").eq("is_active", True).execute().data or [],
             "accounts": lambda: sb.table("payment_accounts").select("id,code,display_name,account_kind").eq("is_active", True).execute().data or [],
             "raw_movs": lambda: sb.table("inventory_movements").select("*").order("created_at", desc=True).limit(120).execute().data or [],
             "opening_rows": lambda: sb.table("inventory_movements").select("*").eq("zoho_sync_status", "opening_pending").order("created_at", desc=False).execute().data or [],
         }
     )
-    raw_items = wave["raw_items"]
-    categories = wave["categories"]
+
+    active_orders = [p for p in wave1["active_projects"] if p.get("project_type") != "general_stock"]
+    active_order_ids = [o["id"] for o in active_orders if o.get("id")]
+    active_id_set = set(active_order_ids)
+    recent_closed = [
+        p
+        for p in wave1["recent_closed_projects"]
+        if p.get("id") and p["id"] not in active_id_set and p.get("project_type") != "general_stock"
+    ]
+    recent_closed_ids = [o["id"] for o in recent_closed]
+    scoped_projects = [*active_orders, *recent_closed]
+    scoped_project_ids = [*active_order_ids, *recent_closed_ids]
+    scoped_pid_set = {str(pid) for pid in scoped_project_ids}
+    extra_mov_pids = sorted({
+        str(mv["project_id"])
+        for mv in wave1["raw_movs"]
+        if mv.get("project_id") and str(mv["project_id"]) not in scoped_pid_set
+    })
+
+    # Bound movement/material reads to scoped orders so active orders never truncate at PostgREST's 1,000-row cap.
+    wave2_tasks: dict[str, Any] = {}
+    if scoped_project_ids:
+        wave2_tasks["order_items"] = lambda: sb.table("project_items").select("id,project_id,item_name").in_("project_id", scoped_project_ids).execute().data or []
+        wave2_tasks["all_mats"] = lambda: sb.table("item_materials").select("*").in_("project_id", scoped_project_ids).execute().data or []
+    if active_order_ids:
+        wave2_tasks["active_order_movs"] = lambda: (
+            sb.table("inventory_movements")
+            .select("*")
+            .in_("project_id", active_order_ids)
+            .neq("is_undone", True)
+            .in_("movement_type", ["customer_attribution", "direct_order_receipt"])
+            .order("created_at", desc=True)
+            .limit(1000)
+            .execute()
+            .data or []
+        )
+    if recent_closed_ids:
+        wave2_tasks["closed_order_movs"] = lambda: (
+            sb.table("inventory_movements")
+            .select("*")
+            .in_("project_id", recent_closed_ids)
+            .neq("is_undone", True)
+            .in_("movement_type", ["customer_attribution", "direct_order_receipt"])
+            .order("created_at", desc=True)
+            .limit(1000)
+            .execute()
+            .data or []
+        )
+    if extra_mov_pids:
+        wave2_tasks["extra_projects"] = lambda: (
+            sb.table("projects")
+            .select("id,project_code,customer_name,project_type,status")
+            .in_("id", extra_mov_pids)
+            .execute()
+            .data or []
+        )
+    wave2 = run_parallel(wave2_tasks) if wave2_tasks else {}
+
+    raw_items = wave1["raw_items"]
+    categories = wave1["categories"]
     cat_labels = {c["code"]: c["label"] for c in categories}
 
     enriched_items: list[dict[str, Any]] = []
@@ -71,17 +147,11 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
         if is_low:
             low_stock_skus.append(row)
 
-    all_projects = wave["projects"]
-    active_orders = [
-        p
-        for p in all_projects
-        if p.get("status") == "active" and p.get("project_type") != "general_stock"
-    ]
     orders_map = {o["id"]: o for o in active_orders}
-    order_items = wave["order_items"]
+    order_items = wave2.get("order_items", [])
     item_names = {oi["id"]: oi["item_name"] for oi in order_items}
 
-    all_mats = wave["all_mats"]
+    all_mats = wave2.get("all_mats", [])
     to_buy_map: dict[tuple[str, str, str], dict[str, Any]] = {}
     for m in all_mats:
         st = m.get("status")
@@ -161,11 +231,11 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
             "order_lines": [],
         })
 
-    vendors = {v["id"]: v for v in wave["vendors"]}
-    accounts = {a["id"]: a for a in wave["accounts"]}
-    all_orders_map = {p["id"]: p for p in all_projects}
+    vendors = {v["id"]: v for v in wave1["vendors"]}
+    accounts = {a["id"]: a for a in wave1["accounts"]}
+    all_orders_map = {p["id"]: p for p in [*scoped_projects, *wave2.get("extra_projects", [])]}
 
-    opening_summary = compute_opening_pending_summary(sb, raw_rows=wave["opening_rows"])
+    opening_summary = compute_opening_pending_summary(sb, raw_rows=wave1["opening_rows"])
     opening_payload = {
         "movement_count": opening_summary["movement_count"],
         "batch_count": opening_summary["batch_count"],
@@ -175,7 +245,7 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
         "sku_breakdown": opening_summary["sku_breakdown"],
     }
 
-    raw_movs = wave["raw_movs"]
+    raw_movs = wave1["raw_movs"]
     movements: list[dict[str, Any]] = []
     rate_pending_count = 0
     for mv in raw_movs:
@@ -207,10 +277,73 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
             "can_undo": can_undo,
         })
 
+    mats_by_pid: dict[str, list[dict[str, Any]]] = {}
+    for m in all_mats:
+        if m.get("project_id"):
+            mats_by_pid.setdefault(str(m["project_id"]), []).append(m)
+    items_by_pid: dict[str, list[dict[str, Any]]] = {}
+    for oi in order_items:
+        if oi.get("project_id"):
+            items_by_pid.setdefault(str(oi["project_id"]), []).append(oi)
+    order_movs = [*wave2.get("active_order_movs", []), *wave2.get("closed_order_movs", [])]
+    order_movs_by_pid: dict[str, list[dict[str, Any]]] = {}
+    for mv in order_movs:
+        if mv.get("project_id"):
+            order_movs_by_pid.setdefault(str(mv["project_id"]), []).append(mv)
+
+    order_inventory: list[dict[str, Any]] = []
+    for p in scoped_projects:
+        if p.get("project_type") == "general_stock":
+            continue
+        pid = str(p["id"])
+        p_movs = order_movs_by_pid.get(pid, [])
+        if p.get("status") == "lost" and not p_movs:
+            continue
+        p_item_names = {oi["id"]: oi["item_name"] for oi in items_by_pid.get(pid, [])}
+        inv_sum = build_order_inventory_summary(
+            project_id=pid,
+            project_code=p.get("project_code"),
+            customer_name=p.get("customer_name"),
+            materials=mats_by_pid.get(pid, []),
+            movements=p_movs,
+            inventory_items=enriched_items,
+            item_names=p_item_names,
+            cat_labels=cat_labels,
+            vendors=vendors,
+            accounts=accounts,
+            is_same_day_fn=_is_same_day_ist,
+        )
+        order_inventory.append({
+            "project_id": pid,
+            "project_code": p.get("project_code"),
+            "customer_name": p.get("customer_name"),
+            "status": p.get("status") or "active",
+            "pipeline_stage": p.get("pipeline_stage"),
+            "site_area_landmark": p.get("site_area_landmark"),
+            "updated_at": p.get("updated_at"),
+            "actual_total_inr": inv_sum["actual_total_inr"],
+            "rate_pending_count": inv_sum["rate_pending_count"],
+            "estimated_total_inr": inv_sum["estimated_total_inr"],
+            "estimated_lines_count": inv_sum["estimated_lines_count"],
+            "unpriced_lines_count": inv_sum["unpriced_lines_count"],
+            "movement_count": inv_sum["movement_count"],
+            "materials": inv_sum["enriched_materials"],
+            "unlinked_movements": inv_sum["unlinked_movements"],
+        })
+    order_inventory.sort(
+        key=lambda o: (
+            0 if o["status"] == "active" else 1,
+            0 if (o["movement_count"] > 0 or o["materials"]) else 1,
+            -float(o["actual_total_inr"] or 0.0),
+            str(o.get("customer_name") or "").lower(),
+        )
+    )
+
     return {
         "items": enriched_items,
         "to_buy": to_buy_rows,
         "movements": movements,
+        "order_inventory": order_inventory,
         "opening_balance": opening_payload,
         "kpis": {
             "total_stock_value_inr": total_val,

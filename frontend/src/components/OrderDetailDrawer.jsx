@@ -4,7 +4,11 @@ import { toast } from "../lib/toast";
 import OrderItemsTab from "./production/OrderItemsTab";
 import OrderMaterialRollupTab from "./production/OrderMaterialRollupTab";
 import OrderPipelineHeader from "./production/OrderPipelineHeader";
-import { fmtQty } from "./production/orderUtils";
+import {
+  buildGroupedOrderMaterials,
+  computeOrderPricingSummary,
+  fmtQty,
+} from "./production/orderUtils";
 
 export default function OrderDetailDrawer({
   order,
@@ -30,6 +34,8 @@ export default function OrderDetailDrawer({
     unit: "sheets",
   });
   const [newItemName, setNewItemName] = useState("");
+  const [newItemQty, setNewItemQty] = useState("1");
+  const [newItemUnitPrice, setNewItemUnitPrice] = useState("");
   const [newItemMistri, setNewItemMistri] = useState("");
 
   const [showOrderControls, setShowOrderControls] = useState(false);
@@ -47,6 +53,8 @@ export default function OrderDetailDrawer({
     setEditingOrder(null);
     setTimeline(null);
     setCopiedMsg(false);
+    setNewItemQty("1");
+    setNewItemUnitPrice("");
   }, [order?.id]);
 
   const peopleById = useMemo(
@@ -92,60 +100,19 @@ export default function OrderDetailDrawer({
     [items]
   );
   const toOrderTotal = allMaterials.filter((m) => m.status === "needed").length;
+  const orderPricing = useMemo(() => computeOrderPricingSummary(order), [order]);
 
   // Build customer-level aggregated material groups across items
-  const groupedByCategory = useMemo(() => {
-    const filtered = allMaterials.filter((m) =>
-      matFilter === "all" ? true : m.status === matFilter
-    );
-    const aggMap = new Map();
-    for (const m of filtered) {
-      const cat = m.category || "ply_wood";
-      const unit = (m.unit || "pcs").trim();
-      const key = `${cat}::${(m.material_name || "").trim().toLowerCase()}::${unit.toLowerCase()}`;
-      if (!aggMap.has(key)) {
-        aggMap.set(key, {
-          key,
-          category: cat,
-          materialName: (m.material_name || "").trim(),
-          unit,
-          totalQty: 0,
-          neededQty: 0,
-          firstNeededRow: null,
-          statuses: new Set(),
-          materialIds: [],
-          breakdown: [],
-        });
-      }
-      const entry = aggMap.get(key);
-      const q = Number(m.quantity || 0);
-      entry.totalQty = Number((entry.totalQty + q).toFixed(2));
-      if ((m.status || "needed") === "needed") {
-        entry.neededQty = Number((entry.neededQty + q).toFixed(2));
-        if (!entry.firstNeededRow) entry.firstNeededRow = m;
-      }
-      entry.statuses.add(m.status || "needed");
-      entry.materialIds.push(m.id);
-      const iName = itemNameById[m.item_id] || "Order-Wide";
-      const existingBr = entry.breakdown.find((b) => b.itemName === iName);
-      if (existingBr) {
-        existingBr.qty = Number((existingBr.qty + q).toFixed(2));
-      } else {
-        entry.breakdown.push({ itemName: iName, qty: q });
-      }
-    }
-
-    const groups = [];
-    for (const cat of materialCategories) {
-      const rows = Array.from(aggMap.values()).filter(
-        (g) => g.category === cat.code
-      );
-      if (rows.length > 0) {
-        groups.push({ category: cat, rows });
-      }
-    }
-    return groups;
-  }, [allMaterials, matFilter, materialCategories, itemNameById]);
+  const groupedByCategory = useMemo(
+    () =>
+      buildGroupedOrderMaterials(
+        allMaterials,
+        matFilter,
+        materialCategories,
+        itemNameById
+      ),
+    [allMaterials, matFilter, materialCategories, itemNameById]
+  );
 
   if (!order) return null;
 
@@ -340,6 +307,27 @@ export default function OrderDetailDrawer({
     }
   }
 
+  async function handleSyncDealValueToItemsSum(itemsTotal) {
+    const nextVal = Number(itemsTotal || 0);
+    const rollback = onOptimisticPatchOrder
+      ? onOptimisticPatchOrder(order.id, (o) => ({ ...o, quoted_total: nextVal }))
+      : null;
+    setBusyKey("sync-deal");
+    try {
+      await apiFetch(`/api/production/orders/${order.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ quoted_total: nextVal }),
+      });
+      toast.success("Deal Value synced to items sum");
+      await onMutated();
+    } catch (err) {
+      if (rollback) rollback();
+      toast.error(parseErrorMessage(err, "Failed syncing Deal Value."));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   async function toggleTimeline() {
     if (timeline) {
       setTimeline(null);
@@ -360,6 +348,10 @@ export default function OrderDetailDrawer({
     e.preventDefault();
     const name = newItemName.trim();
     if (!name) return;
+    const rawQty = Number(newItemQty || 1);
+    const cleanQty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
+    const priceStr = String(newItemUnitPrice ?? "").trim();
+    const parsedPrice = priceStr !== "" ? Number(priceStr) : null;
     setBusyKey("add-item");
     try {
       const res = await apiFetch(`/api/production/orders/${order.id}/items`, {
@@ -367,10 +359,16 @@ export default function OrderDetailDrawer({
         body: JSON.stringify({
           item_name: name,
           to_stage: "in_shop",
+          quantity: cleanQty,
+          ...(parsedPrice !== null && Number.isFinite(parsedPrice) && parsedPrice >= 0
+            ? { unit_price_inr: parsedPrice }
+            : {}),
           production_mistri_id: newItemMistri || null,
         }),
       });
       setNewItemName("");
+      setNewItemQty("1");
+      setNewItemUnitPrice("");
       setNewItemMistri("");
       if (res?.undo_event_ids?.length) {
         onShowUndoToast(res.receipt || `Added ${name}`, res.undo_event_ids);
@@ -403,6 +401,12 @@ export default function OrderDetailDrawer({
                     : {}),
                   ...(patch.dimensions !== undefined ? { dimensions: patch.dimensions } : {}),
                   ...(patch.specs_notes !== undefined ? { specs_notes: patch.specs_notes } : {}),
+                  ...(patch.quantity !== undefined ? { quantity: patch.quantity } : {}),
+                  ...(patch.clear_unit_price
+                    ? { unit_price_inr: null }
+                    : patch.unit_price_inr !== undefined
+                    ? { unit_price_inr: patch.unit_price_inr }
+                    : {}),
                 }
               : it
           ),
@@ -700,6 +704,7 @@ export default function OrderDetailDrawer({
 
         <OrderPipelineHeader
           order={order}
+          orderPricing={orderPricing}
           lookups={lookups}
           pipelineStages={pipelineStages}
           materialStages={materialStages}
@@ -712,6 +717,7 @@ export default function OrderDetailDrawer({
           setEditingOrder={setEditingOrder}
           startEditOrderDetails={startEditOrderDetails}
           handleSaveOrderDetails={handleSaveOrderDetails}
+          handleSyncDealValueToItemsSum={handleSyncDealValueToItemsSum}
           timeline={timeline}
           toggleTimeline={toggleTimeline}
           busyKey={busyKey}
@@ -735,6 +741,7 @@ export default function OrderDetailDrawer({
           {activeTab === "items" ? (
             <OrderItemsTab
               order={order}
+              orderPricing={orderPricing}
               items={items}
               peopleById={peopleById}
               allAssignees={allAssignees}
@@ -751,6 +758,10 @@ export default function OrderDetailDrawer({
               setNewMatForm={setNewMatForm}
               newItemName={newItemName}
               setNewItemName={setNewItemName}
+              newItemQty={newItemQty}
+              setNewItemQty={setNewItemQty}
+              newItemUnitPrice={newItemUnitPrice}
+              setNewItemUnitPrice={setNewItemUnitPrice}
               newItemMistri={newItemMistri}
               setNewItemMistri={setNewItemMistri}
               busyKey={busyKey}

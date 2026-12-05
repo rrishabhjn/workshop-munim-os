@@ -8,6 +8,7 @@ import { toast } from "../lib/toast";
 import FurnitureLoader from "./FurnitureLoader";
 import AttributeAndCountModals from "./inventory/AttributeAndCountModals";
 import LoadStockModal from "./inventory/LoadStockModal";
+import OrderInventoryTab from "./inventory/OrderInventoryTab";
 import SkuAndRateModals from "./inventory/SkuAndRateModals";
 import StockLedgerTab from "./inventory/StockLedgerTab";
 import ToBuyGateInTab from "./inventory/ToBuyGateInTab";
@@ -50,6 +51,7 @@ export default function InventoryPortal({
   const items = useMemo(() => inventoryData?.items || [], [inventoryData?.items]);
   const toBuy = useMemo(() => inventoryData?.to_buy || [], [inventoryData?.to_buy]);
   const movements = useMemo(() => inventoryData?.movements || [], [inventoryData?.movements]);
+  const orderInventory = useMemo(() => inventoryData?.order_inventory || [], [inventoryData?.order_inventory]);
   const openingBalance = inventoryData?.opening_balance || {
     movement_count: 0,
     batch_count: 0,
@@ -672,11 +674,12 @@ export default function InventoryPortal({
         </button>
       </div>
 
-      {/* 3 Sub-Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-stone-200">
+      {/* 4 Sub-Tabs */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-white p-1.5 rounded-2xl border border-stone-200">
         {[
           { id: "stock", label: `📦 Workshop Stock (${items.length})` },
           { id: "to_buy", label: `🛒 To Buy & Gate-In (${toBuy.length})` },
+          { id: "by_order", label: `🧾 By Order (${orderInventory.length})` },
           { id: "ledger", label: `📜 Stock Ledger (${movements.length})` },
         ].map((t) => (
           <button
@@ -733,6 +736,17 @@ export default function InventoryPortal({
           openAttributeModal={openAttributeModal}
           handleMarkRowOrdered={handleMarkRowOrdered}
           openLoadStockModal={openLoadStockModal}
+        />
+      )}
+
+      {subTab === "by_order" && (
+        <OrderInventoryTab
+          orderInventory={orderInventory}
+          accounts={accounts}
+          onOpenOrder={onOpenOrder}
+          openAttributeModal={openAttributeModal}
+          setModalErr={setModalErr}
+          setRateModal={setRateModal}
         />
       )}
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+import json
 import re
 from typing import Any, Literal
 import uuid
@@ -704,6 +705,13 @@ def is_high_sensitivity_master_mutation(
             new_q = round(float(slots["quoted_total"]), 2)
             if new_q != cur_q:
                 return True
+        if slots.get("initial_items_json"):
+            try:
+                raw_init = json.loads(str(slots["initial_items_json"])) if isinstance(slots["initial_items_json"], str) else slots["initial_items_json"]
+                if isinstance(raw_init, list) and any(isinstance(x, dict) and x.get("unit_price_inr") is not None for x in raw_init):
+                    return True
+            except (TypeError, ValueError):
+                pass
         return False
 
     # Check entity rename against existing DB name

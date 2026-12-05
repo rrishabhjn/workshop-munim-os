@@ -10,7 +10,7 @@ from typing import Any
 
 from google import genai
 
-from app.services import goal_intelligence
+from app.services import goal_intelligence, step_executors
 from app.services.goal_primitives import (
     IST,
     build_compact_open_goals_tray,
@@ -199,10 +199,10 @@ def _build_compact_grounding(
         max_goals=10,
     )
 
-    active_order_ids = [o["id"] for o in active_orders_raw] if include_order_items else []
+    active_order_ids = [o["id"] for o in active_orders_raw]
     active_items_raw = (
         sb.table("project_items")
-        .select("id,project_id,item_name,stage,production_mistri_id,assembly_mistri_id")
+        .select("id,project_id,item_name,stage,quantity,unit_price_inr,production_mistri_id,assembly_mistri_id")
         .in_("project_id", active_order_ids)
         .execute()
         .data
@@ -215,6 +215,9 @@ def _build_compact_grounding(
     for o in active_orders_raw:
         quoted_f = float(o.get("quoted_total") or 0.0)
         paid_f = float(o.get("paid_cache_inr") or 0.0)
+        o_items = items_by_pid.get(o["id"], [])
+        o_pricing = step_executors.summarize_order_pricing(quoted_f, o_items)
+        eff_total = o_pricing["effective_order_total"]
         entry_o: dict[str, Any] = {
             "project_id": o["id"],
             "project_code": o["project_code"],
@@ -223,14 +226,17 @@ def _build_compact_grounding(
             "area": o.get("site_area_landmark"),
             "rough_scope": o.get("rough_scope"),
             "quoted_total": quoted_f,
+            "items_total_inr": o_pricing["items_total_inr"],
+            "effective_order_total": eff_total,
+            "order_total_source": o_pricing["order_total_source"],
             "paid_inr": paid_f,
-            "balance_pending_inr": round(max(quoted_f - paid_f, 0.0), 2),
+            "balance_pending_inr": round(max(eff_total - paid_f, 0.0), 2),
             "pipeline_stage": o["pipeline_stage"],
             "material_stage": o["material_stage"],
             "payment_stage": o["payment_stage"],
         }
         if include_order_items:
-            entry_o["items"] = items_by_pid.get(o["id"], [])
+            entry_o["items"] = o_items
         active_orders_index.append(entry_o)
 
     ctx = {
@@ -339,7 +345,7 @@ def _build_system_instruction(grounding_json: str) -> str:
         "   - Project `pipeline_stage_move`: `lead` -> `design` -> `estimating` -> `quoted_awaiting_advance` -> `site_sizing_boq` -> `execution` -> `completed`.\n"
         "   - Ansh `material_stage_move`: `check_stock` -> `ordered_pending` -> `all_in_shop`.\n"
         "   - Flat Item `item_upsert_or_move` ('Kitchen', 'Master Bed'): `in_shop` -> `packed_ready` -> `at_site` -> `qc_done`. "
-        "CRITICAL: For `item_upsert_or_move`, ALWAYS populate `item_name` (and `dimensions` / `specs_notes` if given) directly — never put the furniture name only inside `summary_title`.\n"
+        "CRITICAL: For `item_upsert_or_move`, ALWAYS populate `item_name` (and `quantity` default 1, `unit_price_inr`, `dimensions`, `specs_notes` if given) directly — never put the furniture name only inside `summary_title`.\n"
         "   - Item Raw Materials `item_material_upsert`: To add raw material requirements under a furniture item, set `project_id`, `item_name` (or `item_id`), and `material_lines_json` (JSON array of `{material_name, quantity, unit, status}` with `status` `'needed'`='To Order', `'ordered'`='Ordered', `'in_shop'`='In Shop'). To mark existing item materials Ordered/In Shop, set `project_id`, optional `item_name` / `material_lines_json`, and `material_status`.\n"
         "6. MASTER SPINE & ORDER METADATA CRUD:\n"
         "   - Always search first to populate exact `customer_id`, `vendor_id`, `person_id`, or `project_id`.\n"

@@ -140,6 +140,22 @@ def _format_confirmation_summary(
             diffs.append(f"• Scope: _{slots['rough_scope']}_")
         diff_body = "\n".join(diffs) if diffs else f"• {slots.get('summary_title') or op}"
         return f"✏️ *Confirm Update — {label}*\n{diff_body}"
+    if op == "item_upsert_or_move":
+        iname = slots.get("item_name") or row.get("item_name") or "Furniture Item"
+        qty_v = round(float(slots.get("quantity") if slots.get("quantity") is not None else row.get("quantity") or 1.0), 2)
+        qty_s = f" ×{qty_v:g}" if qty_v != 1.0 else ""
+        old_p = row.get("unit_price_inr")
+        old_s = format_inr(float(old_p)) if old_p is not None else "Unpriced"
+        new_p = None if slots.get("clear_unit_price") else slots.get("unit_price_inr")
+        new_s = "Cleared" if slots.get("clear_unit_price") else (format_inr(float(new_p)) if new_p is not None else old_s)
+        tot_v = round(qty_v * float(new_p), 2) if new_p is not None else None
+        tot_s = f" (Total: *{format_inr(tot_v)}*)" if tot_v is not None else ""
+        prj_label = ""
+        if sb is not None and slots.get("project_id"):
+            pr = sb.table("projects").select("project_code,customer_name").eq("id", slots["project_id"]).limit(1).execute().data or []
+            if pr:
+                prj_label = f"\n• Order: *#{pr[0]['project_code']} — {pr[0]['customer_name']}*"
+        return f"🪑 *Confirm Furniture Item Price*\n• Item: *{iname}*{qty_s}{prj_label}\n• Unit Price: {old_s} → *{new_s}*{tot_s}"
     if op in ("customer_receipt", "customer_payment", "vendor_payment", "expense", "float_transfer"):
         amt = format_inr(float(slots.get("amount_inr") or 0))
         acc = (slots.get("payment_account_code") or "").upper()
@@ -279,6 +295,8 @@ def _build_steps_for_slots(op: str, slots: dict[str, Any]) -> list[dict[str, Any
                         "item_name": it["item_name"],
                         "dimensions": it.get("dimensions"),
                         "specs_notes": it.get("specs_notes"),
+                        **({"quantity": it["quantity"]} if it.get("quantity") is not None else {}),
+                        **({"unit_price_inr": it["unit_price_inr"]} if it.get("unit_price_inr") is not None else {}),
                         "to_stage": "in_shop",
                     },
                 ).model_dump()

@@ -20,6 +20,7 @@ _COA_CACHE: dict[tuple[str, int], tuple[float, list[dict[str, Any]], Any]] = {}
 _CONTACT_SEARCH_CACHE: dict[tuple[str, str, str, int], tuple[float, list[dict[str, Any]]]] = {}
 _REPORTING_TAG_CACHE: dict[tuple[str, str, int], tuple[float, str, list[dict[str, Any]]]] = {}
 _LEDGER_ENDPOINT_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]], bool]] = {}
+_OPEN_PAYABLES_CACHE: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
 
 _LEDGER_MUTATION_MODULES = frozenset(
     {"expenses", "customerpayments", "vendorpayments", "banktransactions", "bills", "invoices", "journals"}
@@ -28,7 +29,9 @@ _LEDGER_MUTATION_MODULES = frozenset(
 
 def invalidate_zoho_ledger_cache() -> None:
     """Clear short-lived Zoho ledger endpoint caches after local or Zoho writes."""
-    _pkg()._LEDGER_ENDPOINT_CACHE.clear()
+    pkg = _pkg()
+    pkg._LEDGER_ENDPOINT_CACHE.clear()
+    pkg._OPEN_PAYABLES_CACHE.clear()
 
 
 def _pkg() -> Any:
@@ -162,6 +165,7 @@ async def _zoho_request(
             pkg._REPORTING_TAG_CACHE.clear()
         elif zoho_module in _LEDGER_MUTATION_MODULES:
             pkg._LEDGER_ENDPOINT_CACHE.clear()
+            pkg._OPEN_PAYABLES_CACHE.clear()
     return resp
 
 

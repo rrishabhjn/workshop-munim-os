@@ -1,4 +1,5 @@
 import { Check, Copy, Loader2, Plus } from "lucide-react";
+import { formatDate, formatINR } from "../../lib/format";
 import { matchStockSkuForMaterial } from "../../lib/inventoryMatch";
 import {
   fmtQty,
@@ -23,6 +24,12 @@ export default function OrderMaterialRollupTab({
   handleBulkStatus,
   handleAddOrderWideMaterial,
 }) {
+  const invSum = order?.inventory_summary || {};
+  const actualTotal = Number(invSum.actual_total_inr || 0);
+  const ratePendingCnt = Number(invSum.rate_pending_count || 0);
+  const estTotal = Number(invSum.estimated_total_inr || 0);
+  const estLinesCnt = Number(invSum.estimated_lines_count || 0);
+  const unlinkedMovs = invSum.unlinked_movements || [];
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -112,6 +119,40 @@ export default function OrderMaterialRollupTab({
                         <span className="text-xs font-extrabold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded-md">
                           {fmtQty(g.totalQty)} {g.unit}
                         </span>
+                        {g.hasActual ? (
+                          <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                            {formatINR(g.actualCost)}
+                            {g.effectiveRate != null && (
+                              <span className="font-medium text-emerald-700">
+                                {" "}
+                                ({g.multiRate ? "avg " : "@ "}
+                                {formatINR(g.effectiveRate)}/{g.unit})
+                              </span>
+                            )}
+                          </span>
+                        ) : g.hasRatePending ? (
+                          <span className="text-[11px] font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-md">
+                            Rate Pending
+                          </span>
+                        ) : g.hasEstimate ? (
+                          <span className="text-[11px] font-semibold text-stone-600 bg-stone-100 px-2 py-0.5 rounded-md">
+                            ~{formatINR(g.estimatedCost)} est.
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-stone-400">
+                            Unpriced
+                          </span>
+                        )}
+                        {g.hasActual && g.hasEstimate && (
+                          <span className="text-[11px] text-stone-500">
+                            + ~{formatINR(g.estimatedCost)} est.
+                          </span>
+                        )}
+                        {g.hasActual && g.hasRatePending && (
+                          <span className="text-[11px] font-bold text-rose-700">
+                            + Rate Pending
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-stone-500">
                         {g.breakdown
@@ -173,6 +214,73 @@ export default function OrderMaterialRollupTab({
             </div>
           </div>
         ))
+      )}
+
+      {unlinkedMovs.length > 0 && (
+        <div className="bg-white rounded-xl border border-stone-200 overflow-hidden">
+          <div className="bg-stone-100/80 px-3.5 py-2 border-b border-stone-200 flex items-center justify-between">
+            <span className="text-xs font-extrabold uppercase tracking-wide text-stone-700">
+              Additional Attributed Inventory (Unlinked)
+            </span>
+            <span className="text-[11px] font-semibold text-stone-500">
+              {unlinkedMovs.length} entry{unlinkedMovs.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          <div className="divide-y divide-stone-100">
+            {unlinkedMovs.map((mv) => (
+              <div
+                key={mv.id}
+                className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <div className="font-bold text-stone-900">{mv.material_label}</div>
+                  <div className="text-stone-500">
+                    {formatDate(mv.created_at)} · {fmtQty(mv.qty_abs)} {mv.unit}
+                    {mv.unit_rate_inr != null ? ` @ ${formatINR(mv.unit_rate_inr)}` : ""}
+                  </div>
+                </div>
+                <div>
+                  {mv.is_rate_pending ? (
+                    <span className="text-[11px] font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-md">
+                      Rate Pending
+                    </span>
+                  ) : (
+                    <span className="font-bold text-emerald-800">
+                      {formatINR(mv.total_inr)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {(allMaterials.length > 0 || actualTotal > 0 || ratePendingCnt > 0 || unlinkedMovs.length > 0) && (
+        <div className="bg-white rounded-xl border border-tfc-blush-border p-3.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+          <div className="space-y-0.5">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-stone-500">
+              Total Inventory Assigned (Actual)
+            </div>
+            {(ratePendingCnt > 0 || estLinesCnt > 0) && (
+              <div className="text-[11px] text-stone-500 flex items-center gap-2 flex-wrap">
+                {ratePendingCnt > 0 && (
+                  <span className="font-bold text-rose-700">
+                    {ratePendingCnt} Rate Pending
+                  </span>
+                )}
+                {estLinesCnt > 0 && (
+                  <span>
+                    + ~{formatINR(estTotal)} est. ({estLinesCnt} unpulled/planned)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="text-lg font-extrabold text-tfc-oxblood">
+            {formatINR(actualTotal)}
+          </div>
+        </div>
       )}
 
       {/* Quick Add Order-Wide Material Bar */}

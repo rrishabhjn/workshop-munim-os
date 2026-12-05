@@ -53,6 +53,9 @@ export default function AgentGoalCard({
     slots.area_landmark !== undefined ||
     slots.rough_scope !== undefined ||
     slots.quoted_total !== undefined;
+  const isItemPriceGoal =
+    slots.operation_kind === "item_upsert_or_move" ||
+    slots.unit_price_inr !== undefined;
 
   function onConfirmClick() {
     if (dup && !confirmDupArmed) {
@@ -188,6 +191,41 @@ export default function AgentGoalCard({
                   setEditDraft((d) => ({ ...d, phone: e.target.value }))
                 }
                 placeholder="Phone (optional)"
+                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
+              />
+            </div>
+          )}
+
+          {isItemPriceGoal && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                value={editDraft.item_name}
+                onChange={(e) =>
+                  setEditDraft((d) => ({ ...d, item_name: e.target.value }))
+                }
+                placeholder="Furniture Item Name"
+                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
+              />
+              <input
+                type="number"
+                min="0.01"
+                step="any"
+                value={editDraft.quantity}
+                onChange={(e) =>
+                  setEditDraft((d) => ({ ...d, quantity: e.target.value }))
+                }
+                placeholder="Qty"
+                className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
+              />
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={editDraft.unit_price_inr}
+                onChange={(e) =>
+                  setEditDraft((d) => ({ ...d, unit_price_inr: e.target.value }))
+                }
+                placeholder="Unit Price ₹"
                 className="min-h-[38px] px-2.5 rounded-lg border border-stone-300 text-xs"
               />
             </div>

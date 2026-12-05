@@ -90,6 +90,8 @@ def get_production_overview(
     order_ids = [o["id"] for o in orders]
     items: list[dict[str, Any]] = []
     materials: list[dict[str, Any]] = []
+    order_movs: list[dict[str, Any]] = []
+    inv_skus: list[dict[str, Any]] = []
     if order_ids:
         wave2 = run_parallel(
             {
@@ -111,31 +113,91 @@ def get_production_overview(
                     .data
                     or []
                 ),
+                "order_movs": lambda: (
+                    sb.table("inventory_movements")
+                    .select("*")
+                    .in_("project_id", order_ids)
+                    .neq("is_undone", True)
+                    .in_("movement_type", ["customer_attribution", "direct_order_receipt"])
+                    .order("created_at", desc=True)
+                    .execute()
+                    .data
+                    or []
+                ),
+                "inv_skus": lambda: (
+                    sb.table("inventory_items")
+                    .select("id,name,category,unit,aliases,avg_unit_cost_inr,on_hand_qty")
+                    .eq("is_active", True)
+                    .execute()
+                    .data
+                    or []
+                ),
             }
         )
         items = wave2["items"]
         materials = wave2["materials"]
+        order_movs = wave2["order_movs"]
+        inv_skus = wave2["inv_skus"]
 
-    materials_by_item: dict[str, list[dict[str, Any]]] = {}
-    materials_by_order: dict[str, list[dict[str, Any]]] = {}
-    for m in materials:
-        if m.get("item_id"):
-            materials_by_item.setdefault(m["item_id"], []).append(m)
-        materials_by_order.setdefault(m["project_id"], []).append(m)
-
-    items_by_order: dict[str, list[dict[str, Any]]] = {}
+    cat_labels = {
+        c["code"]: c["label"]
+        for c in (lookups.get("material_categories") or [])
+        if c.get("code")
+    }
+    raw_items_by_order: dict[str, list[dict[str, Any]]] = {}
     for it in items:
-        enriched_item = {**it, "materials": materials_by_item.get(it["id"], [])}
-        items_by_order.setdefault(it["project_id"], []).append(enriched_item)
+        raw_items_by_order.setdefault(it["project_id"], []).append(
+            pkg.step_executors.enrich_project_item_pricing(it)
+        )
+    raw_mats_by_order: dict[str, list[dict[str, Any]]] = {}
+    for m in materials:
+        raw_mats_by_order.setdefault(m["project_id"], []).append(m)
+    movs_by_order: dict[str, list[dict[str, Any]]] = {}
+    for mv in order_movs:
+        if mv.get("project_id"):
+            movs_by_order.setdefault(mv["project_id"], []).append(mv)
 
-    enriched_orders = [
-        {
-            **o,
-            "items": items_by_order.get(o["id"], []),
-            "item_materials": materials_by_order.get(o["id"], []),
-        }
-        for o in orders
-    ]
+    enriched_orders: list[dict[str, Any]] = []
+    for o in orders:
+        oid = o["id"]
+        o_items = raw_items_by_order.get(oid, [])
+        o_mats = raw_mats_by_order.get(oid, [])
+        item_name_map = {it["id"]: it.get("item_name") or "" for it in o_items}
+        inv_sum = pkg.step_executors.build_order_inventory_summary(
+            project_id=oid,
+            project_code=o.get("project_code"),
+            customer_name=o.get("customer_name"),
+            materials=o_mats,
+            movements=movs_by_order.get(oid, []),
+            inventory_items=inv_skus,
+            item_names=item_name_map,
+            cat_labels=cat_labels,
+        )
+        pricing_by_mid = inv_sum["material_pricing_by_id"]
+        priced_mats = [{**m, **pricing_by_mid.get(str(m.get("id") or ""), {})} for m in o_mats]
+        mats_by_item: dict[str, list[dict[str, Any]]] = {}
+        for pm in priced_mats:
+            if pm.get("item_id"):
+                mats_by_item.setdefault(pm["item_id"], []).append(pm)
+        enriched_o_items = [{**it, "materials": mats_by_item.get(it["id"], [])} for it in o_items]
+        order_pricing = pkg.step_executors.summarize_order_pricing(o.get("quoted_total"), enriched_o_items)
+        enriched_orders.append(
+            {
+                **o,
+                **order_pricing,
+                "items": enriched_o_items,
+                "item_materials": priced_mats,
+                "inventory_summary": {
+                    "actual_total_inr": inv_sum["actual_total_inr"],
+                    "rate_pending_count": inv_sum["rate_pending_count"],
+                    "estimated_total_inr": inv_sum["estimated_total_inr"],
+                    "estimated_lines_count": inv_sum["estimated_lines_count"],
+                    "unpriced_lines_count": inv_sum["unpriced_lines_count"],
+                    "movement_count": inv_sum["movement_count"],
+                    "unlinked_movements": inv_sum["unlinked_movements"],
+                },
+            }
+        )
     whos_doing_what = pkg.step_executors.enrich_whos_doing_what_rows(sb, wave1["whos_raw"])
     needs_info = enrich_needs_info_rows_local(
         sb,
@@ -296,6 +358,9 @@ async def create_order_flat_item(
         assembly_mistri_id=body.assembly_mistri_id,
         dimensions=body.dimensions,
         specs_notes=body.specs_notes,
+        quantity=body.quantity,
+        unit_price_inr=body.unit_price_inr,
+        clear_unit_price=body.clear_unit_price,
         actor_person_id=actor_id,
         source_channel="web",
     )
@@ -326,6 +391,9 @@ async def update_order_flat_item(
         qc_passed_by_id=body.qc_passed_by_id,
         dimensions=body.dimensions,
         specs_notes=body.specs_notes,
+        quantity=body.quantity,
+        unit_price_inr=body.unit_price_inr,
+        clear_unit_price=body.clear_unit_price,
         actor_person_id=actor_id,
         source_channel="web",
     )

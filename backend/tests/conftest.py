@@ -32,6 +32,7 @@ def _clear_test_caches() -> None:
     _zoho_svc._CONTACT_SEARCH_CACHE.clear()
     _zoho_svc._REPORTING_TAG_CACHE.clear()
     _zoho_svc._LEDGER_ENDPOINT_CACHE.clear()
+    _zoho_svc._OPEN_PAYABLES_CACHE.clear()
     _zoho_sync._LAST_PULSE_SYNC_MONO.clear()
     _zoho_sync._LAST_PNL_SYNC_MONO.clear()
     _zoho_svc._token_cache["access_token"] = None

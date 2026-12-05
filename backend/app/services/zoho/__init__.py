@@ -11,6 +11,7 @@ from app.services.zoho.client import (
     _COA_CACHE,
     _CONTACT_SEARCH_CACHE,
     _LEDGER_ENDPOINT_CACHE,
+    _OPEN_PAYABLES_CACHE,
     _REPORTING_TAG_CACHE,
     _TOKEN_CACHE,
     _get_access_token,
@@ -62,6 +63,11 @@ from app.services.zoho.passbook import (
     list_recent_ledger_transactions,
     query_ledger_passbook,
 )
+from app.services.zoho.payables import (
+    build_open_payables_summary,
+    fetch_zoho_open_bills,
+    get_open_payables_summary,
+)
 from app.services.zoho.sync import (
     best_effort_sync_after_mutation,
     coalesce_zoho_sync,
@@ -74,6 +80,7 @@ __all__ = [
     "_COA_CACHE",
     "_CONTACT_SEARCH_CACHE",
     "_LEDGER_ENDPOINT_CACHE",
+    "_OPEN_PAYABLES_CACHE",
     "_REPORTING_TAG_CACHE",
     "_TOKEN_CACHE",
     "CONTRA_SALARY_ACCOUNT_NAME",
@@ -96,6 +103,7 @@ __all__ = [
     "_zoho_request",
     "best_effort_sync_after_mutation",
     "build_fifo_vendor_bill_allocations",
+    "build_open_payables_summary",
     "check_duplicate_bill",
     "coalesce_zoho_sync",
     "create_draft_bill",
@@ -105,7 +113,9 @@ __all__ = [
     "ensure_fresh_owner_pulse",
     "ensure_project_zoho_bridge",
     "extract_project_matched_doc_amount",
+    "fetch_zoho_open_bills",
     "find_matching_active_orders",
+    "get_open_payables_summary",
     "get_settings",
     "invalidate_zoho_ledger_cache",
     "list_recent_ledger_transactions",

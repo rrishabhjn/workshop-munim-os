@@ -14,6 +14,7 @@ import { DEFAULT_PAYMENT_STAGES, PAYMENT_STAGE_PILL_CLASS } from "./orderUtils";
 
 export default function OrderPipelineHeader({
   order,
+  orderPricing,
   lookups,
   pipelineStages,
   materialStages,
@@ -26,6 +27,7 @@ export default function OrderPipelineHeader({
   setEditingOrder,
   startEditOrderDetails,
   handleSaveOrderDetails,
+  handleSyncDealValueToItemsSum,
   timeline,
   toggleTimeline,
   busyKey,
@@ -43,6 +45,9 @@ export default function OrderPipelineHeader({
   toOrderTotal,
   onClose,
 }) {
+  const effTotal = orderPricing?.effectiveTotal ?? Number(order.quoted_total || 0);
+  const totalSource =
+    orderPricing?.totalSource ?? (Number(order.quoted_total || 0) > 0 ? "quoted" : "unset");
   return (
     <div className="bg-white border-b border-stone-200 p-4 space-y-3 shrink-0">
       <div className="flex items-start justify-between gap-2">
@@ -54,9 +59,18 @@ export default function OrderPipelineHeader({
             <h2 className="font-extrabold text-lg text-stone-900 truncate">
               {order.customer_name}
             </h2>
-            {Number(order.quoted_total) > 0 ? (
-              <span className="text-xs font-bold text-stone-700 bg-stone-100 px-2.5 py-0.5 rounded-lg">
-                {formatINR(order.paid_cache_inr)} / {formatINR(order.quoted_total)}
+            {effTotal > 0 ? (
+              <span className="text-xs font-bold text-stone-700 bg-stone-100 px-2.5 py-0.5 rounded-lg inline-flex items-center gap-1.5">
+                <span>
+                  {formatINR(order.paid_cache_inr)} / {formatINR(effTotal)}
+                </span>
+                {totalSource === "items_sum" && (
+                  <span className="text-[10px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.5 rounded">
+                    {orderPricing?.isPartial
+                      ? `From items (${orderPricing.pricedCount}/${orderPricing.totalCount})`
+                      : "From items"}
+                  </span>
+                )}
               </span>
             ) : Number(order.paid_cache_inr) > 0 ? (
               <span className="text-xs font-bold text-sky-900 bg-sky-50 border border-sky-200 px-2.5 py-0.5 rounded-lg">
@@ -77,6 +91,29 @@ export default function OrderPipelineHeader({
           <p className="text-xs text-stone-600 line-clamp-2">
             {order.rough_scope || order.site_area_landmark || "Customer Order"}
           </p>
+          {orderPricing?.hasMismatch && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-[11px] text-amber-950">
+              <span>
+                Items sum <b>{formatINR(orderPricing.itemsTotal)}</b> vs Deal Value{" "}
+                <b>{formatINR(orderPricing.quotedTotal)}</b> (
+                {orderPricing.diffInr > 0 ? "+" : "−"}
+                {formatINR(Math.abs(orderPricing.diffInr))})
+              </span>
+              {handleSyncDealValueToItemsSum && (
+                <button
+                  type="button"
+                  disabled={busyKey === "sync-deal"}
+                  onClick={() => handleSyncDealValueToItemsSum(orderPricing.itemsTotal)}
+                  className="min-h-[30px] px-2.5 rounded-md bg-amber-900 text-white font-bold text-[11px] flex items-center gap-1 disabled:opacity-60"
+                >
+                  {busyKey === "sync-deal" && (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  )}
+                  <span>Sync Deal Value to {formatINR(orderPricing.itemsTotal)}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <button
@@ -323,13 +360,28 @@ export default function OrderPipelineHeader({
                   const val = e.target.value;
                   const numPaid = Number(val || 0);
                   const numQuoted = Number(editingOrder.quoted_total || 0);
+                  const effTarget =
+                    numQuoted > 0
+                      ? numQuoted
+                      : orderPricing?.totalSource === "items_sum"
+                      ? orderPricing.itemsTotal
+                      : 0;
+                  const canComplete =
+                    numQuoted > 0 ||
+                    ((orderPricing?.totalCount || 0) > 0 &&
+                      orderPricing?.pricedCount === orderPricing?.totalCount);
                   let nextStage = editingOrder.payment_stage;
                   if (numPaid <= 0) {
                     nextStage = "advance_pending";
-                  } else if (numQuoted > 0 && numPaid >= numQuoted) {
+                  } else if (effTarget > 0 && numPaid >= effTarget && canComplete) {
                     nextStage = "payment_complete";
                   } else if (nextStage === "advance_pending") {
                     nextStage = "advance_in";
+                  } else if (
+                    nextStage === "payment_complete" &&
+                    (effTarget <= 0 || numPaid < effTarget || !canComplete)
+                  ) {
+                    nextStage = "partial_paid";
                   }
                   setEditingOrder({
                     ...editingOrder,

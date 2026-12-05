@@ -66,6 +66,21 @@ def _fetch_target_row_for_slots(sb: Any, op: str, slots: dict[str, Any]) -> dict
         table_and_id = ("people", slots.get("person_id"))
     elif op in ("update_order_details", "customer_receipt", "customer_payment", "customer_draft_invoice"):
         table_and_id = ("projects", slots.get("project_id"))
+    elif op == "item_upsert_or_move":
+        if slots.get("item_id"):
+            table_and_id = ("project_items", slots.get("item_id"))
+        elif slots.get("project_id") and slots.get("item_name"):
+            found = (
+                sb.table("project_items")
+                .select("*")
+                .eq("project_id", slots["project_id"])
+                .ilike("item_name", str(slots["item_name"]).strip())
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            return found[0] if found else None
     elif op == "archive_record":
         kind = slots.get("archive_entity_kind")
         if kind == "customer":
@@ -642,7 +657,19 @@ def parse_initial_items_slot(slots: dict[str, Any]) -> list[dict[str, Any]]:
                         continue
                     dims = str(entry.get("dimensions") or "").strip() or None
                     specs = str(entry.get("specs_notes") or entry.get("specs") or entry.get("notes") or "").strip() or None
-                    parsed.append({"item_name": iname, "dimensions": dims, "specs_notes": specs})
+                    q_raw = entry.get("quantity")
+                    q_val = round(float(q_raw), 2) if q_raw not in (None, "") and float(q_raw) > 0 else None
+                    p_raw = entry.get("unit_price_inr")
+                    if p_raw in (None, ""):
+                        p_raw = entry.get("unit_price")
+                    p_val = round(max(float(p_raw), 0.0), 2) if p_raw not in (None, "") else None
+                    parsed.append({
+                        "item_name": iname,
+                        "dimensions": dims,
+                        "specs_notes": specs,
+                        **({"quantity": q_val} if q_val is not None else {}),
+                        **({"unit_price_inr": p_val} if p_val is not None else {}),
+                    })
                 elif isinstance(entry, str) and entry.strip():
                     parsed.append({"item_name": entry.strip(), "dimensions": None, "specs_notes": None})
 

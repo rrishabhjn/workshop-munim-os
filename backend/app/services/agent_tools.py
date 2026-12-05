@@ -256,7 +256,7 @@ def _tool_search_projects_and_items(
     if p_ids:
         items = (
             sb.table("project_items")
-            .select("id,project_id,item_name,stage,dimensions,production_mistri_id,assembly_mistri_id,qc_passed_by_id,stage_entered_at")
+            .select("id,project_id,item_name,stage,quantity,unit_price_inr,dimensions,production_mistri_id,assembly_mistri_id,qc_passed_by_id,stage_entered_at")
             .in_("project_id", p_ids)
             .execute()
             .data
@@ -282,7 +282,7 @@ def _tool_search_projects_and_items(
 
     results: list[dict[str, Any]] = []
     for p in projects:
-        p_items = items_by_prj.get(p["id"], [])
+        p_items = [step_executors.enrich_project_item_pricing(it) for it in items_by_prj.get(p["id"], [])]
         if q_low and not project_id:
             hay = " ".join(
                 [
@@ -295,7 +295,15 @@ def _tool_search_projects_and_items(
             ).lower()
             if q_low not in hay:
                 continue
-        results.append({**p, "items": p_items, "open_materials": open_mats_by_prj.get(p["id"], [])[:20]})
+        o_pricing = step_executors.summarize_order_pricing(p.get("quoted_total"), p_items)
+        paid_f = float(p.get("paid_cache_inr") or 0.0)
+        results.append({
+            **p,
+            **o_pricing,
+            "balance_pending_inr": round(max(o_pricing["effective_order_total"] - paid_f, 0.0), 2),
+            "items": p_items,
+            "open_materials": open_mats_by_prj.get(p["id"], [])[:20],
+        })
 
     return {"projects": results[:12]}
 
@@ -386,6 +394,28 @@ async def _tool_query_workshop_pulse(
             .data
             or []
         )
+        need_fb_ids = [
+            str(r["project_id"])
+            for r in rows
+            if r.get("project_id") and r.get("order_total_source") is None
+        ]
+        items_by_pid: dict[str, list[dict[str, Any]]] = {}
+        if need_fb_ids:
+            for pi in (
+                sb.table("project_items")
+                .select("id,project_id,quantity,unit_price_inr")
+                .in_("project_id", need_fb_ids)
+                .execute()
+                .data
+                or []
+            ):
+                items_by_pid.setdefault(str(pi.get("project_id") or ""), []).append(pi)
+        rows = [
+            step_executors.enrich_pnl_row_with_item_fallback(
+                r, items_by_pid.get(str(r.get("project_id") or ""))
+            )
+            for r in rows
+        ]
         if fq:
             rows = [r for r in rows if fq in (r.get("customer_name") or "").lower() or fq in (r.get("project_code") or "").lower()]
         return {"project_pnl": rows[:15]}

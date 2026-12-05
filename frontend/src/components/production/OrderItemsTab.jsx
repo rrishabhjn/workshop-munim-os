@@ -10,9 +10,11 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
+import { formatINR } from "../../lib/format";
 import { matchStockSkuForMaterial } from "../../lib/inventoryMatch";
 import { shareKarigarJobCard } from "../../lib/jobCard";
 import {
+  computeItemLineTotal,
   fmtQty,
   ITEM_STAGE_PILL_CLASS,
   MATERIAL_STATUS_OPTIONS,
@@ -22,6 +24,7 @@ import {
 
 export default function OrderItemsTab({
   order,
+  orderPricing,
   items,
   peopleById,
   allAssignees,
@@ -38,6 +41,10 @@ export default function OrderItemsTab({
   setNewMatForm,
   newItemName,
   setNewItemName,
+  newItemQty = "1",
+  setNewItemQty,
+  newItemUnitPrice = "",
+  setNewItemUnitPrice,
   newItemMistri,
   setNewItemMistri,
   busyKey,
@@ -51,6 +58,12 @@ export default function OrderItemsTab({
   handleOpenAttachment,
   handleAddItem,
 }) {
+  const newItemQtyNum = Number(newItemQty || 1);
+  const newItemPriceStr = String(newItemUnitPrice ?? "").trim();
+  const newItemPreviewTotal =
+    newItemPriceStr !== "" && Number.isFinite(Number(newItemPriceStr)) && Number(newItemPriceStr) >= 0
+      ? Number(((Number.isFinite(newItemQtyNum) && newItemQtyNum > 0 ? newItemQtyNum : 1) * Number(newItemPriceStr)).toFixed(2))
+      : null;
   return (
     <>
       {items.length === 0 ? (
@@ -76,6 +89,14 @@ export default function OrderItemsTab({
               unit: "sheets",
             };
             const showMistriForm = editingMistriItemId === it.id;
+            const qtyVal = Number(it.quantity ?? 1);
+            const lineTotal = computeItemLineTotal(it);
+            const draftPriceStr = String(itemSpecDraft.unit_price_inr ?? "").trim();
+            const draftQtyNum = Number(itemSpecDraft.quantity || 1);
+            const draftTotal =
+              draftPriceStr !== "" && Number.isFinite(Number(draftPriceStr)) && Number(draftPriceStr) >= 0
+                ? Number(((Number.isFinite(draftQtyNum) && draftQtyNum > 0 ? draftQtyNum : 1) * Number(draftPriceStr)).toFixed(2))
+                : null;
 
             return (
               <div
@@ -94,6 +115,26 @@ export default function OrderItemsTab({
                       <span className="font-bold text-sm text-stone-900">
                         {it.item_name}
                       </span>
+                      {qtyVal !== 1 && (
+                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-stone-100 text-stone-700">
+                          ×{fmtQty(qtyVal)}
+                        </span>
+                      )}
+                      {lineTotal !== null ? (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-tfc-blush text-tfc-oxblood">
+                          {formatINR(lineTotal)}
+                          {qtyVal !== 1 && (
+                            <span className="font-medium text-stone-600">
+                              {" "}
+                              ({fmtQty(qtyVal)} × {formatINR(it.unit_price_inr)})
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-stone-100 text-stone-400">
+                          Unpriced
+                        </span>
+                      )}
                       {itemMats.length > 0 && (
                         <span
                           className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
@@ -204,8 +245,26 @@ export default function OrderItemsTab({
                                       {catLabelMap[m.category] || m.category}
                                     </span>
                                   </div>
-                                  <div className="text-xs text-stone-600 font-medium">
-                                    {fmtQty(m.quantity)} {m.unit}
+                                  <div className="text-xs text-stone-600 font-medium flex items-center gap-2 flex-wrap">
+                                    <span>
+                                      {fmtQty(m.quantity)} {m.unit}
+                                    </span>
+                                    {m.actual_cost_inr != null ? (
+                                      <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                        {formatINR(m.actual_cost_inr)}
+                                        {m.effective_unit_rate_inr != null
+                                          ? ` (@ ${formatINR(m.effective_unit_rate_inr)})`
+                                          : ""}
+                                      </span>
+                                    ) : m.has_rate_pending || m.price_source === "rate_pending" ? (
+                                      <span className="text-[10px] font-bold text-rose-800 bg-rose-100 px-1.5 py-0.5 rounded">
+                                        Rate Pending
+                                      </span>
+                                    ) : m.estimated_cost_inr != null ? (
+                                      <span className="text-[11px] font-semibold text-stone-500">
+                                        ~{formatINR(m.estimated_cost_inr)} est.
+                                      </span>
+                                    ) : null}
                                   </div>
                                 </div>
 
@@ -339,6 +398,9 @@ export default function OrderItemsTab({
                             setItemSpecDraft({
                               dimensions: it.dimensions || "",
                               specs_notes: it.specs_notes || "",
+                              quantity: String(it.quantity ?? 1),
+                              unit_price_inr:
+                                it.unit_price_inr != null ? String(it.unit_price_inr) : "",
                             });
                           }
                         }}
@@ -347,8 +409,8 @@ export default function OrderItemsTab({
                         <Pencil className="w-3.5 h-3.5" />
                         <span>
                           {showMistriForm
-                            ? "Hide Mistri & Specs"
-                            : "Edit Mistri & Specs"}
+                            ? "Hide Edit"
+                            : "Edit Price, Mistri & Specs"}
                         </span>
                       </button>
 
@@ -444,6 +506,54 @@ export default function OrderItemsTab({
                           </select>
                         </div>
 
+                        <div className="grid grid-cols-3 gap-2">
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] font-bold uppercase text-stone-500">
+                              Qty
+                            </span>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="any"
+                              value={itemSpecDraft.quantity ?? "1"}
+                              onChange={(e) =>
+                                setItemSpecDraft((prev) => ({
+                                  ...prev,
+                                  quantity: e.target.value,
+                                }))
+                              }
+                              className="w-full min-h-[38px] px-2.5 rounded-lg border border-stone-200 text-xs font-semibold"
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] font-bold uppercase text-stone-500">
+                              Unit Price ₹
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={itemSpecDraft.unit_price_inr ?? ""}
+                              onChange={(e) =>
+                                setItemSpecDraft((prev) => ({
+                                  ...prev,
+                                  unit_price_inr: e.target.value,
+                                }))
+                              }
+                              placeholder="Optional ₹"
+                              className="w-full min-h-[38px] px-2.5 rounded-lg border border-stone-200 text-xs font-semibold"
+                            />
+                          </label>
+                          <div className="space-y-0.5">
+                            <span className="text-[10px] font-bold uppercase text-stone-500">
+                              Line Total
+                            </span>
+                            <div className="min-h-[38px] px-2.5 rounded-lg border border-stone-100 bg-stone-50 text-xs font-bold text-tfc-oxblood flex items-center">
+                              {draftTotal !== null ? formatINR(draftTotal) : "Unpriced"}
+                            </div>
+                          </div>
+                        </div>
+
                         <div className="flex flex-col sm:flex-row gap-2">
                           <input
                             value={itemSpecDraft.dimensions || ""}
@@ -470,13 +580,23 @@ export default function OrderItemsTab({
                           <button
                             type="button"
                             disabled={busyKey === it.id}
-                            onClick={() =>
+                            onClick={() => {
+                              const rawQ = Number(itemSpecDraft.quantity || 1);
+                              const cleanQ = Number.isFinite(rawQ) && rawQ > 0 ? rawQ : 1;
+                              const pStr = String(itemSpecDraft.unit_price_inr ?? "").trim();
+                              const pNum = pStr !== "" ? Number(pStr) : null;
+                              const pricePatch =
+                                pNum !== null && Number.isFinite(pNum) && pNum >= 0
+                                  ? { unit_price_inr: pNum, clear_unit_price: false }
+                                  : { clear_unit_price: it.unit_price_inr != null };
                               handleItemPatch(it.id, {
                                 to_stage: it.stage,
                                 dimensions: itemSpecDraft.dimensions || null,
                                 specs_notes: itemSpecDraft.specs_notes || null,
-                              }).then(() => setEditingMistriItemId(null))
-                            }
+                                quantity: cleanQ,
+                                ...pricePatch,
+                              }).then(() => setEditingMistriItemId(null));
+                            }}
                             className="min-h-[38px] px-3 rounded-lg bg-stone-900 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-60"
                           >
                             {busyKey === it.id && (
@@ -495,39 +615,82 @@ export default function OrderItemsTab({
         </div>
       )}
 
+      {items.length > 0 && (orderPricing?.pricedCount || 0) > 0 && (
+        <div className="bg-white rounded-xl border border-tfc-blush-border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-stone-700">
+            Furniture Items Total ({orderPricing.pricedCount}/
+            {orderPricing.totalCount} priced)
+          </span>
+          <span className="font-extrabold text-sm text-tfc-oxblood">
+            {formatINR(orderPricing.itemsTotal)}
+          </span>
+        </div>
+      )}
+
       {/* Quick Add Furniture Item Bar */}
       <form
         onSubmit={handleAddItem}
-        className="bg-white rounded-xl border border-dashed border-stone-300 p-3 flex flex-col sm:flex-row gap-2"
+        className="bg-white rounded-xl border border-dashed border-stone-300 p-3 space-y-2"
       >
-        <input
-          value={newItemName}
-          onChange={(e) => setNewItemName(e.target.value)}
-          placeholder="Add furniture item (e.g. Modular Kitchen, Master Bed)"
-          className="flex-1 min-h-[42px] px-3 rounded-lg border border-stone-300 text-xs bg-white"
-        />
-        <select
-          value={newItemMistri}
-          onChange={(e) => setNewItemMistri(e.target.value)}
-          className="min-h-[42px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
-        >
-          <option value="">Shop Mistri (optional)</option>
-          {allAssignees.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.full_name}
-            </option>
-          ))}
-        </select>
-        <button
-          type="submit"
-          disabled={busyKey === "add-item"}
-          className="min-h-[42px] px-4 rounded-lg bg-stone-900 text-white text-xs font-bold shrink-0 flex items-center gap-1.5 disabled:opacity-60"
-        >
-          {busyKey === "add-item" && (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          )}
-          <span>{busyKey === "add-item" ? "Adding..." : "+ Add Item"}</span>
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            value={newItemName}
+            onChange={(e) => setNewItemName(e.target.value)}
+            placeholder="Add furniture item (e.g. Modular Kitchen, Master Bed)"
+            className="flex-1 min-h-[42px] px-3 rounded-lg border border-stone-300 text-xs bg-white"
+          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min="0.01"
+              step="any"
+              aria-label="New item quantity"
+              value={newItemQty}
+              onChange={(e) => setNewItemQty?.(e.target.value)}
+              placeholder="Qty"
+              className="w-16 min-h-[42px] px-2 rounded-lg border border-stone-300 text-xs bg-white text-center font-semibold"
+            />
+            <input
+              type="number"
+              min="0"
+              step="any"
+              aria-label="New item unit price"
+              value={newItemUnitPrice}
+              onChange={(e) => setNewItemUnitPrice?.(e.target.value)}
+              placeholder="Unit Price ₹"
+              className="w-28 min-h-[42px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white font-semibold"
+            />
+            {newItemPreviewTotal !== null && (
+              <span className="text-[11px] font-bold text-tfc-oxblood bg-tfc-blush px-2 py-1 rounded-md shrink-0">
+                = {formatINR(newItemPreviewTotal)}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <select
+            value={newItemMistri}
+            onChange={(e) => setNewItemMistri(e.target.value)}
+            className="flex-1 min-h-[42px] px-2.5 rounded-lg border border-stone-300 text-xs bg-white"
+          >
+            <option value="">Shop Mistri (optional)</option>
+            {allAssignees.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.full_name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            disabled={busyKey === "add-item"}
+            className="min-h-[42px] px-4 rounded-lg bg-stone-900 text-white text-xs font-bold shrink-0 flex items-center justify-center gap-1.5 disabled:opacity-60"
+          >
+            {busyKey === "add-item" && (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            )}
+            <span>{busyKey === "add-item" ? "Adding..." : "+ Add Item"}</span>
+          </button>
+        </div>
       </form>
     </>
   );

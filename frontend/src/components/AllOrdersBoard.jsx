@@ -5,6 +5,7 @@ import { formatDate, formatINR } from "../lib/format";
 import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import OrderDetailDrawer from "./OrderDetailDrawer";
+import { computeOrderPricingSummary } from "./production/orderUtils";
 
 const PRE_PROD_CODES = new Set([
   "lead",
@@ -338,6 +339,7 @@ export default function AllOrdersBoard({
             const matTrackLabel =
               materialStages.find((m) => m.code === order.material_stage)?.label ||
               order.material_stage;
+            const pricing = computeOrderPricingSummary(order);
 
             return (
               <div
@@ -356,11 +358,20 @@ export default function AllOrdersBoard({
                     <span className="text-[11px] font-mono font-bold text-tfc-oxblood bg-tfc-blush px-2 py-0.5 rounded">
                       #{order.project_code}
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      {Number(order.quoted_total) > 0 ? (
-                        <span className="text-[11px] font-bold text-stone-700 bg-stone-100 px-2 py-0.5 rounded-md">
-                          {formatINR(order.paid_cache_inr)} /{" "}
-                          {formatINR(order.quoted_total)}
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      {pricing.effectiveTotal > 0 ? (
+                        <span className="text-[11px] font-bold text-stone-700 bg-stone-100 px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                          <span>
+                            {formatINR(order.paid_cache_inr)} /{" "}
+                            {formatINR(pricing.effectiveTotal)}
+                          </span>
+                          {pricing.totalSource === "items_sum" && (
+                            <span className="text-[10px] font-semibold text-amber-900 bg-amber-100 px-1.5 py-0.2 rounded">
+                              {pricing.isPartial
+                                ? `Items ${pricing.pricedCount}/${pricing.totalCount}`
+                                : "From items"}
+                            </span>
+                          )}
                         </span>
                       ) : Number(order.paid_cache_inr) > 0 ? (
                         <span className="text-[11px] font-bold text-sky-900 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">

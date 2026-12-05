@@ -14,6 +14,7 @@ from app.services.goal_primitives import (
     make_zoho_reference_number,
 )
 from app.services.step_executors.common import sanitize_iso_date
+from app.services.step_executors.order_pricing import summarize_order_pricing
 
 
 async def execute_munim_financial_step(
@@ -76,8 +77,17 @@ async def execute_munim_financial_step(
             p = p_rows[0]
             prev_paid = float(p.get("paid_cache_inr") or 0)
             new_paid = round(prev_paid + float(amount_inr), 2)
-            quoted = float(p.get("quoted_total") or 0)
-            if quoted > 0 and new_paid >= quoted:
+            p_items = (
+                sb.table("project_items")
+                .select("quantity,unit_price_inr")
+                .eq("project_id", project_id)
+                .execute()
+                .data
+                or []
+            )
+            pricing = summarize_order_pricing(p.get("quoted_total"), p_items)
+            eff_total = pricing["effective_order_total"]
+            if eff_total > 0 and new_paid >= eff_total and pricing["can_auto_complete_payment"]:
                 new_pstage = "payment_complete"
             elif p.get("payment_stage") in (None, "", "advance_pending") or (
                 p.get("payment_stage") == "advance_in" and prev_paid <= 0

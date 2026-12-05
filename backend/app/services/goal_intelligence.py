@@ -62,7 +62,7 @@ _ONE_OFF_NUMERIC_OR_DATE_KEYS: set[str] = {
     "txn_date",
     "invoice_no",
     "promised_delivery_date",
-    "quoted_total",
+    "quoted_total", "quantity", "unit_price_inr",
     "dimensions",
     "to_stage",
     "boq_scope_changed",
@@ -230,6 +230,11 @@ def _verify_single_step(
             return f"Expected item stage='{expected_stage}' but found '{row.get('stage')}'."
         if merged.get("production_mistri_id") and row.get("production_mistri_id") != merged.get("production_mistri_id"):
             return "Item production_mistri_id did not match requested Mistri."
+        if merged.get("unit_price_inr") is not None and not merged.get("clear_unit_price"):
+            exp_p = round(float(merged["unit_price_inr"]), 2)
+            act_p = row.get("unit_price_inr")
+            if act_p is None or abs(float(act_p) - exp_p) > 0.05:
+                return f"Expected unit_price_inr={exp_p:.2f}, found {act_p}."
         return None
 
     if op == "item_material_upsert":

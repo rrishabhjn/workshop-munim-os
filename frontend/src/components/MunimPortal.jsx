@@ -8,6 +8,7 @@ import DirectoryEditModal from "./munim/DirectoryEditModal";
 import MasterDirectoryTab from "./munim/MasterDirectoryTab";
 import MunimLedgerTab from "./munim/MunimLedgerTab";
 import OwnerPulseTab from "./munim/OwnerPulseTab";
+import ReceivablesPayablesDrawer from "./munim/ReceivablesPayablesDrawer";
 import { resolvePresetRange } from "./munim/ledgerDatePresets";
 
 function csvToArray(val) {
@@ -19,6 +20,7 @@ function csvToArray(val) {
 
 export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
   const [subTab, setSubTab] = useState("pulse");
+  const [arApDrawerTab, setArApDrawerTab] = useState(null);
   const [syncing, setSyncing] = useState(false);
 
   // Quick-add mode ("vendor" | "customer")
@@ -537,6 +539,9 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
           banks={banks}
           pnlRows={pnlRows}
           openLedgerForAccount={openLedgerForAccount}
+          accountsReceivable={munimData?.accounts_receivable || null}
+          accountsPayable={munimData?.accounts_payable || null}
+          onOpenArApDrawer={(tab) => setArApDrawerTab(tab)}
         />
       ) : subTab === "ledger" ? (
         <MunimLedgerTab
@@ -613,6 +618,15 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
         savingEdit={savingEdit}
         handleSaveEntityEdit={handleSaveEntityEdit}
         handleArchiveEntity={handleArchiveEntity}
+      />
+
+      <ReceivablesPayablesDrawer
+        open={Boolean(arApDrawerTab)}
+        activeTab={arApDrawerTab || "receivables"}
+        onSelectTab={setArApDrawerTab}
+        onClose={() => setArApDrawerTab(null)}
+        accountsReceivable={munimData?.accounts_receivable || null}
+        accountsPayable={munimData?.accounts_payable || null}
       />
     </div>
   );

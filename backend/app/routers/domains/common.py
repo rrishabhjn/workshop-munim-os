@@ -300,6 +300,9 @@ class FlatItemUpsertRequest(BaseModel):
     qc_passed_by_id: str | None = None
     dimensions: str | None = None
     specs_notes: str | None = None
+    quantity: float | None = Field(default=None, gt=0)
+    unit_price_inr: float | None = Field(default=None, ge=0)
+    clear_unit_price: bool = False
 
 
 class UndoEventsRequest(BaseModel):
