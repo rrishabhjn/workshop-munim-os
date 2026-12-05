@@ -1,54 +1,112 @@
-import { RefreshCw, Search } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, ChevronRight, Clock, Loader2, RefreshCw, Search, X } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
+import { getLedgerDatePresets } from "./ledgerDatePresets";
+
+const ENTRY_TYPE_PILLS = [
+  ["", "All"],
+  ["customer_receipt", "Money In"],
+  ["expense", "Expenses & Salary"],
+  ["vendor_payment", "Vendor Payments"],
+  ["float_transfer", "Transfers"],
+  ["bill", "Bills"],
+  ["invoice", "Invoices"],
+  ["journal", "Journals (COGS / Stock)"],
+];
+
+const BADGE_MAP = {
+  in: "🟢 IN",
+  out: "🔴 OUT",
+  transfer: "🔄 Transfer",
+  bill: "🧾 Bill",
+  invoice: "📄 Invoice",
+  journal: "📘 Journal",
+  opening: "🏦 Opening",
+};
+
+const AMT_COLOR_MAP = {
+  in: "text-emerald-700",
+  out: "text-rose-700",
+  transfer: "text-sky-700",
+  bill: "text-tfc-terracotta",
+  invoice: "text-indigo-700",
+  journal: "text-stone-700",
+  opening: "text-stone-600",
+};
 
 export default function MunimLedgerTab({
   ledgerSearch,
   setLedgerSearch,
-  setLedgerAppliedSearch,
+  activeSearch = "",
+  onSubmitSearch,
+  onClearSearch,
   ledgerAccount,
-  setLedgerAccount,
+  onSelectAccount,
   accounts,
   ledgerLoading,
-  loadLedger,
+  ledgerLoadingMore = false,
+  onRefresh,
+  onLoadMore,
   ledgerType,
-  setLedgerType,
+  onSelectType,
+  ledgerPreset = "current_fy",
+  onSelectPreset,
+  ledgerDateFrom = "",
+  ledgerDateTo = "",
+  onChangeDate,
   ledgerRows,
+  ledgerMeta = null,
+  ledgerPending = [],
   ledgerError,
+  onOpenNeedsInfo,
 }) {
-  const totalIn = ledgerRows
-    .filter((r) => r.direction === "in")
-    .reduce((sum, r) => sum + Number(r.amount_inr || 0), 0);
-  const totalOut = ledgerRows
-    .filter((r) => r.direction === "out")
-    .reduce((sum, r) => sum + Number(r.amount_inr || 0), 0);
+  const [pendingExpanded, setPendingExpanded] = useState(true);
+  const datePresets = getLedgerDatePresets();
+
+  const totalIn =
+    typeof ledgerMeta?.total_in_inr === "number"
+      ? ledgerMeta.total_in_inr
+      : ledgerRows
+          .filter((r) => r.direction === "in")
+          .reduce((sum, r) => sum + Number(r.amount_inr || 0), 0);
+  const totalOut =
+    typeof ledgerMeta?.total_out_inr === "number"
+      ? ledgerMeta.total_out_inr
+      : ledgerRows
+          .filter((r) => r.direction === "out")
+          .reduce((sum, r) => sum + Number(r.amount_inr || 0), 0);
+  const totalMatched =
+    typeof ledgerMeta?.total_matched === "number" && ledgerMeta.total_matched >= ledgerRows.length
+      ? ledgerMeta.total_matched
+      : ledgerRows.length;
 
   return (
     <div className="space-y-4">
       {/* Ledger Filter Bar */}
       <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setLedgerAppliedSearch(ledgerSearch.trim());
-          }}
-          className="flex flex-col sm:flex-row gap-2"
-        >
+        <form onSubmit={onSubmitSearch} className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
+            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5 pointer-events-none" />
             <input
               value={ledgerSearch}
-              onChange={(e) => {
-                const v = e.target.value;
-                setLedgerSearch(v);
-                if (!v.trim()) setLedgerAppliedSearch("");
-              }}
-              placeholder="Search Party / Worker / Note / Ref #..."
-              className="w-full min-h-[44px] pl-10 pr-3 rounded-xl border border-stone-300 text-sm"
+              onChange={(e) => setLedgerSearch(e.target.value)}
+              placeholder="Search Party / Worker / Note / Amount / Ref #..."
+              className="w-full min-h-[44px] pl-10 pr-11 rounded-xl border border-stone-300 text-sm"
             />
+            {ledgerSearch && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={onClearSearch}
+                className="absolute right-0.5 top-0 min-h-[44px] min-w-[44px] flex items-center justify-center text-stone-400 hover:text-stone-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
           <select
             value={ledgerAccount}
-            onChange={(e) => setLedgerAccount(e.target.value)}
+            onChange={(e) => onSelectAccount(e.target.value)}
             className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-sm bg-white"
           >
             <option value="">All Accounts</option>
@@ -67,28 +125,64 @@ export default function MunimLedgerTab({
           <button
             type="button"
             disabled={ledgerLoading}
-            onClick={() => loadLedger({ force: true })}
-            className="min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-700 flex items-center justify-center gap-1.5"
+            onClick={onRefresh}
+            className="min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-700 flex items-center justify-center gap-1.5 disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${ledgerLoading ? "animate-spin" : ""}`} />
             <span>Refresh</span>
           </button>
         </form>
 
+        {/* Date Preset Pills + Custom Date Pickers */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {datePresets.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => onSelectPreset?.(p.id)}
+              className={`min-h-[44px] px-3 rounded-full text-xs font-semibold transition ${
+                ledgerPreset === p.id
+                  ? "bg-tfc-espresso text-tfc-linen shadow-xs"
+                  : "bg-stone-100 text-stone-700 hover:bg-stone-200"
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        {ledgerPreset === "custom" && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
+              <span>From</span>
+              <input
+                type="date"
+                aria-label="Date from"
+                value={ledgerDateFrom}
+                onChange={(e) => onChangeDate?.("from", e.target.value)}
+                className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-xs bg-white text-stone-900"
+              />
+            </label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
+              <span>To</span>
+              <input
+                type="date"
+                aria-label="Date to"
+                value={ledgerDateTo}
+                onChange={(e) => onChangeDate?.("to", e.target.value)}
+                className="min-h-[44px] px-3 rounded-xl border border-stone-300 text-xs bg-white text-stone-900"
+              />
+            </label>
+          </div>
+        )}
+
         {/* Entry Type Filter Pills */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          {[
-            ["", "All"],
-            ["customer_receipt", "Money In"],
-            ["expense", "Expenses & Salary"],
-            ["vendor_payment", "Vendor Payments"],
-            ["float_transfer", "Transfers"],
-            ["bill", "Bills"],
-          ].map(([val, label]) => (
+          {ENTRY_TYPE_PILLS.map(([val, label]) => (
             <button
               key={label}
               type="button"
-              onClick={() => setLedgerType(val)}
+              onClick={() => onSelectType(val)}
               className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold ${
                 ledgerType === val
                   ? "bg-tfc-oxblood text-tfc-linen"
@@ -103,10 +197,35 @@ export default function MunimLedgerTab({
 
       {/* Summary Strip */}
       <div className="flex items-center justify-between gap-2 flex-wrap px-4 py-3 rounded-2xl bg-tfc-blush/70 border border-tfc-blush-border text-xs">
-        <span className="font-semibold text-stone-700">
-          Showing <b>{ledgerRows.length}</b> entries
-          {ledgerAccount ? ` • ${ledgerAccount}` : ""}
-        </span>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="font-semibold text-stone-700">
+            Showing <b>{ledgerRows.length}</b>
+            {totalMatched > ledgerRows.length ? (
+              <>
+                {" "}
+                of <b>{totalMatched}</b>
+              </>
+            ) : null}{" "}
+            entries
+            {ledgerAccount ? ` • ${ledgerAccount}` : ""}
+          </span>
+          {activeSearch && (
+            <span className="px-2 py-0.5 rounded-full bg-white border border-tfc-blush-border text-tfc-oxblood font-semibold">
+              Search: &ldquo;{activeSearch}&rdquo;
+            </span>
+          )}
+          {ledgerLoading && ledgerRows.length > 0 && (
+            <span className="text-stone-500 font-medium inline-flex items-center gap-1">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              Updating...
+            </span>
+          )}
+          {ledgerMeta?.has_more_zoho && (
+            <span className="text-[11px] text-amber-900 font-medium">
+              (Older Zoho pages exist — narrow date range for complete totals)
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-4">
           <span className="font-bold text-emerald-800">
             Total In: {formatINR(totalIn)}
@@ -123,8 +242,83 @@ export default function MunimLedgerTab({
         </div>
       )}
 
+      {/* Pending Confirmation (Needs Info — Excluded from Zoho Totals) */}
+      {ledgerPending.length > 0 && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setPendingExpanded((v) => !v)}
+              className="min-h-[44px] flex items-center gap-1.5 text-xs font-bold text-amber-950 text-left"
+            >
+              {pendingExpanded ? (
+                <ChevronDown className="w-4 h-4 shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              )}
+              <Clock className="w-4 h-4 shrink-0 text-amber-700" />
+              <span>
+                ⏳ Pending Confirmation · Not yet in Zoho ({ledgerPending.length})
+              </span>
+            </button>
+            {onOpenNeedsInfo && (
+              <button
+                type="button"
+                onClick={onOpenNeedsInfo}
+                className="min-h-[44px] px-3.5 rounded-xl bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition"
+              >
+                Open Needs Info
+              </button>
+            )}
+          </div>
+          {pendingExpanded && (
+            <div className="space-y-1.5">
+              {ledgerPending.map((p) => (
+                <div
+                  key={p.goal_id || p.id}
+                  className="p-2.5 rounded-xl bg-white border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {p.date && (
+                        <span className="text-stone-500 font-semibold">
+                          {formatDate(p.date)}
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 font-bold text-[11px]">
+                        {p.status === "awaiting_confirmation"
+                          ? "Awaiting Confirmation"
+                          : "Needs Info"}
+                      </span>
+                      {p.category_or_offset && (
+                        <span className="text-stone-600 font-medium">
+                          {p.category_or_offset}
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-bold text-stone-900 truncate">
+                      {p.party_name || p.summary_title || "Pending Entry"}
+                    </div>
+                    {(p.description || p.account_name) && (
+                      <div className="text-stone-600 break-words">
+                        {[p.account_name ? `Account: ${p.account_name}` : "", p.description]
+                          .filter(Boolean)
+                          .join(" • ")}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-sm font-extrabold text-amber-950 shrink-0 sm:text-right">
+                    {Number(p.amount_inr || 0) > 0 ? formatINR(p.amount_inr) : "Amount TBD"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Transaction List */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-2 shadow-sm">
+      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-sm">
         {ledgerLoading && ledgerRows.length === 0 ? (
           <p className="text-xs text-stone-500 py-4 text-center">
             Loading Zoho passbook entries...
@@ -134,71 +328,86 @@ export default function MunimLedgerTab({
             No ledger entries match the current filters.
           </p>
         ) : (
-          ledgerRows.map((tx) => {
-            const badgeMap = {
-              in: "🟢 IN",
-              out: "🔴 OUT",
-              transfer: "🔄 Transfer",
-              bill: "🧾 Bill",
-            };
-            const amtColorMap = {
-              in: "text-emerald-700",
-              out: "text-rose-700",
-              transfer: "text-sky-700",
-              bill: "text-tfc-terracotta",
-            };
-            return (
-              <div
-                key={`${tx.entry_type}-${tx.id}-${tx.reference_number}`}
-                className="p-3 rounded-xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-stone-500">
-                      {formatDate(tx.date)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-white border border-stone-200 font-bold text-[11px]">
-                      {badgeMap[tx.direction] || tx.entry_type}
-                    </span>
-                    <span className="text-stone-600 font-medium">
-                      {tx.category_or_offset}
-                    </span>
-                    {tx.entry_type === "expense" && tx.customer_name && (
-                      <span className="px-2 py-0.5 rounded-full bg-tfc-blush text-tfc-oxblood font-semibold text-[11px]">
-                        Customer: {tx.customer_name}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-sm font-bold text-stone-900 truncate">
-                    {tx.party_name || tx.category_or_offset || "Workshop Entry"}
-                  </div>
-                  {tx.description && (
-                    <div className="text-stone-600 break-words">
-                      {tx.description}
-                    </div>
-                  )}
-                  <div className="flex items-center gap-3 text-[11px] text-stone-500 flex-wrap">
-                    {tx.account_name && (
-                      <span>
-                        Account: <b>{tx.account_name}</b>
-                      </span>
-                    )}
-                    {tx.reference_number && (
-                      <span className="font-mono">{tx.reference_number}</span>
-                    )}
-                  </div>
-                </div>
+          <div
+            className={
+              ledgerLoading && ledgerRows.length > 0
+                ? "space-y-2 opacity-60 transition-opacity"
+                : "space-y-2"
+            }
+          >
+            {ledgerRows.map((tx, idx) => {
+              const showSign = tx.direction === "in" ? "+" : tx.direction === "out" ? "-" : "";
+              return (
                 <div
-                  className={`text-base font-extrabold shrink-0 sm:text-right ${
-                    amtColorMap[tx.direction] || "text-stone-900"
-                  }`}
+                  key={`${tx.entry_type}-${tx.id}-${tx.account_name || ""}-${tx.reference_number || ""}-${idx}`}
+                  className="p-3 rounded-xl bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                 >
-                  {tx.direction === "in" ? "+" : tx.direction === "out" ? "-" : ""}
-                  {formatINR(tx.amount_inr)}
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-stone-500">
+                        {formatDate(tx.date)}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-stone-200 font-bold text-[11px]">
+                        {BADGE_MAP[tx.direction] || tx.entry_type}
+                      </span>
+                      <span className="text-stone-600 font-medium">
+                        {tx.category_or_offset}
+                      </span>
+                      {tx.entry_type === "expense" && tx.customer_name && (
+                        <span className="px-2 py-0.5 rounded-full bg-tfc-blush text-tfc-oxblood font-semibold text-[11px]">
+                          Customer: {tx.customer_name}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-sm font-bold text-stone-900 truncate">
+                      {tx.party_name || tx.category_or_offset || "Workshop Entry"}
+                    </div>
+                    {tx.description && (
+                      <div className="text-stone-600 break-words">
+                        {tx.description}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-3 text-[11px] text-stone-500 flex-wrap">
+                      {tx.account_name && (
+                        <span>
+                          Account: <b>{tx.account_name}</b>
+                        </span>
+                      )}
+                      {tx.reference_number && (
+                        <span className="font-mono">{tx.reference_number}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    className={`text-base font-extrabold shrink-0 sm:text-right ${
+                      AMT_COLOR_MAP[tx.direction] || "text-stone-900"
+                    }`}
+                  >
+                    {showSign}
+                    {formatINR(tx.amount_inr)}
+                  </div>
                 </div>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
+        )}
+
+        {ledgerMeta?.truncated && onLoadMore && (
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              disabled={ledgerLoadingMore || ledgerLoading}
+              onClick={onLoadMore}
+              className="min-h-[44px] px-5 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-stone-800 flex items-center gap-2 disabled:opacity-60"
+            >
+              {ledgerLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>
+                {ledgerLoadingMore
+                  ? "Loading more..."
+                  : `Load more entries (${ledgerRows.length} of ${totalMatched})`}
+              </span>
+            </button>
+          </div>
         )}
       </div>
     </div>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { formatDate, formatINR } from "../lib/format";
+import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import OrderDetailDrawer from "./OrderDetailDrawer";
 
@@ -101,7 +102,7 @@ export default function AllOrdersBoard({
   }, [orders]);
 
   const filteredOrders = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const hasSearch = Boolean(searchQuery.trim());
     return (orders || []).filter((o) => {
       const stageMatch =
         filter === "pre_prod"
@@ -114,32 +115,33 @@ export default function AllOrdersBoard({
           ? (o.items || []).some((it) => it.stage === "packed_ready")
           : filter === "completed"
           ? o.pipeline_stage === "completed"
-          : o.status === "active";
+          : o.status === "active" || (hasSearch && o.pipeline_stage === "completed");
       if (!stageMatch) return false;
-      if (!q) return true;
+      if (!hasSearch) return true;
 
-      if (
-        (o.customer_name || "").toLowerCase().includes(q) ||
-        (o.project_code || "").toLowerCase().includes(q) ||
-        (o.site_area_landmark || "").toLowerCase().includes(q) ||
-        (o.rough_scope || "").toLowerCase().includes(q)
-      ) {
-        return true;
-      }
-      const itemHit = (o.items || []).some((it) => {
-        const shop = peopleById[it.production_mistri_id]?.full_name || "";
-        const site = peopleById[it.assembly_mistri_id]?.full_name || "";
-        return (
-          (it.item_name || "").toLowerCase().includes(q) ||
-          (it.assigned_karigar || "").toLowerCase().includes(q) ||
-          shop.toLowerCase().includes(q) ||
-          site.toLowerCase().includes(q)
-        );
-      });
-      if (itemHit) return true;
-      return (o.item_materials || []).some((m) =>
-        (m.material_name || "").toLowerCase().includes(q)
-      );
+      const fields = [
+        o.customer_name,
+        o.project_code,
+        o.site_area_landmark,
+        o.rough_scope,
+        o.pipeline_stage === "completed" ? "completed" : "",
+        ...(o.items || []).flatMap((it) => {
+          const shop = peopleById[it.production_mistri_id];
+          const site = peopleById[it.assembly_mistri_id];
+          return [
+            it.item_name,
+            it.assigned_karigar,
+            shop?.full_name,
+            shop?.hindi_name,
+            shop?.aliases,
+            site?.full_name,
+            site?.hindi_name,
+            site?.aliases,
+          ];
+        }),
+        ...(o.item_materials || []).map((m) => m.material_name),
+      ];
+      return matchesSearchQuery(searchQuery, fields);
     });
   }, [orders, filter, searchQuery, peopleById]);
 
@@ -391,7 +393,14 @@ export default function AllOrdersBoard({
 
                   {/* Stage & Payment Pills */}
                   <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                    <span className="font-semibold px-2 py-0.5 rounded-full bg-tfc-blush text-tfc-oxblood border border-tfc-blush-border">
+                    <span
+                      className={`font-semibold px-2 py-0.5 rounded-full border ${
+                        order.pipeline_stage === "completed"
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          : "bg-tfc-blush text-tfc-oxblood border-tfc-blush-border"
+                      }`}
+                    >
+                      {order.pipeline_stage === "completed" ? "✓ " : ""}
                       {stageLabel}
                     </span>
                     <span

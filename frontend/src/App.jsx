@@ -769,6 +769,7 @@ export default function App() {
           <MunimPortal
             munimData={munimData}
             onRefresh={() => refreshActiveDomain("munim")}
+            onOpenNeedsInfo={() => setShowNeedsInfo(true)}
           />
         )}
       </main>

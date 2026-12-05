@@ -19,7 +19,7 @@ _TOKEN_LOCK = asyncio.Lock()
 _COA_CACHE: dict[tuple[str, int], tuple[float, list[dict[str, Any]], Any]] = {}
 _CONTACT_SEARCH_CACHE: dict[tuple[str, str, str, int], tuple[float, list[dict[str, Any]]]] = {}
 _REPORTING_TAG_CACHE: dict[tuple[str, str, int], tuple[float, str, list[dict[str, Any]]]] = {}
-_LEDGER_ENDPOINT_CACHE: dict[tuple[str, str, int], tuple[float, list[dict[str, Any]]]] = {}
+_LEDGER_ENDPOINT_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]], bool]] = {}
 
 _LEDGER_MUTATION_MODULES = frozenset(
     {"expenses", "customerpayments", "vendorpayments", "banktransactions", "bills", "invoices", "journals"}

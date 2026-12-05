@@ -58,11 +58,14 @@ from app.services.zoho.ledger import (
     push_management_entry_to_zoho,
 )
 from app.services.zoho.mutations import delete_zoho_financial_entry
+from app.services.zoho.passbook import (
+    list_recent_ledger_transactions,
+    query_ledger_passbook,
+)
 from app.services.zoho.sync import (
     best_effort_sync_after_mutation,
     coalesce_zoho_sync,
     ensure_fresh_owner_pulse,
-    list_recent_ledger_transactions,
     sync_owner_pulse_snapshot,
     sync_project_financial_caches,
 )
@@ -115,6 +118,7 @@ __all__ = [
     "push_inventory_journal_to_zoho",
     "push_management_entry_to_zoho",
     "push_mixed_inventory_load_to_zoho",
+    "query_ledger_passbook",
     "resolve_or_create_contact",
     "resolve_payee_zoho_vendor",
     "search_zoho_contacts",

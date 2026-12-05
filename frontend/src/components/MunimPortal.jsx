@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
+import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import SiteLaborTab from "./SiteLaborTab";
 import DirectoryEditModal from "./munim/DirectoryEditModal";
 import MasterDirectoryTab from "./munim/MasterDirectoryTab";
 import MunimLedgerTab from "./munim/MunimLedgerTab";
 import OwnerPulseTab from "./munim/OwnerPulseTab";
+import { resolvePresetRange } from "./munim/ledgerDatePresets";
 
 function csvToArray(val) {
   return (val || "")
@@ -15,7 +17,7 @@ function csvToArray(val) {
     .filter(Boolean);
 }
 
-export default function MunimPortal({ munimData, onRefresh }) {
+export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
   const [subTab, setSubTab] = useState("pulse");
   const [syncing, setSyncing] = useState(false);
 
@@ -44,52 +46,185 @@ export default function MunimPortal({ munimData, onRefresh }) {
 
   const [ledgerRows, setLedgerRows] = useState([]);
   const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerLoadingMore, setLedgerLoadingMore] = useState(false);
   const [ledgerError, setLedgerError] = useState("");
   const [ledgerSearch, setLedgerSearch] = useState("");
-  const [ledgerAppliedSearch, setLedgerAppliedSearch] = useState("");
+  const [ledgerDebouncedSearch, setLedgerDebouncedSearch] = useState("");
   const [ledgerAccount, setLedgerAccount] = useState("");
   const [ledgerType, setLedgerType] = useState("");
+  const [ledgerPreset, setLedgerPreset] = useState("current_fy");
+  const [ledgerDateFrom, setLedgerDateFrom] = useState(
+    () => resolvePresetRange("current_fy").dateFrom
+  );
+  const [ledgerDateTo, setLedgerDateTo] = useState(
+    () => resolvePresetRange("current_fy").dateTo
+  );
+  const [ledgerMeta, setLedgerMeta] = useState({
+    total_matched: 0,
+    truncated: false,
+    has_more_zoho: false,
+    total_in_inr: null,
+    total_out_inr: null,
+  });
+  const [ledgerPending, setLedgerPending] = useState([]);
+  const ledgerSeqRef = useRef(0);
+  const skipNextLedgerEffectRef = useRef(false);
 
   async function loadLedger({
     account = ledgerAccount,
-    q = ledgerAppliedSearch,
+    q = ledgerDebouncedSearch,
     entryType = ledgerType,
+    dateFrom = ledgerDateFrom,
+    dateTo = ledgerDateTo,
+    offset = 0,
+    append = false,
     force = false,
   } = {}) {
-    setLedgerLoading(true);
+    const seq = ++ledgerSeqRef.current;
+    if (append) {
+      setLedgerLoadingMore(true);
+    } else {
+      setLedgerLoading(true);
+    }
     setLedgerError("");
     try {
       const qs = new URLSearchParams({ limit: "80" });
+      if (offset > 0) qs.set("offset", String(offset));
       if (account) qs.set("account", account);
       if (q && q.trim()) qs.set("q", q.trim());
       if (entryType) qs.set("entry_type", entryType);
+      if (dateFrom) qs.set("date_from", dateFrom);
+      if (dateTo) qs.set("date_to", dateTo);
       if (force) qs.set("force", "1");
       const res = await apiFetch(`/api/munim/ledger?${qs.toString()}`);
-      setLedgerRows(res?.transactions || []);
+      if (seq !== ledgerSeqRef.current) return;
+      const txRows = res?.transactions || [];
+      setLedgerRows((prev) => (append ? [...prev, ...txRows] : txRows));
+      setLedgerMeta({
+        total_matched:
+          typeof res?.total_matched === "number"
+            ? res.total_matched
+            : append
+            ? offset + txRows.length
+            : txRows.length,
+        truncated: Boolean(res?.truncated),
+        has_more_zoho: Boolean(res?.has_more_zoho),
+        total_in_inr: typeof res?.total_in_inr === "number" ? res.total_in_inr : null,
+        total_out_inr: typeof res?.total_out_inr === "number" ? res.total_out_inr : null,
+      });
+      setLedgerPending(Array.isArray(res?.pending_matches) ? res.pending_matches : []);
     } catch (err) {
+      if (seq !== ledgerSeqRef.current) return;
       setLedgerError(err?.message || "Failed to load ledger");
     } finally {
-      setLedgerLoading(false);
+      if (seq === ledgerSeqRef.current) {
+        setLedgerLoading(false);
+        setLedgerLoadingMore(false);
+      }
     }
   }
 
   useEffect(() => {
-    if (subTab === "ledger") {
-      loadLedger({
-        account: ledgerAccount,
-        q: ledgerAppliedSearch,
-        entryType: ledgerType,
-      });
+    const trimmed = ledgerSearch.trim();
+    if (trimmed === ledgerDebouncedSearch) return undefined;
+    const timer = setTimeout(() => {
+      setLedgerDebouncedSearch(trimmed);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [ledgerSearch, ledgerDebouncedSearch]);
+
+  useEffect(() => {
+    if (subTab !== "ledger") return;
+    if (skipNextLedgerEffectRef.current) {
+      skipNextLedgerEffectRef.current = false;
+      return;
     }
+    loadLedger({
+      account: ledgerAccount,
+      q: ledgerDebouncedSearch,
+      entryType: ledgerType,
+      dateFrom: ledgerDateFrom,
+      dateTo: ledgerDateTo,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subTab, ledgerAccount, ledgerType, ledgerAppliedSearch]);
+  }, [
+    subTab,
+    ledgerAccount,
+    ledgerType,
+    ledgerDebouncedSearch,
+    ledgerDateFrom,
+    ledgerDateTo,
+  ]);
 
   function openLedgerForAccount(accDisplayName) {
+    const fyRange = resolvePresetRange("current_fy");
     setLedgerAccount(accDisplayName || "");
     setLedgerType("");
     setLedgerSearch("");
-    setLedgerAppliedSearch("");
+    setLedgerDebouncedSearch("");
+    setLedgerPreset("current_fy");
+    setLedgerDateFrom(fyRange.dateFrom);
+    setLedgerDateTo(fyRange.dateTo);
     setSubTab("ledger");
+  }
+
+  function handleSelectLedgerAccount(val) {
+    setLedgerAccount(val);
+    setLedgerDebouncedSearch(ledgerSearch.trim());
+  }
+
+  function handleSelectLedgerType(val) {
+    setLedgerType(val);
+    setLedgerDebouncedSearch(ledgerSearch.trim());
+  }
+
+  function handleSelectLedgerPreset(presetId) {
+    setLedgerPreset(presetId);
+    setLedgerDebouncedSearch(ledgerSearch.trim());
+    if (presetId === "custom") return;
+    const range = resolvePresetRange(presetId);
+    setLedgerDateFrom(range.dateFrom);
+    setLedgerDateTo(range.dateTo);
+  }
+
+  function handleChangeLedgerDate(which, val) {
+    setLedgerPreset("custom");
+    setLedgerDebouncedSearch(ledgerSearch.trim());
+    if (which === "from") setLedgerDateFrom(val);
+    else setLedgerDateTo(val);
+  }
+
+  function handleSubmitLedgerSearch(e) {
+    e.preventDefault();
+    const trimmed = ledgerSearch.trim();
+    if (trimmed !== ledgerDebouncedSearch) {
+      setLedgerDebouncedSearch(trimmed);
+    } else {
+      loadLedger({ q: trimmed });
+    }
+  }
+
+  function handleClearLedgerSearch() {
+    setLedgerSearch("");
+    setLedgerDebouncedSearch("");
+  }
+
+  function handleRefreshLedger() {
+    const trimmed = ledgerSearch.trim();
+    if (trimmed !== ledgerDebouncedSearch) {
+      skipNextLedgerEffectRef.current = true;
+      setLedgerDebouncedSearch(trimmed);
+    }
+    loadLedger({ q: trimmed, force: true });
+  }
+
+  function handleLoadMoreLedger() {
+    if (ledgerLoadingMore || ledgerLoading || !ledgerMeta.truncated) return;
+    loadLedger({
+      q: ledgerSearch.trim(),
+      offset: ledgerRows.length,
+      append: true,
+    });
   }
 
   const accounts = munimData?.payment_accounts || [];
@@ -104,38 +239,26 @@ export default function MunimPortal({ munimData, onRefresh }) {
     (a) => !["cash_galla", "supervisor_float"].includes(a.account_kind)
   );
 
-  const qLow = dirSearch.trim().toLowerCase();
-  const filteredCustomers = customers.filter(
-    (c) =>
-      !qLow ||
-      [c.full_name, c.area_landmark, c.phone, ...(c.aliases || [])]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(qLow)
+  const filteredCustomers = customers.filter((c) =>
+    matchesSearchQuery(dirSearch, [c.full_name, c.area_landmark, c.phone, c.aliases])
   );
-  const filteredVendors = vendors.filter(
-    (v) =>
-      !qLow ||
-      [v.canonical_name, v.specialty, v.phone, v.gstin, ...(v.aliases || [])]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(qLow)
+  const filteredVendors = vendors.filter((v) =>
+    matchesSearchQuery(dirSearch, [
+      v.canonical_name,
+      v.specialty,
+      v.phone,
+      v.gstin,
+      v.aliases,
+    ])
   );
-  const filteredPeople = people.filter(
-    (p) =>
-      !qLow ||
-      [
-        p.full_name,
-        p.phone,
-        ...(p.aliases || []),
-        ...(p.payout_aliases || []),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(qLow)
+  const filteredPeople = people.filter((p) =>
+    matchesSearchQuery(dirSearch, [
+      p.full_name,
+      p.hindi_name,
+      p.phone,
+      p.aliases,
+      p.payout_aliases,
+    ])
   );
 
   async function handleSyncZoho() {
@@ -419,16 +542,28 @@ export default function MunimPortal({ munimData, onRefresh }) {
         <MunimLedgerTab
           ledgerSearch={ledgerSearch}
           setLedgerSearch={setLedgerSearch}
-          setLedgerAppliedSearch={setLedgerAppliedSearch}
+          activeSearch={ledgerDebouncedSearch}
+          onSubmitSearch={handleSubmitLedgerSearch}
+          onClearSearch={handleClearLedgerSearch}
           ledgerAccount={ledgerAccount}
-          setLedgerAccount={setLedgerAccount}
+          onSelectAccount={handleSelectLedgerAccount}
           accounts={accounts}
           ledgerLoading={ledgerLoading}
-          loadLedger={loadLedger}
+          ledgerLoadingMore={ledgerLoadingMore}
+          onRefresh={handleRefreshLedger}
+          onLoadMore={handleLoadMoreLedger}
           ledgerType={ledgerType}
-          setLedgerType={setLedgerType}
+          onSelectType={handleSelectLedgerType}
+          ledgerPreset={ledgerPreset}
+          onSelectPreset={handleSelectLedgerPreset}
+          ledgerDateFrom={ledgerDateFrom}
+          ledgerDateTo={ledgerDateTo}
+          onChangeDate={handleChangeLedgerDate}
           ledgerRows={ledgerRows}
+          ledgerMeta={ledgerMeta}
+          ledgerPending={ledgerPending}
           ledgerError={ledgerError}
+          onOpenNeedsInfo={onOpenNeedsInfo}
         />
       ) : subTab === "labor" ? (
         <SiteLaborTab people={people} onMutated={onRefresh} />

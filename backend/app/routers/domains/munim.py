@@ -81,7 +81,8 @@ async def get_munim_overview(
 
 @router.get("/munim/ledger")
 async def get_munim_ledger(
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=80, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=5000),
     account: str = Query(default=""),
     q: str = Query(default=""),
     entry_type: str = Query(default=""),
@@ -93,17 +94,19 @@ async def get_munim_ledger(
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
     await asyncio.to_thread(_require_munim_access, sb, user)
-    rows = await pkg.zoho.list_recent_ledger_transactions(
+    return await pkg.zoho.query_ledger_passbook(
         sb,
         limit=limit,
+        offset=offset,
         account_query=account,
         party_query=q,
         entry_type=entry_type,
         date_from=date_from,
         date_to=date_to,
         force_refresh=force,
+        max_pages=10,
+        include_pending=True,
     )
-    return {"transactions": rows, "zoho_enabled": pkg.zoho.get_settings().zoho_enabled}
 
 
 @router.post("/munim/sync-zoho")

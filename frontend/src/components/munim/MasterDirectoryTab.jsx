@@ -1,4 +1,4 @@
-import { Loader2, Pencil, Plus, Search } from "lucide-react";
+import { Loader2, Pencil, Plus, Search, X } from "lucide-react";
 import { formatDate, formatINR } from "../../lib/format";
 
 export default function MasterDirectoryTab({
@@ -158,13 +158,23 @@ export default function MasterDirectoryTab({
 
       {/* Instant Filter Across All 3 Master Lists */}
       <div className="relative">
-        <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
+        <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5 pointer-events-none" />
         <input
           value={dirSearch}
           onChange={(e) => setDirSearch(e.target.value)}
           placeholder="Filter Customers, Vendors, Mistris, Phone, or Bank Proxy Aliases..."
-          className="w-full min-h-[44px] pl-10 pr-4 rounded-2xl border border-stone-300 bg-white text-sm"
+          className="w-full min-h-[44px] pl-10 pr-11 rounded-2xl border border-stone-300 bg-white text-sm"
         />
+        {dirSearch && (
+          <button
+            type="button"
+            aria-label="Clear directory filter"
+            onClick={() => setDirSearch("")}
+            className="absolute right-0.5 top-0 min-h-[44px] min-w-[44px] flex items-center justify-center text-stone-400 hover:text-stone-700"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       {/* Directory Summary Cards (Tap to Edit!) */}
@@ -174,25 +184,31 @@ export default function MasterDirectoryTab({
             Customers ({filteredCustomers.length})
           </div>
           <div className="space-y-1.5 max-h-72 overflow-y-auto text-xs">
-            {filteredCustomers.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => openEditModal("customer", c)}
-                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
-              >
-                <div>
-                  <b>{c.full_name}</b>{" "}
-                  {c.area_landmark && (
-                    <span className="text-stone-500">({c.area_landmark})</span>
-                  )}
-                  {c.phone && (
-                    <div className="text-[11px] text-stone-500">{c.phone}</div>
-                  )}
-                </div>
-                <Pencil className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
-              </button>
-            ))}
+            {filteredCustomers.length === 0 ? (
+              <p className="text-stone-500 py-3 text-center">
+                {dirSearch.trim() ? "No matching customers." : "No customers yet."}
+              </p>
+            ) : (
+              filteredCustomers.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => openEditModal("customer", c)}
+                  className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
+                >
+                  <div>
+                    <b>{c.full_name}</b>{" "}
+                    {c.area_landmark && (
+                      <span className="text-stone-500">({c.area_landmark})</span>
+                    )}
+                    {c.phone && (
+                      <div className="text-[11px] text-stone-500">{c.phone}</div>
+                    )}
+                  </div>
+                  <Pencil className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
+                </button>
+              ))
+            )}
           </div>
         </div>
 
@@ -201,25 +217,31 @@ export default function MasterDirectoryTab({
             Vendors &amp; Contractors ({filteredVendors.length})
           </div>
           <div className="space-y-1.5 max-h-72 overflow-y-auto text-xs">
-            {filteredVendors.map((v) => (
-              <button
-                key={v.id}
-                type="button"
-                onClick={() => openEditModal("vendor", v)}
-                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
-              >
-                <div>
-                  <b>{v.canonical_name}</b>{" "}
-                  <span className="text-stone-500">• {v.vendor_kind}</span>
-                  {(v.specialty || v.phone) && (
-                    <div className="text-[11px] text-stone-500">
-                      {[v.specialty, v.phone].filter(Boolean).join(" • ")}
-                    </div>
-                  )}
-                </div>
-                <Pencil className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
-              </button>
-            ))}
+            {filteredVendors.length === 0 ? (
+              <p className="text-stone-500 py-3 text-center">
+                {dirSearch.trim() ? "No matching vendors." : "No vendors yet."}
+              </p>
+            ) : (
+              filteredVendors.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => openEditModal("vendor", v)}
+                  className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
+                >
+                  <div>
+                    <b>{v.canonical_name}</b>{" "}
+                    <span className="text-stone-500">• {v.vendor_kind}</span>
+                    {(v.specialty || v.phone) && (
+                      <div className="text-[11px] text-stone-500">
+                        {[v.specialty, v.phone].filter(Boolean).join(" • ")}
+                      </div>
+                    )}
+                  </div>
+                  <Pencil className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
+                </button>
+              ))
+            )}
           </div>
         </div>
 
@@ -228,42 +250,48 @@ export default function MasterDirectoryTab({
             People &amp; Proxy Aliases ({filteredPeople.length})
           </div>
           <div className="space-y-1.5 max-h-72 overflow-y-auto text-xs">
-            {filteredPeople.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => openEditModal("person", p)}
-                className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
-              >
-                <div>
-                  <b>{p.full_name}</b>
-                  {p.hindi_name ? ` (${p.hindi_name})` : ""}{" "}
-                  <span className="text-stone-500">• {p.person_type}</span>
-                  {Number(p.monthly_salary_inr || 0) > 0 && (
-                    <div className="text-[11px] font-semibold text-emerald-800">
-                      Salary: {formatINR(p.monthly_salary_inr)}/mo ({formatINR(Number(p.monthly_salary_inr) / 240)}/hr)
+            {filteredPeople.length === 0 ? (
+              <p className="text-stone-500 py-3 text-center">
+                {dirSearch.trim() ? "No matching people." : "No people yet."}
+              </p>
+            ) : (
+              filteredPeople.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => openEditModal("person", p)}
+                  className="w-full text-left p-2.5 rounded-xl bg-stone-50 hover:bg-tfc-blush/70 border border-transparent hover:border-tfc-blush-border transition flex items-start justify-between gap-2"
+                >
+                  <div>
+                    <b>{p.full_name}</b>
+                    {p.hindi_name ? ` (${p.hindi_name})` : ""}{" "}
+                    <span className="text-stone-500">• {p.person_type}</span>
+                    {Number(p.monthly_salary_inr || 0) > 0 && (
+                      <div className="text-[11px] font-semibold text-emerald-800">
+                        Salary: {formatINR(p.monthly_salary_inr)}/mo ({formatINR(Number(p.monthly_salary_inr) / 240)}/hr)
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-1 mt-0.5 text-[10px]">
+                      {p.can_login_prod !== false && (
+                        <span className="px-1.5 py-0.5 rounded bg-stone-200 text-stone-700">Prod</span>
+                      )}
+                      {p.can_login_munim && (
+                        <span className="px-1.5 py-0.5 rounded bg-tfc-blush text-tfc-oxblood">Munim</span>
+                      )}
+                      {p.can_login_attendance && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900">Attend</span>
+                      )}
                     </div>
-                  )}
-                  <div className="flex flex-wrap gap-1 mt-0.5 text-[10px]">
-                    {p.can_login_prod !== false && (
-                      <span className="px-1.5 py-0.5 rounded bg-stone-200 text-stone-700">Prod</span>
-                    )}
-                    {p.can_login_munim && (
-                      <span className="px-1.5 py-0.5 rounded bg-tfc-blush text-tfc-oxblood">Munim</span>
-                    )}
-                    {p.can_login_attendance && (
-                      <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900">Attend</span>
+                    {p.payout_aliases?.length > 0 && (
+                      <div className="text-[11px] text-tfc-terracotta">
+                        Bank Alias: {p.payout_aliases.join(", ")}
+                      </div>
                     )}
                   </div>
-                  {p.payout_aliases?.length > 0 && (
-                    <div className="text-[11px] text-tfc-terracotta">
-                      Bank Alias: {p.payout_aliases.join(", ")}
-                    </div>
-                  )}
-                </div>
-                <Pencil className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
-              </button>
-            ))}
+                  <Pencil className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
+                </button>
+              ))
+            )}
           </div>
         </div>
       </div>

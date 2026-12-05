@@ -3,6 +3,7 @@ import { ArrowRightLeft, Plus } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { formatINR } from "../lib/format";
 import { suggestOpenOrderMaterial } from "../lib/inventoryMatch";
+import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import AttributeAndCountModals from "./inventory/AttributeAndCountModals";
 import LoadStockModal from "./inventory/LoadStockModal";
@@ -90,16 +91,15 @@ export default function InventoryPortal({
   }, [toBuy]);
 
   const filteredStock = useMemo(() => {
-    const q = stockSearch.trim().toLowerCase();
     const list = items.filter((it) => {
       if (lowStockOnly && !it.is_low_stock) return false;
       if (stockCatFilter !== "all" && it.category !== stockCatFilter) return false;
-      if (!q) return true;
-      const hay = [it.name, it.category_label, ...(it.aliases || [])]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
+      return matchesSearchQuery(stockSearch, [
+        it.name,
+        it.category_label,
+        it.unit,
+        it.aliases,
+      ]);
     });
     const dir = stockSort.dir === "desc" ? -1 : 1;
     return [...list].sort((a, b) => {
@@ -119,15 +119,20 @@ export default function InventoryPortal({
   }, [items, stockSearch, lowStockOnly, stockCatFilter, stockSort]);
 
   const filteredToBuy = useMemo(() => {
-    const q = buySearch.trim().toLowerCase();
     const list = toBuy.filter((r) => {
       if (buyStatusFilter !== "all" && r.status !== buyStatusFilter) return false;
       if (buyCatFilter !== "all" && r.category !== buyCatFilter) return false;
-      if (!q) return true;
-      const ordText = (r.order_lines || [])
-        .map((ol) => `${ol.project_code} ${ol.customer_name} ${ol.item_name}`)
-        .join(" ");
-      return `${r.material_name} ${r.category_label} ${ordText}`.toLowerCase().includes(q);
+      const ordFields = (r.order_lines || []).flatMap((ol) => [
+        ol.project_code,
+        ol.customer_name,
+        ol.item_name,
+      ]);
+      return matchesSearchQuery(buySearch, [
+        r.material_name,
+        r.category_label,
+        r.unit,
+        ...ordFields,
+      ]);
     });
     const dir = buySort.dir === "desc" ? -1 : 1;
     return [...list].sort((a, b) => {
@@ -142,7 +147,6 @@ export default function InventoryPortal({
   }, [toBuy, buySearch, buyStatusFilter, buyCatFilter, buySort]);
 
   const filteredMovements = useMemo(() => {
-    const q = ledgerSearch.trim().toLowerCase();
     return movements.filter((mv) => {
       if (ratePendingOnly && !(mv.zoho_sync_status === "rate_pending" && !mv.is_undone)) {
         return false;
@@ -150,8 +154,7 @@ export default function InventoryPortal({
       if (openingPendingOnly && !(mv.zoho_sync_status === "opening_pending" && !mv.is_undone)) {
         return false;
       }
-      if (!q) return true;
-      const hay = [
+      return matchesSearchQuery(ledgerSearch, [
         mv.material_label,
         mv.category_label,
         mv.customer_name,
@@ -161,11 +164,10 @@ export default function InventoryPortal({
         mv.account_name,
         mv.invoice_no,
         mv.notes,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
+        mv.total_inr,
+        mv.qty_delta,
+        mv.created_at,
+      ]);
     });
   }, [movements, ledgerSearch, ratePendingOnly, openingPendingOnly]);
 
