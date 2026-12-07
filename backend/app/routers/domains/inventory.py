@@ -277,9 +277,10 @@ async def enter_rate_on_pending_movement(
 @router.post("/inventory/movements/{movement_id}/undo")
 async def undo_inventory_ledger_movement(
     movement_id: str,
+    scope: str | None = None,
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Same-day IST undo for an inventory movement/batch (reverses Zoho & restores stock)."""
+    """Undo an inventory movement/batch (single-line default for opening_pending; multi-day until posted)."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
     actor_id, _, _ = _require_prod_access(sb, user)
@@ -287,5 +288,6 @@ async def undo_inventory_ledger_movement(
         sb,
         movement_id,
         actor_person_id=actor_id,
+        scope=scope,
     )
     return _unwrap_ok(res, "Failed undoing movement")

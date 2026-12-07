@@ -20,6 +20,267 @@ def _q2(val: Any) -> Decimal:
     return Decimal(str(val or 0)).quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
+def find_opening_movement_by_ref(sb: Any, reference_number: str | None) -> list[dict[str, Any]]:
+    """Find active opening_balance movements matching metadata.source_ref."""
+    if not reference_number:
+        return []
+    opening_rows = (
+        sb.table("inventory_movements")
+        .select("*")
+        .eq("settlement_mode", "opening_balance")
+        .execute()
+        .data
+        or []
+    )
+    return [
+        r
+        for r in opening_rows
+        if not r.get("is_undone")
+        and (r.get("metadata") or {}).get("source_ref") == reference_number
+    ]
+
+
+def maybe_deactivate_unused_opening_sku(
+    sb: Any,
+    sku_id: str,
+    *,
+    all_movs: list[dict[str, Any]] | None = None,
+    exclude_mov_ids: set[str] | None = None,
+) -> bool:
+    """Auto-hide an Opening-created SKU if 0 qty, no Min Alert, and no remaining/non-opening history."""
+    sku_rows = sb.table("inventory_items").select("*").eq("id", sku_id).limit(1).execute().data or []
+    if not sku_rows:
+        return False
+    sku = sku_rows[0]
+    if float(sku.get("on_hand_qty") or 0) > 0.005 or float(sku.get("min_stock_qty") or 0) > 0.005:
+        return False
+
+    movs = (
+        all_movs
+        if all_movs is not None
+        else (sb.table("inventory_movements").select("*").eq("inventory_item_id", sku_id).execute().data or [])
+    )
+    excl = {str(x) for x in (exclude_mov_ids or set())}
+    if any((not r.get("is_undone")) and (str(r.get("id")) not in excl) for r in movs):
+        return False
+    if any(str(r.get("settlement_mode") or "").lower() != "opening_balance" for r in movs):
+        return False
+    if not any(bool(((r.get("metadata") or {}).get("undo_snapshot") or {}).get("created_sku")) for r in movs):
+        return False
+
+    sb.table("inventory_items").update({"is_active": False}).eq("id", sku_id).execute()
+    return True
+
+
+def resolve_undo_target_rows(
+    sb: Any, cur: dict[str, Any], *, scope: str | None = None
+) -> list[dict[str, Any]]:
+    """Determine whether an inventory Undo reverts one line or its entire batch."""
+    zid = str(cur.get("zoho_txn_id") or "").strip()
+    if zid and cur.get("zoho_sync_status") in ("synced", "stubbed"):
+        effective = "batch"
+    else:
+        default_scope = "line" if cur.get("zoho_sync_status") == "opening_pending" else "batch"
+        effective = (scope or default_scope).strip().lower()
+
+    if effective == "line":
+        return [cur]
+
+    return [
+        r
+        for r in (
+            sb.table("inventory_movements")
+            .select("*")
+            .eq("batch_id", cur["batch_id"])
+            .execute()
+            .data
+            or []
+        )
+        if not r.get("is_undone")
+    ]
+
+
+def _replay_movements_for_sku(
+    ordered_active: list[dict[str, Any]],
+    *,
+    base_qty: float,
+    base_avg: float,
+    base_last_rate: float,
+    weighted_avg_fn: Any,
+    issue_cost_fn: Any,
+) -> tuple[float, float, float]:
+    qty = round(base_qty, 2)
+    avg = round(base_avg, 2) if qty > 0 else 0.0
+    last_rate = round(base_last_rate, 2)
+    for r in ordered_active:
+        qd = float(r.get("qty_delta") or 0)
+        ur = r.get("unit_rate_inr")
+        if r.get("movement_type") == "stock_load":
+            if r.get("zoho_sync_status") == "rate_pending" or ur is None:
+                qty = round(qty + qd, 2)
+            else:
+                qty, avg, _ = weighted_avg_fn(qty, avg, qd, float(ur))
+                last_rate = round(float(ur), 2)
+        elif r.get("movement_type") == "customer_attribution" or qd < 0:
+            qty, avg, _ = issue_cost_fn(qty, avg, abs(qd))
+        else:
+            r_use = float(ur) if ur is not None else (avg if avg > 0 else last_rate)
+            qty, avg, _ = weighted_avg_fn(qty, avg, qd, r_use)
+    if qty <= 0.005:
+        qty = 0.0
+        avg = 0.0
+        if not ordered_active:
+            last_rate = 0.0
+    return qty, avg, last_rate
+
+
+def apply_direct_opening_count_edit(
+    sb: Any,
+    *,
+    sku: dict[str, Any],
+    target_qty: float,
+    notes: str | None,
+    actor_person_id: str | None,
+    weighted_avg_fn: Any,
+    issue_cost_fn: Any,
+) -> dict[str, Any] | None:
+    """Edit/void pending opening_balance stock_load rows in-place without creating count_adjust rows."""
+    sku_id = str(sku["id"])
+    raw_movs = sb.table("inventory_movements").select("*").eq("inventory_item_id", sku_id).execute().data or []
+    ordered_all = sorted(
+        raw_movs,
+        key=lambda r: (str(r.get("created_at") or ""), raw_movs.index(r)),
+    )
+    active_movs = [r for r in ordered_all if not r.get("is_undone")]
+    pending_loads = [
+        r for r in active_movs
+        if r.get("zoho_sync_status") == "opening_pending" and r.get("movement_type") == "stock_load"
+    ]
+    pending_adjusts = [
+        r for r in active_movs
+        if r.get("zoho_sync_status") == "opening_pending" and r.get("movement_type") == "count_adjust"
+    ]
+
+    old_qty = round(float(sku.get("on_hand_qty") or 0), 2)
+    pending_net = round(sum(float(r.get("qty_delta") or 0) for r in [*pending_loads, *pending_adjusts]), 2)
+    base_locked = round(max(old_qty - pending_net, 0.0), 2)
+    if not pending_loads or target_qty < base_locked - 1e-6:
+        return None
+
+    desired_pending = round(target_qty - base_locked, 2)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    undone_ids: set[str] = set()
+    updated_rows: dict[str, dict[str, Any]] = {}
+
+    for adj in pending_adjusts:
+        sb.table("inventory_movements").update(
+            {"is_undone": True, "undone_at": now_iso, "undone_by_person_id": actor_person_id}
+        ).eq("id", adj["id"]).execute()
+        undone_ids.add(str(adj["id"]))
+
+    current_loads_qty = round(sum(float(r.get("qty_delta") or 0) for r in pending_loads), 2)
+    clean_note = (notes or "").strip()
+
+    def _effective_rate(row: dict[str, Any], q_val: float) -> float:
+        if row.get("unit_rate_inr") is not None:
+            return float(row["unit_rate_inr"])
+        if q_val > 0 and row.get("total_inr") is not None:
+            return round(float(row["total_inr"]) / q_val, 2)
+        return float(sku.get("avg_unit_cost_inr") or sku.get("last_purchase_rate_inr") or 0)
+
+    def _append_note_patch(row: dict[str, Any], patch: dict[str, Any]) -> None:
+        if not clean_note:
+            return
+        old_n = str(row.get("notes") or "").strip()
+        if clean_note.lower() not in old_n.lower():
+            patch["notes"] = f"{old_n} · {clean_note}" if old_n else clean_note
+
+    if desired_pending <= 0.005:
+        for r in pending_loads:
+            sb.table("inventory_movements").update(
+                {"is_undone": True, "undone_at": now_iso, "undone_by_person_id": actor_person_id}
+            ).eq("id", r["id"]).execute()
+            undone_ids.add(str(r["id"]))
+    elif desired_pending < current_loads_qty - 0.005:
+        to_reduce = round(current_loads_qty - desired_pending, 2)
+        for r in pending_loads:
+            if to_reduce <= 0.005:
+                break
+            rq = round(float(r.get("qty_delta") or 0), 2)
+            if rq <= to_reduce + 0.005:
+                sb.table("inventory_movements").update(
+                    {"is_undone": True, "undone_at": now_iso, "undone_by_person_id": actor_person_id}
+                ).eq("id", r["id"]).execute()
+                undone_ids.add(str(r["id"]))
+                to_reduce = round(to_reduce - rq, 2)
+            else:
+                new_rq = round(rq - to_reduce, 2)
+                ur = _effective_rate(r, rq)
+                meta = dict(r.get("metadata") or {})
+                meta.setdefault("original_invoice_qty", rq)
+                patch: dict[str, Any] = {
+                    "qty_delta": new_rq,
+                    "unit_rate_inr": round(ur, 2),
+                    "total_inr": round(new_rq * ur, 2),
+                    "metadata": meta,
+                }
+                _append_note_patch(r, patch)
+                sb.table("inventory_movements").update(patch).eq("id", r["id"]).execute()
+                updated_rows[str(r["id"])] = {**r, **patch}
+                to_reduce = 0.0
+    elif desired_pending > current_loads_qty + 0.005:
+        add_q = round(desired_pending - current_loads_qty, 2)
+        r = pending_loads[-1]
+        rq = round(float(r.get("qty_delta") or 0), 2)
+        new_rq = round(rq + add_q, 2)
+        ur = _effective_rate(r, rq)
+        meta = dict(r.get("metadata") or {})
+        meta.setdefault("original_invoice_qty", rq)
+        patch = {
+            "qty_delta": new_rq,
+            "unit_rate_inr": round(ur, 2),
+            "total_inr": round(new_rq * ur, 2),
+            "metadata": meta,
+        }
+        _append_note_patch(r, patch)
+        sb.table("inventory_movements").update(patch).eq("id", r["id"]).execute()
+        updated_rows[str(r["id"])] = {**r, **patch}
+
+    remaining_active = [
+        updated_rows.get(str(r["id"]), r)
+        for r in active_movs
+        if str(r["id"]) not in undone_ids
+    ]
+    sum_active_qty = round(sum(float(r.get("qty_delta") or 0) for r in remaining_active), 2)
+    pre_ledger_qty = round(max(target_qty - sum_active_qty, 0.0), 2)
+    new_qty, new_avg, new_last = _replay_movements_for_sku(
+        remaining_active,
+        base_qty=pre_ledger_qty,
+        base_avg=float(sku.get("avg_unit_cost_inr") or 0),
+        base_last_rate=float(sku.get("last_purchase_rate_inr") or 0),
+        weighted_avg_fn=weighted_avg_fn,
+        issue_cost_fn=issue_cost_fn,
+    )
+    sb.table("inventory_items").update(
+        {"on_hand_qty": new_qty, "avg_unit_cost_inr": new_avg, "last_purchase_rate_inr": new_last}
+    ).eq("id", sku_id).execute()
+
+    deactivated = maybe_deactivate_unused_opening_sku(sb, sku_id)
+    receipt = (
+        f"🗑️ Removed *{sku['name']}* from Opening Stock"
+        if new_qty <= 0.005
+        else f"🏗️ Updated Opening Qty *{sku['name']}*: {old_qty:g} → *{new_qty:g} {sku['unit']}*"
+    )
+    return {
+        "ok": True,
+        "edited_in_place": True,
+        "sku_deactivated": deactivated,
+        "delta": round(new_qty - old_qty, 2),
+        "new_on_hand_qty": new_qty,
+        "receipt": receipt,
+    }
+
+
 def normalize_invoice_no(raw: str | None) -> str:
     """Normalize an invoice/bill number for duplicate detection across formatting differences."""
     txt = str(raw or "").strip()
@@ -397,9 +658,12 @@ def recompute_sku_after_movement_undo(
     expected_after = float(before_sku.get("on_hand_qty") or 0) + float(mov_row.get("qty_delta") or 0)
     qty_drifted = abs(cur_qty - expected_after) > 0.005
 
+    mov_id = str(mov_row.get("id") or "")
     if not has_newer and not qty_drifted and before_sku:
         sb.table("inventory_items").update(before_sku).eq("id", sku_id).execute()
-        if snap.get("created_sku") and float(before_sku.get("on_hand_qty") or 0) == 0:
+        if str(mov_row.get("settlement_mode") or "").lower() == "opening_balance":
+            maybe_deactivate_unused_opening_sku(sb, sku_id, all_movs=all_movs, exclude_mov_ids={mov_id})
+        elif snap.get("created_sku") and float(before_sku.get("on_hand_qty") or 0) == 0:
             sb.table("inventory_items").update({"is_active": False}).eq("id", sku_id).execute()
         return
 
@@ -407,30 +671,22 @@ def recompute_sku_after_movement_undo(
     sum_other_qty = round(sum(float(r.get("qty_delta") or 0) for r in active_others), 2)
     target_qty = round(max(cur_qty - float(mov_row.get("qty_delta") or 0), 0.0), 2)
     if abs(sum_other_qty - target_qty) <= 0.005:
-        qty = 0.0
-        avg = 0.0
-        last_rate = 0.0
         ordered = sorted(
             active_others,
             key=lambda r: (str(r.get("created_at") or ""), all_movs.index(r)),
         )
-        for r in ordered:
-            qd = float(r.get("qty_delta") or 0)
-            ur = r.get("unit_rate_inr")
-            if r.get("movement_type") == "stock_load":
-                if r.get("zoho_sync_status") == "rate_pending" or ur is None:
-                    qty = round(qty + qd, 2)
-                else:
-                    qty, avg, _ = weighted_avg_fn(qty, avg, qd, float(ur))
-                    last_rate = round(float(ur), 2)
-            elif r.get("movement_type") == "customer_attribution" or qd < 0:
-                qty, avg, _ = issue_cost_fn(qty, avg, abs(qd))
-            else:
-                r_use = float(ur) if ur is not None else (avg if avg > 0 else last_rate)
-                qty, avg, _ = weighted_avg_fn(qty, avg, qd, r_use)
+        qty, avg, last_rate = _replay_movements_for_sku(
+            ordered,
+            base_qty=0.0,
+            base_avg=0.0,
+            base_last_rate=0.0,
+            weighted_avg_fn=weighted_avg_fn,
+            issue_cost_fn=issue_cost_fn,
+        )
         sb.table("inventory_items").update(
             {"on_hand_qty": qty, "avg_unit_cost_inr": avg, "last_purchase_rate_inr": last_rate}
         ).eq("id", sku_id).execute()
+        maybe_deactivate_unused_opening_sku(sb, sku_id, all_movs=all_movs, exclude_mov_ids={mov_id})
         return
 
     # Fallback value-delta adjustment when SKU had pre-ledger baseline stock
@@ -446,3 +702,4 @@ def recompute_sku_after_movement_undo(
     sb.table("inventory_items").update(
         {"on_hand_qty": target_qty, "avg_unit_cost_inr": new_avg}
     ).eq("id", sku_id).execute()
+    maybe_deactivate_unused_opening_sku(sb, sku_id, all_movs=all_movs, exclude_mov_ids={mov_id})

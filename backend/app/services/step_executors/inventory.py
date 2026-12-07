@@ -16,8 +16,11 @@ from app.services.step_executors.inventory_matching import (
     normalize_inventory_unit,
 )
 from app.services.step_executors.inventory_opening import (
+    apply_direct_opening_count_edit,
     build_opening_notes,
+    find_opening_movement_by_ref,
     recompute_sku_after_movement_undo,
+    resolve_undo_target_rows,
     validate_opening_duplicate_error,
 )
 from app.services.step_executors.inventory_queries import (
@@ -87,22 +90,7 @@ def _find_existing_by_ref(sb: Any, reference_number: str | None) -> list[dict[st
         or []
     )
     active = [r for r in rows if not r.get("is_undone")]
-    if active:
-        return active
-    opening_rows = (
-        sb.table("inventory_movements")
-        .select("*")
-        .eq("settlement_mode", "opening_balance")
-        .execute()
-        .data
-        or []
-    )
-    return [
-        r
-        for r in opening_rows
-        if not r.get("is_undone")
-        and (r.get("metadata") or {}).get("source_ref") == reference_number
-    ]
+    return active or find_opening_movement_by_ref(sb, reference_number)
 
 
 def _adjust_project_cost_cache(sb: Any, project_id: str | None, delta_inr: float) -> float:
@@ -738,6 +726,13 @@ async def execute_inventory_count_adjust(
     old_last = float(sku.get("last_purchase_rate_inr") or 0)
     target_qty = round(max(float(actual_qty or 0), 0.0), 2)
     delta = round(target_qty - old_qty, 2)
+    if is_opening_adj and (abs(delta) >= 1e-6 or target_qty <= 0.005):
+        direct_res = apply_direct_opening_count_edit(
+            sb, sku=sku, target_qty=target_qty, notes=notes, actor_person_id=actor_person_id,
+            weighted_avg_fn=compute_weighted_avg_load, issue_cost_fn=compute_issue_cost_and_remaining,
+        )
+        if direct_res is not None:
+            return direct_res
     if abs(delta) < 1e-6:
         return {"ok": True, "delta": 0.0, "receipt": f"✓ *{sku['name']}* count unchanged at {target_qty:g} {sku['unit']}"}
 
@@ -817,9 +812,9 @@ async def execute_inventory_count_adjust(
 
 
 async def undo_inventory_movement(
-    sb: Any, movement_id: str, *, actor_person_id: str | None = None
+    sb: Any, movement_id: str, *, actor_person_id: str | None = None, scope: str | None = None
 ) -> dict[str, Any]:
-    """Undo an inventory movement/batch (multi-day while opening_pending; same-day IST otherwise)."""
+    """Undo an inventory movement or batch (single-line default for opening_pending; multi-day until posted)."""
     cur_rows = sb.table("inventory_movements").select("*").eq("id", movement_id).limit(1).execute().data or []
     if not cur_rows:
         return {"ok": False, "error": "Inventory movement not found."}
@@ -834,11 +829,7 @@ async def undo_inventory_movement(
     if cur.get("zoho_sync_status") != "opening_pending" and not _is_same_day_ist(cur.get("created_at")):
         return {"ok": False, "error": "Same-day IST undo window expired; use ± Count Adjust instead."}
 
-    batch_rows = [
-        r
-        for r in (sb.table("inventory_movements").select("*").eq("batch_id", cur["batch_id"]).execute().data or [])
-        if not r.get("is_undone")
-    ]
+    batch_rows = resolve_undo_target_rows(sb, cur, scope=scope)
     z_deleted: set[str] = set()
     cash_deleted = False
     for r in batch_rows:
@@ -891,4 +882,9 @@ async def undo_inventory_movement(
     elif z_deleted:
         zoho.invalidate_zoho_ledger_cache()
 
-    return {"ok": True, "reverted_count": len(batch_rows), "receipt": f"↩️ Reverted {len(batch_rows)} inventory entry(s)."}
+    receipt_txt = (
+        f"↩️ Reverted {batch_rows[0].get('material_label') or '1 inventory entry'}."
+        if len(batch_rows) == 1
+        else f"↩️ Reverted {len(batch_rows)} inventory entry(s)."
+    )
+    return {"ok": True, "reverted_count": len(batch_rows), "receipt": receipt_txt}

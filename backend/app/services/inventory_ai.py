@@ -247,16 +247,21 @@ def enforce_opening_inventory_guard(
                 if k not in ("project_id", "item_id", "item_name", "matched_item_material_id")
             }
             ln_clean["destination"] = "stock"
+            if ln.get("excluded"):
+                ln_clean["excluded"] = True
+            else:
+                ln_clean.pop("excluded", None)
             cleaned_lines.append(ln_clean)
         slots["inventory_lines_json"] = json.dumps(cleaned_lines, ensure_ascii=False)
         lines = cleaned_lines
 
+    selected_for_tot = [ln for ln in lines if not ln.get("excluded")] or lines
     tot = round(
         sum(
             float(ln["total_inr"])
             if ln.get("total_inr") is not None
             else float(ln.get("quantity") or 0) * float(ln.get("unit_rate_inr") or 0)
-            for ln in lines
+            for ln in selected_for_tot
         ),
         2,
     )
@@ -452,23 +457,32 @@ def format_inventory_confirmation_summary(sb: Any, op: str, slots: dict[str, Any
         is_opening = raw_mode == "opening_balance"
         mode = raw_mode.replace("_", " ").title()
         lines = _parse_lines(slots)
-        tot = sum(
-            float(ln["total_inr"]) if ln.get("total_inr") is not None else float(ln.get("quantity") or 0) * float(ln.get("unit_rate_inr") or 0)
-            for ln in lines
-        )
-        bullet_lines: list[str] = []
-        char_len = 0
-        for idx, ln in enumerate(lines):
-            dest_lbl = "Workshop Stock" if (is_opening or ln.get("destination", "stock") == "stock") else "Customer Order"
-            rate_str = f" @ {format_inr(float(ln['unit_rate_inr']))}" if ln.get("unit_rate_inr") is not None else ""
-            row_txt = f"• *{ln.get('material_name')}* — {ln.get('quantity')} {ln.get('unit') or 'pcs'}{rate_str} → _{dest_lbl}_"
-            if bullet_lines and char_len + len(row_txt) > 3200:
-                bullet_lines.append(f"• _... +{len(lines) - idx} more line(s)_")
-                break
-            bullet_lines.append(row_txt)
-            char_len += len(row_txt) + 1
-
         if is_opening:
+            has_excluded = any(ln.get("excluded") for ln in lines)
+            selected_lines = [ln for ln in lines if not ln.get("excluded")]
+            tot = sum(
+                float(ln["total_inr"]) if ln.get("total_inr") is not None else float(ln.get("quantity") or 0) * float(ln.get("unit_rate_inr") or 0)
+                for ln in selected_lines
+            )
+            bullet_lines: list[str] = []
+            char_len = 0
+            for idx, ln in enumerate(lines):
+                rate_str = f" @ {format_inr(float(ln['unit_rate_inr']))}" if ln.get("unit_rate_inr") is not None else ""
+                qty_val = ln.get("quantity")
+                unit_val = ln.get("unit") or "pcs"
+                if has_excluded:
+                    if ln.get("excluded"):
+                        row_txt = f"{idx + 1}. ⬜ _{ln.get('material_name')} — {qty_val} {unit_val}{rate_str} (skipped)_"
+                    else:
+                        row_txt = f"{idx + 1}. ✅ *{ln.get('material_name')}* — {qty_val} {unit_val}{rate_str}"
+                else:
+                    row_txt = f"{idx + 1}. *{ln.get('material_name')}* — {qty_val} {unit_val}{rate_str}"
+                if bullet_lines and char_len + len(row_txt) > 3400:
+                    bullet_lines.append(f"• _... +{len(lines) - idx} more line(s)_")
+                    break
+                bullet_lines.append(row_txt)
+                char_len += len(row_txt) + 1
+
             dup = slots.get("duplicate_warning")
             dup_hdr = (
                 f"⚠️ *POSSIBLE DUPLICATE INVOICE:* `{dup.get('invoice_no')}` "
@@ -480,12 +494,35 @@ def format_inventory_confirmation_summary(sb: Any, op: str, slots: dict[str, Any
             sup = f"\n• Supplier (ref only): *{slots['party_name']}*" if slots.get("party_name") else ""
             inv = f"\n• Invoice: `{slots['invoice_no']}`" if slots.get("invoice_no") else ""
             dt = f"\n• Bill Date: `{slots['txn_date']}`" if slots.get("txn_date") else ""
+            sel_cnt = len(selected_lines)
+            tot_lbl = f"Total (*{sel_cnt}/{len(lines)} selected*)" if sel_cnt < len(lines) else "Total"
+            hint = (
+                '_(Tap Pick Lines or reply "only 1, 3" / "skip 2, 4" to filter · zero Zoho/vendor entries)_'
+                if len(lines) >= 2
+                else "_(Saves to Supabase Opening Pending only — zero Zoho/vendor/bank entries; edit qty later on /inventory)_"
+            )
             return (
                 f"{dup_hdr}🏗️ *Confirm Opening Inventory (Stock Only — No Payment / No Vendor)*\n"
                 + "\n".join(bullet_lines)
-                + f"{sup}{inv}{dt}\n• Total: *{format_inr(tot)}*\n"
-                "_(Saves to Supabase Opening Pending only — zero Zoho/vendor/bank entries; edit qty later on /inventory)_"
+                + f"{sup}{inv}{dt}\n• {tot_lbl}: *{format_inr(tot)}*\n"
+                + hint
             )
+
+        tot = sum(
+            float(ln["total_inr"]) if ln.get("total_inr") is not None else float(ln.get("quantity") or 0) * float(ln.get("unit_rate_inr") or 0)
+            for ln in lines
+        )
+        bullet_lines = []
+        char_len = 0
+        for idx, ln in enumerate(lines):
+            dest_lbl = "Workshop Stock" if ln.get("destination", "stock") == "stock" else "Customer Order"
+            rate_str = f" @ {format_inr(float(ln['unit_rate_inr']))}" if ln.get("unit_rate_inr") is not None else ""
+            row_txt = f"• *{ln.get('material_name')}* — {ln.get('quantity')} {ln.get('unit') or 'pcs'}{rate_str} → _{dest_lbl}_"
+            if bullet_lines and char_len + len(row_txt) > 3200:
+                bullet_lines.append(f"• _... +{len(lines) - idx} more line(s)_")
+                break
+            bullet_lines.append(row_txt)
+            char_len += len(row_txt) + 1
 
         v_badge = (
             " _(🆕 New Vendor)_"
@@ -547,10 +584,26 @@ async def run_inventory_goal_step(
     ref_no = make_zoho_reference_number(goal_id, step_index)
     src = "telegram" if source_channel == "telegram" else "web"
     if op == "inventory_load":
+        parsed_lines = _parse_lines(slots)
+        is_opening = str(slots.get("settlement_mode") or "").lower() == "opening_balance"
+        if is_opening:
+            selected_lines = [
+                {k: v for k, v in ln.items() if k != "excluded"}
+                for ln in parsed_lines
+                if not ln.get("excluded")
+            ]
+            if not selected_lines:
+                return {
+                    "ok": False,
+                    "error_kind": "validation_400",
+                    "error": {"message": "Select at least one line to save."},
+                }
+        else:
+            selected_lines = parsed_lines
         return await step_executors.execute_inventory_load(
             sb,
             settlement_mode=str(slots.get("settlement_mode") or "manual"),
-            lines=_parse_lines(slots),
+            lines=selected_lines,
             payment_account_id=slots.get("payment_account_id"),
             vendor_id=slots.get("vendor_id"),
             vendor_name=slots.get("party_name"),
@@ -604,13 +657,31 @@ async def undo_inventory_goal_steps(
             continue
         movs = res.get("movements") or ([res["movement"]] if res.get("movement") else [])
         if movs:
-            u_res = await step_executors.undo_inventory_movement(
-                sb, str(movs[0]["id"]), actor_person_id=actor_person_id
-            )
-            if u_res.get("ok"):
-                reverted.append(u_res.get("receipt") or "Reverted inventory movement")
-            else:
-                errors.append(str(u_res.get("error") or "Inventory undo failed"))
+            mov_ids = [str(m["id"]) for m in movs if isinstance(m, dict) and m.get("id")]
+            target_id = mov_ids[0] if mov_ids else None
+            if len(mov_ids) > 1:
+                live = (
+                    sb.table("inventory_movements")
+                    .select("id,is_undone")
+                    .in_("id", mov_ids)
+                    .execute()
+                    .data
+                    or []
+                )
+                active_ids = [str(r["id"]) for r in live if not r.get("is_undone")]
+                if live and not active_ids:
+                    reverted.append("Already undone.")
+                    continue
+                if active_ids:
+                    target_id = active_ids[0]
+            if target_id:
+                u_res = await step_executors.undo_inventory_movement(
+                    sb, target_id, actor_person_id=actor_person_id, scope="batch"
+                )
+                if u_res.get("ok"):
+                    reverted.append(u_res.get("receipt") or "Reverted inventory movement")
+                else:
+                    errors.append(str(u_res.get("error") or "Inventory undo failed"))
     return reverted, errors
 
 

@@ -85,6 +85,10 @@ export default function StockLedgerTab({
             <tbody className="divide-y divide-stone-100">
               {filteredMovements.map((mv) => {
                 const isRp = mv.zoho_sync_status === "rate_pending" && !mv.is_undone;
+                const isWholeBillUndo =
+                  mv.undo_scope !== "line" &&
+                  mv.zoho_sync_status !== "opening_pending" &&
+                  Number(mv.batch_active_count || 1) > 1;
                 return (
                   <tr
                     key={mv.id}
@@ -109,6 +113,12 @@ export default function StockLedgerTab({
                     >
                       {Number(mv.qty_delta) >= 0 ? "+" : ""}
                       {fmtQty(mv.qty_delta)} {mv.unit}
+                      {mv.original_invoice_qty != null &&
+                        Number(mv.original_invoice_qty) !== Math.abs(Number(mv.qty_delta)) && (
+                          <span className="ml-1 text-[10px] font-normal text-stone-500">
+                            (bill: {fmtQty(mv.original_invoice_qty)})
+                          </span>
+                        )}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
                       {mv.total_inr != null ? (
@@ -199,6 +209,13 @@ export default function StockLedgerTab({
                             type="button"
                             disabled={busyKey === `undo-${mv.id}`}
                             onClick={() => handleUndoMovement(mv)}
+                            title={
+                              mv.zoho_sync_status === "opening_pending"
+                                ? "Undo only this line"
+                                : isWholeBillUndo
+                                ? `Reverts all ${mv.batch_active_count} lines in this bill`
+                                : "Undo this movement"
+                            }
                             className="min-h-[40px] px-2.5 rounded-lg border border-stone-300 bg-white text-stone-700 font-semibold flex items-center gap-1 disabled:opacity-60"
                           >
                             {busyKey === `undo-${mv.id}` ? (
@@ -206,7 +223,13 @@ export default function StockLedgerTab({
                             ) : (
                               <Undo2 className="w-3.5 h-3.5" />
                             )}
-                            <span>{busyKey === `undo-${mv.id}` ? "Undoing..." : "Undo"}</span>
+                            <span>
+                              {busyKey === `undo-${mv.id}`
+                                ? "Undoing..."
+                                : isWholeBillUndo
+                                ? `Undo Bill (${mv.batch_active_count})`
+                                : "Undo"}
+                            </span>
                           </button>
                         )}
                       </div>

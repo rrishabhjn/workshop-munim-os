@@ -250,6 +250,17 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
     }
 
     raw_movs = wave1["raw_movs"]
+    batch_active_counts: dict[str, int] = {}
+    seen_mov_ids: set[str] = set()
+    for mv in [*raw_movs, *wave1["opening_rows"]]:
+        mid = str(mv.get("id") or "")
+        if not mid or mid in seen_mov_ids:
+            continue
+        seen_mov_ids.add(mid)
+        if not mv.get("is_undone") and mv.get("batch_id"):
+            bid = str(mv["batch_id"])
+            batch_active_counts[bid] = batch_active_counts.get(bid, 0) + 1
+
     movements: list[dict[str, Any]] = []
     rate_pending_count = 0
     for mv in raw_movs:
@@ -278,6 +289,9 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
             "account_name": acc.get("display_name") if acc else None,
             "opening_supplier_name": meta.get("opening_supplier_name"),
             "opening_invoice_date": meta.get("opening_invoice_date"),
+            "original_invoice_qty": meta.get("original_invoice_qty"),
+            "batch_active_count": batch_active_counts.get(str(mv.get("batch_id") or ""), 1),
+            "undo_scope": "line" if mv.get("zoho_sync_status") == "opening_pending" else "batch",
             "attachment_paths": media_links.resolve_attachments_for_movement(
                 wave1["goal_attachments"], mv
             ),

@@ -213,7 +213,9 @@ export default function AttributeAndCountModals({
                   {busyKey === "submit-count"
                     ? "Saving..."
                     : countModal.adjust_mode === "opening_balance"
-                    ? "Save Opening Qty"
+                    ? countModal.actual_qty !== "" && Number(countModal.actual_qty) === 0
+                      ? "Remove from Opening"
+                      : "Save Opening Qty"
                     : "Update & Post to Zoho"}
                 </span>
               </button>
@@ -285,6 +287,13 @@ export default function AttributeAndCountModals({
                   </div>
                 );
               })()}
+              {countModal.adjust_mode === "opening_balance" && (
+                <p className="text-[11px] text-tfc-terracotta font-medium px-1">
+                  {countModal.actual_qty !== "" && Number(countModal.actual_qty) === 0
+                    ? "Removes this item's pending opening entry cleanly (no negative ledger row)."
+                    : "Edits the pending opening entry directly (no negative ledger row)."}
+                </p>
+              )}
               <input
                 value={countModal.notes}
                 onChange={(e) =>

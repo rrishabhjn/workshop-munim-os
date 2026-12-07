@@ -95,6 +95,8 @@ def is_goal_undoable_today_ist(
         bool((s.get("result") or {}).get("entity_undo")) for s in (goal_row.get("steps") or [])
     )
     if is_financial_goal_row(goal_row) or is_inv or is_labor:
+        if is_inv and str(slots.get("settlement_mode") or "").lower() == "opening_balance":
+            return True
         now_dt = (now_utc or datetime.now(timezone.utc)).astimezone(_IST)
         res_dt = _parse_utc(goal_row.get("resolved_at")) or _parse_utc(goal_row.get("updated_at"))
         if res_dt is None:
@@ -421,7 +423,9 @@ async def run_async_financial_or_stage_undo(
         if errors:
             return {"ok": False, "error": "; ".join(errors)}
         sb.table("agent_goals").update({"status": "undone"}).eq("id", goal_id).execute()
-        await zoho.best_effort_sync_after_mutation(sb)
+        slots = g.get("collected_slots") or {}
+        if str(slots.get("settlement_mode") or "").lower() != "opening_balance":
+            await zoho.best_effort_sync_after_mutation(sb)
         return {"ok": True, "reverted": inv_reverted}
     if any(s.get("operation") in labor_ai.LABOR_OPS for s in (g.get("steps") or [])):
         if not is_goal_undoable_today_ist(g):

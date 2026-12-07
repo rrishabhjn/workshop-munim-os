@@ -24,7 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 
 from app.config import Settings, get_settings
 from app.db import get_supabase_admin
-from app.services import agent_core, attendance_ocr, decisions_triage, goal_intelligence, inventory_ai, telegram_api
+from app.services import agent_core, attendance_ocr, decisions_triage, goal_intelligence, inventory_ai, opening_picker, telegram_api
 from app.services.goal_primitives import (
     format_voice_receipt_header,
     merge_buffered_telegram_burst,
@@ -220,6 +220,9 @@ def _build_goal_keyboard(goal_out: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
     if st in ("awaiting_confirmation", "transient_retry_pending"):
+        opening_kb = opening_picker.build_opening_confirm_keyboard(goal_out)
+        if opening_kb is not None:
+            return opening_kb
         rows = _build_choice_rows(gid, choices) if choices else []
         rows.append([
             {"text": "✅ Confirm", "callback_data": f"ag_confirm:{gid}"},
@@ -257,7 +260,19 @@ async def _handle_agent_callback(
     cmd = parts[0]
     goal_id = parts[1] if len(parts) > 1 else ""
 
+    if cmd in opening_picker.OPENING_PICKER_CALLBACKS:
+        return await opening_picker.handle_opening_picker_callback(
+            sb, cmd=cmd, parts=parts, chat_id=chat_id, message_id=message_id, cq_id=cq_id, already_answered=already_answered
+        )
+
     if cmd == "ag_confirm":
+        sel_err = opening_picker.validate_opening_selection_before_confirm(sb, goal_id)
+        if sel_err:
+            if not already_answered:
+                await telegram_api.answer_callback_query(cq_id, sel_err[:180])
+            else:
+                await telegram_api.send_message(chat_id=chat_id, text=f"⚠️ {sel_err}", reply_to_message_id=message_id)
+            return {"ok": False, "error": sel_err}
         if not already_answered:
             await telegram_api.answer_callback_query(cq_id, "Saving...")
         out = await agent_core.confirm_and_execute_goal(
@@ -553,6 +568,16 @@ async def _process_claimed_telegram_burst(
                 {"status": "ignored", "processed_at": datetime.now(timezone.utc).isoformat()}
             ).in_("id", row_ids).execute()
             return
+
+        if scope == "inventory_opening" and not has_media and not has_voice and combined_text:
+            if await opening_picker.try_handle_opening_reply_shortcut(
+                sb, chat_id=chat_id, text=combined_text, reply_to_message_id=merged["reply_to_message_id"],
+                latest_message_id=merged["latest_message_id"], open_goals=relevant_open_goals,
+            ):
+                sb.table("telegram_inbox_buffer").update(
+                    {"status": "processed", "processed_at": datetime.now(timezone.utc).isoformat()}
+                ).in_("id", row_ids).execute()
+                return
 
         voice_clips: list[tuple[bytes, str]] = []
         for vfid in merged["voice_file_ids"]:

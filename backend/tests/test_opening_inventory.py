@@ -298,24 +298,21 @@ async def test_opening_count_adjust_and_multiday_safe_undo():
             reference_number="OPEN-ADJ-1",
         )
         assert adj["ok"] is True
+        assert adj["edited_in_place"] is True
         assert adj["new_on_hand_qty"] == 15.0
-        assert adj["movement"]["zoho_sync_status"] == "opening_pending"
-        assert adj["movement"]["settlement_mode"] == "opening_balance"
+        assert [m for m in sb.store["inventory_movements"] if m["movement_type"] == "count_adjust" and not m["is_undone"]] == []
+        b1_row = next(m for m in sb.store["inventory_movements"] if m["id"] == b1["movements"][0]["id"])
+        assert b1_row["qty_delta"] == 5.0
+        assert b1_row["total_inr"] == 5000.0
+        assert b1_row["metadata"]["original_invoice_qty"] == 10.0
+        assert sb.store["inventory_items"][0]["avg_unit_cost_inr"] == 1133.33
 
         summary = step_executors.compute_opening_pending_summary(sb)
-        assert summary["gross_loaded_inr"] == 22000.0
-        assert summary["adjustments_inr"] == -5500.0
-        assert summary["net_opening_value_inr"] == 16500.0
+        assert summary["gross_loaded_inr"] == 17000.0
+        assert summary["adjustments_inr"] == 0.0
+        assert summary["net_opening_value_inr"] == 17000.0
 
-        # Backdate count adjustment 5 days ago -> multi-day undo succeeds cleanly while opening_pending
-        adj_id = adj["movement"]["id"]
-        sb.table("inventory_movements").update({"created_at": "2025-11-25T00:00:00+00:00"}).eq("id", adj_id).execute()
-        undo_adj = await step_executors.undo_inventory_movement(sb, adj_id, actor_person_id="p-shr")
-        assert undo_adj["ok"] is True
-        assert sb.store["inventory_items"][0]["on_hand_qty"] == 20.0
-        assert sb.store["inventory_items"][0]["avg_unit_cost_inr"] == 1100.0
-
-        # Undo OLDER Bill 1 (created_at 30+ days before Bill 2) -> Bill 2's 10 @ 1200 stays intact!
+        # Multi-day undo of OLDER Bill 1 (created_at 30+ days before Bill 2) -> Bill 2's 10 @ 1200 stays intact!
         undo_b1 = await step_executors.undo_inventory_movement(sb, b1["movements"][0]["id"], actor_person_id="p-shr")
         assert undo_b1["ok"] is True
         sku_after = sb.store["inventory_items"][0]
@@ -386,7 +383,7 @@ async def test_consolidated_zoho_push_rbac_delta_zero_negative_and_locked_undo()
                 ov_data = ov.json()
                 assert ov_data["me"]["can_login_munim"] is False
                 assert ov_data["opening_balance"]["net_opening_value_inr"] == 12000.0
-                assert ov_data["opening_balance"]["movement_count"] == 2
+                assert ov_data["opening_balance"]["movement_count"] == 1
 
                 forbidden = await client.post("/api/inventory/opening/post-zoho", json={"journal_date": "2025-11-30"})
                 assert forbidden.status_code == 403
@@ -420,7 +417,7 @@ async def test_consolidated_zoho_push_rbac_delta_zero_negative_and_locked_undo()
                 assert j1["line_items"][0]["amount"] == 12000.0 and j1["line_items"][1]["amount"] == 12000.0
 
                 refs = [m["zoho_reference_number"] for m in sb.store["inventory_movements"]]
-                assert len(set(refs)) == 2 and all(r.startswith("INV-OPEN-") for r in refs)
+                assert len(set(refs)) == 1 and all(r.startswith("INV-OPEN-") for r in refs)
                 assert all(m["zoho_sync_status"] == "synced" for m in sb.store["inventory_movements"])
 
                 # Undoing a posted opening movement is blocked
@@ -443,7 +440,7 @@ async def test_consolidated_zoho_push_rbac_delta_zero_negative_and_locked_undo()
                 assert len(posted_journals) == 2
                 assert posted_journals[1]["line_items"][0]["amount"] == 4500.0
 
-        # Net ₹0.00 pending balance -> clears cleanly with zero Zoho calls
+        # Count -> 0 cleans up pending opening line & hides unused SKU; ₹0.00-rate opening clears cleanly with zero Zoho calls
         sb_zero = _seed_opening_sb()
         z_load = await step_executors.execute_inventory_load(
             sb_zero,
@@ -454,14 +451,25 @@ async def test_consolidated_zoho_push_rbac_delta_zero_negative_and_locked_undo()
         z_adj = await step_executors.execute_inventory_count_adjust(
             sb_zero, inventory_item_id=z_load["movements"][0]["inventory_item_id"], actual_qty=0, adjust_mode="opening_balance", reference_number="Z-02"
         )
-        assert z_adj["ok"] is True
+        assert z_adj["ok"] is True and z_adj["sku_deactivated"] is True
+        assert sb_zero.store["inventory_items"][0]["is_active"] is False
+        assert sb_zero.store["inventory_movements"][0]["is_undone"] is True
+
+        z_zero_rate = await step_executors.execute_inventory_load(
+            sb_zero,
+            settlement_mode="opening_balance",
+            reference_number="Z-03",
+            lines=[{"destination": "stock", "material_name": "Free Sample Ply", "quantity": 2, "unit": "sheets", "unit_rate_inr": 0}],
+        )
+        assert z_zero_rate["ok"] is True
         with (
             patch("app.services.zoho.get_settings", return_value=fake_settings),
             patch("app.services.zoho._zoho_request", side_effect=AssertionError("Zero net must not call Zoho")),
         ):
             zero_push = await step_executors.post_opening_balance_to_zoho(sb_zero, journal_date="2025-12-01")
         assert zero_push["ok"] is True and zero_push["zoho_sync_status"] == "not_applicable"
-        assert all(m["zoho_sync_status"] == "not_applicable" for m in sb_zero.store["inventory_movements"])
+        zero_row = next(m for m in sb_zero.store["inventory_movements"] if m["id"] == z_zero_rate["movements"][0]["id"])
+        assert zero_row["zoho_sync_status"] == "not_applicable"
 
         # Negative net pending balance -> Dr. Opening Balance Offset / Cr. Workshop Inventory (never COGS)
         sb_neg = _seed_opening_sb()
