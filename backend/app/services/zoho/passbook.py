@@ -42,8 +42,8 @@ async def _fetch_zoho_endpoint_paginated(
     date_from: str = "",
     date_to: str = "",
     max_pages: int = 10,
-) -> tuple[list[dict[str, Any]], bool]:
-    """Fetch Zoho list endpoint pages within optional date bounds up to `max_pages`."""
+) -> tuple[list[dict[str, Any]], bool, bool]:
+    """Fetch Zoho list endpoint pages; returns (rows, hit_cap, ok)."""
     pkg = _pkg()
     rows: list[dict[str, Any]] = []
     capped_pages = max(1, int(max_pages or 1))
@@ -57,13 +57,13 @@ async def _fetch_zoho_endpoint_paginated(
         params = base_params if page == 1 else {**base_params, "page": page}
         resp = await pkg._zoho_request(client, "GET", ep_path, params=params)
         if not getattr(resp, "is_success", False):
-            return rows, False
+            return rows, False, False
         data = resp.json()
         rows.extend(data.get(resp_key) or [])
         has_more = bool((data.get("page_context") or {}).get("has_more_page"))
         if not has_more:
-            return rows, False
-    return rows, True
+            return rows, False, True
+    return rows, True, True
 
 
 def _load_local_passbook_context_sync(
@@ -346,6 +346,7 @@ async def query_ledger_passbook(
 
     raw_rows: list[dict[str, Any]] = []
     any_hit_cap = False
+    any_partial_error = False
 
     if settings.zoho_enabled:
         ep_specs = {
@@ -374,7 +375,7 @@ async def query_ledger_passbook(
 
         try:
             if missing_eps:
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                async with pkg._zoho_http_client(timeout=15.0) as client:
                     resps = await asyncio.gather(
                         *(
                             _fetch_zoho_endpoint_paginated(
@@ -393,16 +394,20 @@ async def query_ledger_passbook(
                 cache_exp = time.monotonic() + 120.0
                 for ep, res in zip(missing_eps, resps):
                     if not isinstance(res, Exception):
-                        rows_ep, hit_cap = res
+                        rows_ep, hit_cap, ep_ok = res
                         ep_data[ep] = rows_ep
                         if hit_cap:
                             any_hit_cap = True
-                        pkg._LEDGER_ENDPOINT_CACHE[(org_id, ep, df, dt_to, clamped_max_pages, req_id)] = (
-                            cache_exp,
-                            rows_ep,
-                            hit_cap,
-                        )
+                        if ep_ok:
+                            pkg._LEDGER_ENDPOINT_CACHE[(org_id, ep, df, dt_to, clamped_max_pages, req_id)] = (
+                                cache_exp,
+                                rows_ep,
+                                hit_cap,
+                            )
+                        else:
+                            any_partial_error = True
                     else:
+                        any_partial_error = True
                         ep_data[ep] = []
 
             seen_ids: set[str] = set()
@@ -662,6 +667,7 @@ async def query_ledger_passbook(
                 "total_in_inr": 0.0,
                 "total_out_inr": 0.0,
                 "pending_matches": [],
+                "partial_zoho_error": True,
                 "zoho_enabled": settings.zoho_enabled,
             }
     elif sb is not None:
@@ -767,6 +773,7 @@ async def query_ledger_passbook(
         "total_in_inr": total_in_inr,
         "total_out_inr": total_out_inr,
         "pending_matches": pending_matches,
+        "partial_zoho_error": any_partial_error,
         "zoho_enabled": settings.zoho_enabled,
     }
 

@@ -163,7 +163,7 @@ async def post_site_labor_journal_to_zoho(
     ) or "[Labor Offset]"
 
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with pkg._zoho_http_client(timeout=12.0) as client:
             existing_id = await pkg._find_existing_by_reference(
                 client, "/journals", "journals", "journal_id", reference_number
             )

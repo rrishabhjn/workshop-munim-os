@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.auth import CurrentUser, get_current_user
@@ -48,6 +50,7 @@ class InventoryLoadRequest(BaseModel):
     txn_date: str | None = None
     notes: str | None = None
     allow_duplicate_invoice: bool = False
+    idempotency_key: str | None = None
 
 
 class InventoryAttributeRequest(BaseModel):
@@ -57,6 +60,7 @@ class InventoryAttributeRequest(BaseModel):
     item_id: str | None = None
     item_material_id: str | None = None
     notes: str | None = None
+    idempotency_key: str | None = None
 
 
 class InventoryCountAdjustRequest(BaseModel):
@@ -64,6 +68,13 @@ class InventoryCountAdjustRequest(BaseModel):
     actual_qty: float = Field(ge=0)
     notes: str | None = None
     adjust_mode: str = "live_cogs"
+    idempotency_key: str | None = None
+
+
+def _normalize_web_reference(body_key: str | None, header_key: str | None) -> str | None:
+    raw = (body_key or header_key or "").strip()
+    clean = re.sub(r"[^A-Za-z0-9_-]", "", raw)
+    return f"WEB-{clean[:36]}" if clean else None
 
 
 class InventoryPostOpeningRequest(BaseModel):
@@ -159,12 +170,13 @@ def patch_inventory_sku(
 @router.post("/inventory/load")
 async def load_inventory_batch(
     body: InventoryLoadRequest,
+    x_idempotency_key: str | None = Header(default=None),
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Load incoming material lines into Workshop Stock and/or direct Customer Orders."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _, _ = _require_prod_access(sb, user)
+    actor_id, _, _ = await asyncio.to_thread(_require_prod_access, sb, user)
     res = await pkg.step_executors.execute_inventory_load(
         sb,
         settlement_mode=body.settlement_mode,
@@ -175,6 +187,7 @@ async def load_inventory_batch(
         invoice_no=body.invoice_no,
         txn_date=body.txn_date,
         notes=body.notes,
+        reference_number=_normalize_web_reference(body.idempotency_key, x_idempotency_key),
         actor_person_id=actor_id,
         source_channel="web",
         allow_duplicate_invoice=body.allow_duplicate_invoice,
@@ -185,12 +198,13 @@ async def load_inventory_batch(
 @router.post("/inventory/attribute")
 async def attribute_stock_to_order(
     body: InventoryAttributeRequest,
+    x_idempotency_key: str | None = Header(default=None),
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Pull reusable stock from godown onto a Customer Order (furniture item optional)."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _, _ = _require_prod_access(sb, user)
+    actor_id, _, _ = await asyncio.to_thread(_require_prod_access, sb, user)
     res = await pkg.step_executors.execute_customer_stock_attribution(
         sb,
         inventory_item_id=body.inventory_item_id,
@@ -199,6 +213,7 @@ async def attribute_stock_to_order(
         item_id=body.item_id,
         item_material_id=body.item_material_id,
         notes=body.notes,
+        reference_number=_normalize_web_reference(body.idempotency_key, x_idempotency_key),
         actor_person_id=actor_id,
         source_channel="web",
     )
@@ -208,17 +223,19 @@ async def attribute_stock_to_order(
 @router.post("/inventory/count-adjust")
 async def adjust_inventory_count(
     body: InventoryCountAdjustRequest,
+    x_idempotency_key: str | None = Header(default=None),
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Adjust SKU physical stock count and write off variance to General Shop COGS."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _, _ = _require_prod_access(sb, user)
+    actor_id, _, _ = await asyncio.to_thread(_require_prod_access, sb, user)
     res = await pkg.step_executors.execute_inventory_count_adjust(
         sb,
         inventory_item_id=body.inventory_item_id,
         actual_qty=body.actual_qty,
         notes=body.notes,
+        reference_number=_normalize_web_reference(body.idempotency_key, x_idempotency_key),
         actor_person_id=actor_id,
         source_channel="web",
         adjust_mode=body.adjust_mode,
@@ -234,7 +251,7 @@ async def post_opening_inventory_to_zoho(
     """Post all pending Opening Inventory entries as one consolidated Zoho Journal (Munim-only)."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
-    actor_id, _ = _require_munim_access(sb, user)
+    actor_id, _ = await asyncio.to_thread(_require_munim_access, sb, user)
     res = await pkg.step_executors.post_opening_balance_to_zoho(
         sb,
         journal_date=body.journal_date,

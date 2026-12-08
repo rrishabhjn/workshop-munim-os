@@ -456,7 +456,7 @@ def claim_goal_for_execution(
         "parked_for_clerk",
     ),
 ) -> dict[str, Any] | None:
-    """Atomically transition goal -> 'executing' (with >90s stale-executing recovery)."""
+    """Atomically transition goal -> 'executing' (with >300s stale-executing recovery)."""
     now_utc = datetime.now(timezone.utc)
     res = (
         sb.table("agent_goals")
@@ -472,7 +472,7 @@ def claim_goal_for_execution(
     if cur and cur[0].get("status") == "executing":
         raw_ts = cur[0].get("updated_at")
         ts = _parse_goal_utc(raw_ts)
-        if ts and (now_utc - ts).total_seconds() > 90:
+        if ts and (now_utc - ts).total_seconds() > 300:
             q = (
                 sb.table("agent_goals")
                 .update({"status": "executing", "updated_at": now_utc.isoformat()})

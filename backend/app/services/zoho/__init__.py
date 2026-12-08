@@ -24,6 +24,7 @@ from app.services.zoho.client import (
     _get_chart_of_accounts,
     _list_all_zoho_docs,
     _token_cache,
+    _zoho_http_client,
     _zoho_request,
     invalidate_zoho_ledger_cache,
 )
@@ -109,6 +110,7 @@ __all__ = [
     "_resolve_zoho_paid_account_id",
     "_token_cache",
     "_upsert_entity_alias",
+    "_zoho_http_client",
     "_zoho_request",
     "best_effort_sync_after_mutation",
     "build_fifo_vendor_bill_allocations",

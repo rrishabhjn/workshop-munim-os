@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings, validate_production_security
+from app.services import http_clients
 from app.logging_config import (
     bind_request_context,
     configure_logging,
@@ -28,7 +29,10 @@ logger = logging.getLogger("workshop_munim.http")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     validate_production_security(get_settings())
-    yield
+    try:
+        yield
+    finally:
+        await http_clients.close_loop_async_clients()
 
 
 app = FastAPI(

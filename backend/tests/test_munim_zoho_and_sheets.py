@@ -273,8 +273,8 @@ async def test_pass1_telegram_stale_claim_recovery_and_multi_voice_burst():
                     "user_id": 1001,
                     "domain_channel": "production",
                     "status": "claimed",
-                    "claimed_at": (now_utc - timedelta(seconds=180)).isoformat(),
-                    "created_at": (now_utc - timedelta(seconds=200)).isoformat(),
+                    "claimed_at": (now_utc - timedelta(seconds=360)).isoformat(),
+                    "created_at": (now_utc - timedelta(seconds=380)).isoformat(),
                     "raw_payload": {
                         "message": {
                             "message_id": 11,

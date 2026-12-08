@@ -19,6 +19,7 @@ from typing import Any, Literal
 from google import genai
 
 from app.config import get_settings
+from app.services import http_clients
 from app.services.goal_primitives import ThinkingLevel, select_hydrogen_thinking_level
 
 logger = logging.getLogger(__name__)
@@ -44,9 +45,9 @@ def _get_decisions_client() -> genai.Client:
     settings = get_settings()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
-    return genai.Client(
-        api_key=settings.gemini_api_key,
-        http_options={"api_version": "v1beta"},
+    return http_clients.get_genai_client(
+        settings.gemini_api_key,
+        api_version="v1beta",
     )
 
 

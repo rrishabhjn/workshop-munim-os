@@ -13,7 +13,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
-from app.services import attendance_parser, storage
+from app.services import attendance_parser, db_pagination, http_clients, storage
 from app.services.goal_primitives import IST, merge_unique_str_list
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ def _get_genai_client() -> genai.Client:
     settings = get_settings()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
-    return genai.Client(api_key=settings.gemini_api_key)
+    return http_clients.get_genai_client(settings.gemini_api_key)
 
 
 def _load_sanitized_workers(sb: Any) -> list[dict[str, Any]]:
@@ -200,15 +200,14 @@ async def extract_register_pages_with_gemini(
 def _load_month_existing_rows(sb: Any, month: str) -> list[dict[str, Any]]:
     prefix = f"{month}-"
     start_date, next_month_start = attendance_parser.month_date_bounds(month)
-    rows = (
-        sb.table("worker_attendance")
-        .select("*")
-        .gte("work_date", start_date)
-        .lt("work_date", next_month_start)
-        .order("work_date")
-        .execute()
-        .data
-        or []
+    rows = db_pagination.fetch_all_rows(
+        lambda: (
+            sb.table("worker_attendance")
+            .select("*")
+            .gte("work_date", start_date)
+            .lt("work_date", next_month_start)
+            .order("work_date")
+        )
     )
     return [r for r in rows if str(r.get("work_date") or "").startswith(prefix)]
 

@@ -8,6 +8,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
+from app.services import http_clients
 
 
 class BillLineItem(BaseModel):
@@ -41,7 +42,7 @@ def _get_genai_client() -> genai.Client:
     settings = get_settings()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
-    return genai.Client(api_key=settings.gemini_api_key)
+    return http_clients.get_genai_client(settings.gemini_api_key)
 
 
 def _build_bill_grounding_context(sb: Any) -> str:

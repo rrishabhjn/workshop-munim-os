@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import logging
 import sys
 import time
@@ -11,7 +12,20 @@ import weakref
 
 import httpx
 
+from app.services import http_clients
+
 logger = logging.getLogger("workshop_munim.zoho")
+_REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+
+
+@asynccontextmanager
+async def _zoho_http_client(timeout: float = 15.0):
+    """Yield a shared keep-alive Zoho HTTP client (or temporary client if mocked in tests)."""
+    if httpx.AsyncClient is not _REAL_HTTPX_ASYNC_CLIENT:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            yield client
+        return
+    yield http_clients.get_async_http_client("zoho", default_timeout=max(20.0, float(timeout)))
 
 _token_cache: dict[str, Any] = {"access_token": None, "expires_at": 0.0}
 _TOKEN_CACHE = _token_cache
@@ -71,8 +85,8 @@ async def _get_access_token(force_refresh: bool = False) -> str:
             "client_secret": settings.zoho_client_secret,
             "grant_type": "refresh_token",
         }
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(url, data=form_data)
+        async with _zoho_http_client(timeout=10.0) as client:
+            resp = await client.post(url, data=form_data, timeout=10.0)
             if not resp.is_success:
                 err_msg = f"HTTP {resp.status_code}"
                 try:
@@ -122,6 +136,17 @@ async def _get_chart_of_accounts(client: httpx.AsyncClient) -> list[dict[str, An
     return list(accounts)
 
 
+def _compute_zoho_retry_delay(resp: httpx.Response, retry_idx: int) -> float:
+    """Compute bounded retry delay from Retry-After header or exponential backoff."""
+    raw = str(resp.headers.get("Retry-After") or "").strip()
+    if raw:
+        try:
+            return min(max(float(raw), 0.5), 10.0)
+        except ValueError:
+            pass
+    return (0.5, 1.5, 3.5)[min(retry_idx, 2)]
+
+
 async def _zoho_request(
     client: httpx.AsyncClient,
     method: str,
@@ -130,7 +155,7 @@ async def _zoho_request(
     params: dict[str, Any] | None = None,
     json_body: dict[str, Any] | None = None,
 ) -> httpx.Response:
-    """Execute a Zoho Books India request with automatic 401 token-refresh retry."""
+    """Execute a Zoho Books India request with 401 refresh and 429/GET-503 backoff retries."""
     pkg = _pkg()
     settings = pkg.get_settings()
     merged_params = {"organization_id": settings.zoho_org_id, **(params or {})}
@@ -139,14 +164,23 @@ async def _zoho_request(
     method_up = method.upper()
     t0 = time.monotonic()
 
-    for attempt in range(2):
-        token = await pkg._get_access_token(force_refresh=(attempt == 1))
+    refreshed_401 = False
+    rate_retries = 0
+    while True:
+        token = await pkg._get_access_token(force_refresh=refreshed_401)
         headers = {"Authorization": f"Zoho-oauthtoken {token}"}
         resp = await client.request(
             method, url, headers=headers, params=merged_params, json=json_body
         )
-        if resp.status_code != 401:
-            break
+        if resp.status_code == 401 and not refreshed_401:
+            refreshed_401 = True
+            continue
+        if (resp.status_code == 429 or (resp.status_code == 503 and method_up == "GET")) and rate_retries < 3:
+            delay = _compute_zoho_retry_delay(resp, rate_retries)
+            rate_retries += 1
+            await asyncio.sleep(delay)
+            continue
+        break
 
     logger.info(
         "zoho_api_call",

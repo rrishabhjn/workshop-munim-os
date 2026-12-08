@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ from app.services.zoho.passbook import (
 logger = logging.getLogger(__name__)
 _LAST_PULSE_SYNC_MONO: dict[tuple[str, int], float] = {}
 _LAST_PNL_SYNC_MONO: dict[tuple[str, int], float] = {}
-_SYNC_BATCH_CTX: ContextVar[dict[str, bool] | None] = ContextVar("_SYNC_BATCH_CTX", default=None)
+_SYNC_BATCH_CTX: ContextVar[dict[str, Any] | None] = ContextVar("_SYNC_BATCH_CTX", default=None)
 
 
 def _pkg() -> Any:
@@ -59,7 +60,7 @@ async def sync_project_financial_caches(
         return {"synced": 0, "stubbed": False}
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with pkg._zoho_http_client(timeout=20.0) as client:
             inv_ok, invoices = await pkg._list_all_zoho_docs(client, "/invoices", "invoices")
             bill_ok, bills = await pkg._list_all_zoho_docs(client, "/bills", "bills")
             exp_ok, expenses = await pkg._list_all_zoho_docs(client, "/expenses", "expenses")
@@ -130,6 +131,55 @@ async def sync_project_financial_caches(
     return {"synced": synced, "stubbed": False}
 
 
+def _apply_pulse_updates_sync(sb: Any, pkg: Any, zoho_accs: list[dict[str, Any]]) -> int:
+    """Match Zoho bank/cash accounts to local payment_accounts and update changed balances."""
+    synced = 0
+    updated_rows = 0
+    first_matched_id: str | None = None
+    local_accs = sb.table("payment_accounts").select("*").eq("is_active", True).execute().data or []
+    local_accs.sort(key=lambda a: int(a.get("sort_order") or 0))
+    zoho_by_id = {
+        str(z.get("account_id")): z
+        for z in zoho_accs
+        if z.get("account_id") and z.get("is_active") is not False
+    }
+    claimed_zoho_ids = {
+        str(la["zoho_account_id"])
+        for la in local_accs
+        if la.get("zoho_account_id") and str(la["zoho_account_id"]) in zoho_by_id
+    }
+    for la in local_accs:
+        match = zoho_by_id.get(str(la["zoho_account_id"])) if la.get("zoho_account_id") else None
+        if not match:
+            match = pkg._pick_matching_zoho_bank_account(la, zoho_accs, claimed_zoho_ids)
+        if not match:
+            continue
+        zid = str(match["account_id"])
+        claimed_zoho_ids.add(zid)
+        if first_matched_id is None:
+            first_matched_id = str(la["id"])
+        new_bal = round(float(match.get("balance") or 0), 2)
+        old_bal = round(float(la.get("cached_balance_inr") or 0), 2)
+        needs_write = (
+            zid != str(la.get("zoho_account_id") or "")
+            or abs(new_bal - old_bal) >= 0.005
+            or not la.get("balance_synced_at")
+        )
+        if needs_write:
+            sb.table("payment_accounts").update(
+                {
+                    "zoho_account_id": zid,
+                    "cached_balance_inr": new_bal,
+                    "balance_synced_at": "now()",
+                }
+            ).eq("id", la["id"]).execute()
+            updated_rows += 1
+        synced += 1
+    if synced > 0 and updated_rows == 0 and first_matched_id:
+        sb.table("payment_accounts").update({"balance_synced_at": "now()"}).eq("id", first_matched_id).execute()
+    return synced
+
+
 async def sync_owner_pulse_snapshot(sb: Any) -> dict[str, Any]:
     """Refresh Zoho Bank/Cash/Float balances into payment_accounts.cached_balance_inr."""
     pkg = _pkg()
@@ -137,57 +187,13 @@ async def sync_owner_pulse_snapshot(sb: Any) -> dict[str, Any]:
     if not settings.zoho_enabled:
         return {"ok": True, "stubbed": True, "accounts_synced": 0}
 
-    synced = 0
-    updated_rows = 0
-    first_matched_id: str | None = None
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with pkg._zoho_http_client(timeout=15.0) as client:
             resp = await pkg._zoho_request(client, "GET", "/bankaccounts")
             if not resp.is_success:
                 return {"ok": False, "error": f"Zoho /bankaccounts HTTP {resp.status_code}"}
             zoho_accs = resp.json().get("bankaccounts") or []
-            local_accs = sb.table("payment_accounts").select("*").eq("is_active", True).execute().data or []
-            local_accs.sort(key=lambda a: int(a.get("sort_order") or 0))
-            zoho_by_id = {
-                str(z.get("account_id")): z
-                for z in zoho_accs
-                if z.get("account_id") and z.get("is_active") is not False
-            }
-            claimed_zoho_ids = {
-                str(la["zoho_account_id"])
-                for la in local_accs
-                if la.get("zoho_account_id") and str(la["zoho_account_id"]) in zoho_by_id
-            }
-            for la in local_accs:
-                match = None
-                if la.get("zoho_account_id"):
-                    match = zoho_by_id.get(str(la["zoho_account_id"]))
-                if not match:
-                    match = pkg._pick_matching_zoho_bank_account(la, zoho_accs, claimed_zoho_ids)
-                if match:
-                    zid = str(match["account_id"])
-                    claimed_zoho_ids.add(zid)
-                    if first_matched_id is None:
-                        first_matched_id = str(la["id"])
-                    new_bal = round(float(match.get("balance") or 0), 2)
-                    old_bal = round(float(la.get("cached_balance_inr") or 0), 2)
-                    needs_write = (
-                        zid != str(la.get("zoho_account_id") or "")
-                        or abs(new_bal - old_bal) >= 0.005
-                        or not la.get("balance_synced_at")
-                    )
-                    if needs_write:
-                        sb.table("payment_accounts").update(
-                            {
-                                "zoho_account_id": zid,
-                                "cached_balance_inr": new_bal,
-                                "balance_synced_at": "now()",
-                            }
-                        ).eq("id", la["id"]).execute()
-                        updated_rows += 1
-                    synced += 1
-            if synced > 0 and updated_rows == 0 and first_matched_id:
-                sb.table("payment_accounts").update({"balance_synced_at": "now()"}).eq("id", first_matched_id).execute()
+            synced = await asyncio.to_thread(_apply_pulse_updates_sync, sb, pkg, zoho_accs)
     except httpx.HTTPError as exc:
         logger.warning("sync_owner_pulse_snapshot failed: %s", exc)
         return {"ok": False, "error": str(exc)}
@@ -207,15 +213,15 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
 
 
 @asynccontextmanager
-async def coalesce_zoho_sync(sb: Any):
+async def coalesce_zoho_sync(sb: Any, *, suppress_sync: bool = False):
     """Coalesce multiple Zoho writes in one turn into a single Owner Pulse balance sync."""
-    state = {"dirty": False}
+    state: dict[str, Any] = {"dirty": False, "suppress": bool(suppress_sync)}
     token = _SYNC_BATCH_CTX.set(state)
     try:
-        yield
+        yield state
     finally:
         _SYNC_BATCH_CTX.reset(token)
-        if state["dirty"]:
+        if state["dirty"] and not state["suppress"]:
             await best_effort_sync_after_mutation(sb)
 
 
@@ -246,13 +252,15 @@ async def ensure_fresh_owner_pulse(sb: Any, max_age_seconds: float = 300.0) -> N
     if last_mono is not None and (time.monotonic() - last_mono) < max_age_seconds:
         return
 
-    rows = (
-        sb.table("payment_accounts")
-        .select("balance_synced_at")
-        .eq("is_active", True)
-        .execute()
-        .data
-        or []
+    rows = await asyncio.to_thread(
+        lambda: (
+            sb.table("payment_accounts")
+            .select("balance_synced_at")
+            .eq("is_active", True)
+            .execute()
+            .data
+            or []
+        )
     )
     newest_dt = max(
         (dt for r in rows if (dt := _parse_iso_utc(r.get("balance_synced_at"))) is not None),

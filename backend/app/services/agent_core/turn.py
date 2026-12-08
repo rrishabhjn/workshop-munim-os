@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-from datetime import datetime, timezone
 import json
 import logging
 import re
@@ -12,8 +10,9 @@ import sys
 from typing import Any, Literal
 
 from app.services import (
-    action_tools, agent_tools, attachment_memory, decisions_triage, goal_intelligence, inventory_ai, labor_ai, media_links, step_executors, storage, turn_cache,
+    action_tools, agent_tools, attachment_memory, goal_intelligence, inventory_ai, labor_ai, media_links, step_executors, turn_cache,
 )
+from app.services.agent_core import media_prep
 from app.services.agent_core.financial_amendments import prepare_turn_financial_amendment_and_choices
 from app.services.agent_core.formatting import (
     _build_steps_for_slots, _default_missing_question, _format_confirmation_summary, _upsert_goal_row,
@@ -64,7 +63,8 @@ async def run_agent_turn(
     retired_bot_msg_ids: list[int] = []
     from_cached_attachments = False
     if not media_files and (text or audio_bytes or extra_audio_files):
-        restored_files, restored_paths, retired_ids = attachment_memory.resolve_recent_unclaimed_attachments(
+        restored_files, restored_paths, retired_ids = await asyncio.to_thread(
+            attachment_memory.resolve_recent_unclaimed_attachments,
             sb,
             text=text,
             owner_person_id=owner_person_id,
@@ -77,7 +77,8 @@ async def run_agent_turn(
             retired_bot_msg_ids = retired_ids
             from_cached_attachments = True
 
-    grounding_json, acc_code_to_id = _build_compact_grounding(
+    grounding_json, acc_code_to_id = await asyncio.to_thread(
+        _build_compact_grounding,
         sb,
         owner_person_id=owner_person_id,
         domain_scope=domain_scope,
@@ -90,7 +91,7 @@ async def run_agent_turn(
     open_goals_count = len(json.loads(grounding_json).get("open_goals_tray") or [])
     has_pdf = any(m == "application/pdf" for _, m in (media_files or []))
 
-    # 1. Surgical Media Triage via gemini-decision-1 ($0 output) when photos/PDFs arrive
+    # 1. Parallel Surgical Media Triage via gemini-decision-1 ($0 output) + deferred GCS upload prep
     thinking_level: ThinkingLevel = select_hydrogen_thinking_level(
         is_multi_item_dump=has_complex_turn_cues(
             text,
@@ -101,46 +102,22 @@ async def run_agent_turn(
     media_triage_notes: list[str] = []
     triage_kinds: list[str] = []
     uploaded_mimes: list[str] = [m for _, m in (media_files or [])]
+    upload_specs: list[tuple[str, str, bytes, str]] = []
 
     if media_files and not from_cached_attachments:
-        now_ts = int(datetime.now(timezone.utc).timestamp())
-        for idx, (m_bytes, m_mime) in enumerate(media_files):
-            triage = await asyncio.to_thread(
-                decisions_triage.triage_media_upload,
-                m_bytes,
-                m_mime,
-                caption=text or "",
-                domain_scope=domain_scope,
-            )
-            if triage.media_kind == "multi_txn_screenshot" and domain_scope != "inventory_opening":
-                return {
-                    "kind": "direct_reply",
-                    "heard_transcript": None,
-                    "reply_text": "⚠️ Is screenshot mein ek se zyada transactions dikh rahe hain — kripya ek baar mein ek receipt bhejein ya text/voice mein batayein.",
-                    "goals": [],
-                }
-            if triage.recommended_thinking == "high":
-                thinking_level = "high"
-            elif triage.recommended_thinking == "medium" and thinking_level == "low":
-                thinking_level = "medium"
-
-            triage_kinds.append(triage.media_kind)
-            ext = "pdf" if m_mime == "application/pdf" else "webp"
-            folder = "supplier_bills" if triage.media_kind == "supplier_bill" else "projects/inbox"
-            obj_path = media_links.build_inbox_gcs_path(folder, ext, idx, now_ts)
-            storage._remember_local_blob(obj_path, m_bytes)
-            uploaded_gcs_paths.append(obj_path)
-            try:
-                if ext == "webp":
-                    storage.upload_image_as_webp(obj_path, m_bytes)
-                else:
-                    storage.upload_bytes(obj_path, m_bytes, content_type=m_mime)
-            except Exception as exc:
-                logger.warning("GCS upload skipped in local/dev mode: %s", exc)
-
-            media_triage_notes.append(
-                f"Attachment #{idx + 1}: classified={triage.media_kind}, ocr_difficulty={triage.ocr_difficulty:.2f}"
-            )
+        prep = await media_prep.prepare_media_triage_and_uploads(
+            media_files,
+            text=text,
+            domain_scope=domain_scope,
+            thinking_level=thinking_level,
+        )
+        if prep.get("early_reply"):
+            return prep["early_reply"]
+        thinking_level = prep["thinking_level"]
+        triage_kinds = prep["triage_kinds"]
+        media_triage_notes = prep["media_triage_notes"]
+        uploaded_gcs_paths = prep["uploaded_gcs_paths"]
+        upload_specs = prep["upload_specs"]
 
         if attachment_memory.should_hold_captionless_upload(
             text=text,
@@ -148,6 +125,7 @@ async def run_agent_turn(
             media_kinds=triage_kinds,
             domain_scope=domain_scope,
         ):
+            await media_prep.upload_prepared_media_to_gcs(upload_specs)
             return attachment_memory.save_captionless_attachment_hold(
                 sb,
                 owner_person_id=owner_person_id,
@@ -159,48 +137,45 @@ async def run_agent_turn(
                 uploaded_mimes=uploaded_mimes,
             )
 
-    # 2. Build Interactions API Multimodal Input
-    all_audio_files: list[tuple[bytes, str]] = []
-    if audio_bytes:
-        all_audio_files.append((audio_bytes, audio_mime_type))
-    for ex_bytes, ex_mime in extra_audio_files or []:
-        if ex_bytes:
-            all_audio_files.append((ex_bytes, ex_mime or audio_mime_type))
-
-    input_blocks: list[dict[str, Any]] = []
-    for a_bytes, a_mime in all_audio_files:
-        input_blocks.append(
-            {
-                "type": "audio",
-                "data": base64.b64encode(a_bytes).decode("ascii"),
-                "mime_type": a_mime,
-            }
-        )
-    for m_bytes, m_mime in media_files or []:
-        block_type = "document" if m_mime == "application/pdf" else "image"
-        input_blocks.append(
-            {
-                "type": block_type,
-                "data": base64.b64encode(m_bytes).decode("ascii"),
-                "mime_type": m_mime,
-            }
-        )
-    prompt_parts = []
-    if media_triage_notes:
-        prompt_parts.append("\n".join(media_triage_notes))
-    if pinned_goal_id:
-        prompt_parts.append(f"[PINNED OPEN GOAL TO RESOLVE: goal_id={pinned_goal_id}]")
-    if text and text.strip():
-        prompt_parts.append(text.strip())
-    elif not prompt_parts:
-        prompt_parts.append(
-            "Opening Inventory upload (stock-only, no payment/vendor): extract all line items with landed unit rates."
-            if domain_scope == "inventory_opening"
-            else "Process the attached voice/media update accurately."
-        )
-    input_blocks.append({"type": "text", "text": "\n".join(prompt_parts)})
-
+    # 2. Build Interactions API Multimodal Input + Overlap GCS Upload Behind Gemini
+    all_audio_files, input_blocks = media_prep.build_multimodal_input_blocks(
+        text=text, audio_bytes=audio_bytes, audio_mime_type=audio_mime_type,
+        extra_audio_files=extra_audio_files, media_files=media_files,
+        media_triage_notes=media_triage_notes, pinned_goal_id=pinned_goal_id, domain_scope=domain_scope,
+    )
     client = pkg._get_interactions_client()
+    turn_tools = media_prep.build_turn_tools(agent_tools.INTERACTION_TOOLS_SCHEMA, has_audio=bool(all_audio_files))
+    gcs_upload_task: asyncio.Task[None] | None = (
+        asyncio.create_task(media_prep.upload_prepared_media_to_gcs(upload_specs))
+        if upload_specs
+        else None
+    )
+    try:
+        return await _execute_gemini_turn_body(
+            sb, pkg=pkg, settings=settings, client=client, sys_inst=sys_inst,
+            input_blocks=input_blocks, turn_tools=turn_tools, thinking_level=thinking_level,
+            acc_code_to_id=acc_code_to_id, owner_person_id=owner_person_id, actor_label=actor_label,
+            source_channel=source_channel, domain_scope=domain_scope, text=text,
+            all_audio_files=all_audio_files, media_files=media_files,
+            uploaded_gcs_paths=uploaded_gcs_paths, retired_bot_msg_ids=retired_bot_msg_ids,
+            ui_context=ui_context, telegram_chat_id=telegram_chat_id,
+            reply_to_bot_msg_id=reply_to_bot_msg_id, pinned_goal_id=pinned_goal_id,
+        )
+    finally:
+        if gcs_upload_task is not None:
+            await gcs_upload_task
+
+
+async def _execute_gemini_turn_body(
+    sb: Any, *, pkg: Any, settings: Any, client: Any, sys_inst: str,
+    input_blocks: list[dict[str, Any]], turn_tools: list[dict[str, Any]], thinking_level: ThinkingLevel,
+    acc_code_to_id: dict[str, str], owner_person_id: str | None, actor_label: str,
+    source_channel: Literal["telegram", "web_command_bar"],
+    domain_scope: Literal["production", "inventory", "inventory_opening", "munim", "shared"],
+    text: str | None, all_audio_files: list[tuple[bytes, str]], media_files: list[tuple[bytes, str]] | None,
+    uploaded_gcs_paths: list[str], retired_bot_msg_ids: list[int], ui_context: dict[str, Any] | None,
+    telegram_chat_id: int | None, reply_to_bot_msg_id: int | None, pinned_goal_id: str | None,
+) -> dict[str, Any]:
 
     # 3. Native Tool-Calling Loop with Stateful TurnDraftCart (Upgrade A + B + C; no JSON response_format!)
     cart = action_tools.TurnDraftCart()
@@ -247,7 +222,7 @@ async def run_agent_turn(
         model=settings.gemini_live_model,
         system_instruction=sys_inst,
         input=input_blocks,
-        tools=agent_tools.INTERACTION_TOOLS_SCHEMA,
+        tools=turn_tools,
         generation_config={"thinking_level": thinking_level},
     )
 
@@ -268,7 +243,7 @@ async def run_agent_turn(
             previous_interaction_id=interaction.id,
             system_instruction=sys_inst,
             input=fn_results,
-            tools=agent_tools.INTERACTION_TOOLS_SCHEMA,
+            tools=turn_tools,
             generation_config={"thinking_level": thinking_level},
         )
 
@@ -330,7 +305,7 @@ async def run_agent_turn(
                             ),
                         }
                     ],
-                    tools=agent_tools.INTERACTION_TOOLS_SCHEMA,
+                    tools=turn_tools,
                     generation_config={"thinking_level": thinking_level},
                 )
                 interaction = retry_int
@@ -381,7 +356,7 @@ async def run_agent_turn(
                             ),
                         }
                     ],
-                    tools=agent_tools.INTERACTION_TOOLS_SCHEMA,
+                    tools=turn_tools,
                     generation_config={"thinking_level": thinking_level},
                 )
                 n_calls = [s for s in (getattr(nudge_int, "steps", None) or []) if getattr(s, "type", None) == "function_call"]
@@ -482,7 +457,7 @@ async def run_agent_turn(
                         previous_interaction_id=getattr(interaction, "id", None),
                         system_instruction=sys_inst,
                         input=[{"type": "text", "text": repair_prompt}],
-                        tools=agent_tools.INTERACTION_TOOLS_SCHEMA,
+                        tools=turn_tools,
                         generation_config={"thinking_level": repair_thinking},
                     )
                     rep_fn_calls = [

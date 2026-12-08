@@ -187,7 +187,7 @@ async def search_zoho_contacts(name: str, contact_type: str) -> list[dict[str, A
     if cached and now < cached[0]:
         return list(cached[1])
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with pkg._zoho_http_client(timeout=10.0) as client:
             resp = await pkg._zoho_request(
                 client,
                 "GET",
@@ -241,7 +241,7 @@ async def create_zoho_contact(
         payload["notes"] = merged_notes.strip()[:500]
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with pkg._zoho_http_client(timeout=10.0) as client:
             resp = await pkg._zoho_request(client, "POST", "/contacts", json_body=payload)
             if not resp.is_success and resp.status_code == 400 and (
                 "already exists" in resp.text.lower() or "3062" in resp.text
@@ -294,7 +294,7 @@ async def sync_existing_zoho_contact(
         return False
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with pkg._zoho_http_client(timeout=10.0) as client:
             payload: dict[str, Any] = {}
             if name and name.strip():
                 payload["contact_name"] = name.strip()

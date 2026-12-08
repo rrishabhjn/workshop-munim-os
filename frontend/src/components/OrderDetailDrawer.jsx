@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
+import { generateIdempotencyKey } from "../lib/idempotency";
 import { toast } from "../lib/toast";
 import DrawerShell from "./ui/DrawerShell";
 import OrderItemsTab from "./production/OrderItemsTab";
@@ -47,6 +48,7 @@ export default function OrderDetailDrawer({
   const orderAttachRef = useRef(null);
   const itemPhotoRef = useRef(null);
   const photoUploadItemIdRef = useRef(null);
+  const pullIdemKeysRef = useRef({});
 
   useEffect(() => {
     setExpandedItemId(null);
@@ -56,6 +58,7 @@ export default function OrderDetailDrawer({
     setCopiedMsg(false);
     setNewItemQty("1");
     setNewItemUnitPrice("");
+    pullIdemKeysRef.current = {};
   }, [order?.id]);
 
   const peopleById = useMemo(
@@ -606,6 +609,11 @@ export default function OrderDetailDrawer({
   async function handlePullStockForMaterial(sku, { projectId, itemId, itemMaterialId, pullQty }) {
     setUploadErr("");
     setBusyKey(`pull-${itemMaterialId || sku.id}`);
+    const idemSlot = `${itemMaterialId || sku.id}:${pullQty}`;
+    if (!pullIdemKeysRef.current[idemSlot]) {
+      pullIdemKeysRef.current[idemSlot] = generateIdempotencyKey();
+    }
+    const idempotencyKey = pullIdemKeysRef.current[idemSlot];
     try {
       const res = await apiFetch("/api/inventory/attribute", {
         method: "POST",
@@ -615,8 +623,10 @@ export default function OrderDetailDrawer({
           item_id: itemId || null,
           item_material_id: itemMaterialId || null,
           quantity: pullQty,
+          idempotency_key: idempotencyKey,
         }),
       });
+      delete pullIdemKeysRef.current[idemSlot];
       if (res?.undo_event_ids?.length) {
         onShowUndoToast(res.receipt || `Pulled ${sku.name}`, res.undo_event_ids);
       } else {

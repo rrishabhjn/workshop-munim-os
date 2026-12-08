@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   Bell,
   LogOut,
@@ -13,15 +13,16 @@ import {
 } from "./lib/api";
 import { toast } from "./lib/toast";
 import AllOrdersBoard from "./components/AllOrdersBoard";
-import RosterDrawer from "./components/RosterDrawer";
-import MunimPortal from "./components/MunimPortal";
-import InventoryPortal from "./components/InventoryPortal";
-import AttendancePortal from "./components/AttendancePortal";
-import AgentCommandBar from "./components/AgentCommandBar";
 import ToastHost from "./components/ToastHost";
 import TopProgressBar from "./components/TopProgressBar";
 import BrandMark from "./components/BrandMark";
 import FurnitureLoader from "./components/FurnitureLoader";
+
+const RosterDrawer = lazy(() => import("./components/RosterDrawer"));
+const MunimPortal = lazy(() => import("./components/MunimPortal"));
+const InventoryPortal = lazy(() => import("./components/InventoryPortal"));
+const AttendancePortal = lazy(() => import("./components/AttendancePortal"));
+const AgentCommandBar = lazy(() => import("./components/AgentCommandBar"));
 
 function detectInitialDomain() {
   if (typeof window !== "undefined") {
@@ -40,6 +41,8 @@ export default function App() {
   const [prodData, setProdData] = useState(null);
   const [munimData, setMunimData] = useState(null);
   const [inventoryData, setInventoryData] = useState(null);
+  const [needsInfoList, setNeedsInfoList] = useState([]);
+  const [needsInfoLoaded, setNeedsInfoLoaded] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [showRoster, setShowRoster] = useState(false);
   const [showNeedsInfo, setShowNeedsInfo] = useState(false);
@@ -81,6 +84,8 @@ export default function App() {
         applyProdData(null);
         setInventoryData(null);
         setMunimData(null);
+        setNeedsInfoList([]);
+        setNeedsInfoLoaded(false);
         setDomain("attendance");
         if (
           typeof window !== "undefined" &&
@@ -100,6 +105,40 @@ export default function App() {
         applyProdData(null);
         setInventoryData(null);
         setMunimData(null);
+        setNeedsInfoList([]);
+        setNeedsInfoLoaded(false);
+        return;
+      }
+
+      let effectiveDomain = detectInitialDomain();
+      if (effectiveDomain === "munim" && !canMunim) {
+        effectiveDomain = "production";
+        if (typeof window !== "undefined" && window.location.pathname.startsWith("/munim")) {
+          window.history.replaceState({}, "", "/production");
+        }
+      } else if (effectiveDomain === "attendance" && !canAtt) {
+        effectiveDomain = "production";
+        if (typeof window !== "undefined" && window.location.pathname.startsWith("/attendance")) {
+          window.history.replaceState({}, "", "/production");
+        }
+      }
+      setDomain(effectiveDomain);
+
+      if (effectiveDomain === "attendance") {
+        return;
+      }
+      if (effectiveDomain === "inventory") {
+        const invOverview = await apiFetch("/api/inventory/overview");
+        setInventoryData(invOverview);
+        staleDomainsRef.current.inventory = false;
+        return;
+      }
+      if (effectiveDomain === "munim") {
+        const mOverview = await apiFetch("/api/munim/overview");
+        setMunimData(mOverview);
+        setNeedsInfoList(mOverview?.needs_info || []);
+        setNeedsInfoLoaded(true);
+        staleDomainsRef.current.munim = false;
         return;
       }
 
@@ -107,34 +146,9 @@ export default function App() {
       const pOverview = await apiFetch("/api/production/overview");
       if (seq === prodRefreshSeqRef.current) {
         applyProdData(pOverview);
-        staleDomainsRef.current = {
-          production: false,
-          inventory: false,
-          munim: false,
-        };
-      }
-      apiFetch("/api/inventory/overview")
-        .then(setInventoryData)
-        .catch(() => setInventoryData(null));
-
-      if (canMunim) {
-        apiFetch("/api/munim/overview")
-          .then(setMunimData)
-          .catch(() => setMunimData(null));
-      } else {
-        setMunimData(null);
-        setDomain((cur) => {
-          if (cur === "munim") return "production";
-          if (cur === "attendance" && !canAtt) return "production";
-          return cur;
-        });
-        if (window.location.pathname.startsWith("/munim")) {
-          window.history.replaceState({}, "", "/production");
-        }
-      }
-      if (!canAtt && window.location.pathname.startsWith("/attendance")) {
-        setDomain("production");
-        window.history.replaceState({}, "", "/production");
+        setNeedsInfoList(pOverview?.needs_info || []);
+        setNeedsInfoLoaded(true);
+        staleDomainsRef.current.production = false;
       }
     } catch (err) {
       loadedUserIdRef.current = null;
@@ -143,6 +157,8 @@ export default function App() {
       applyProdData(null);
       setInventoryData(null);
       setMunimData(null);
+      setNeedsInfoList([]);
+      setNeedsInfoLoaded(false);
       setError(err.message || "Authentication required");
     } finally {
       initialLoadInFlightRef.current = false;
@@ -169,6 +185,8 @@ export default function App() {
     } else if (targetDomain === "munim" && canMunim) {
       const mOverview = await apiFetch("/api/munim/overview");
       setMunimData(mOverview);
+      setNeedsInfoList(mOverview?.needs_info || []);
+      setNeedsInfoLoaded(true);
       staleDomainsRef.current.munim = false;
       if (markOthersStale) {
         staleDomainsRef.current.production = true;
@@ -185,6 +203,8 @@ export default function App() {
         staleDomainsRef.current.inventory = false;
         if (seq === prodRefreshSeqRef.current) {
           applyProdData(pOverview);
+          setNeedsInfoList(pOverview?.needs_info || []);
+          setNeedsInfoLoaded(true);
           staleDomainsRef.current.production = false;
         }
         if (markOthersStale) {
@@ -194,6 +214,8 @@ export default function App() {
         const pOverview = await apiFetch("/api/production/overview");
         if (seq === prodRefreshSeqRef.current) {
           applyProdData(pOverview);
+          setNeedsInfoList(pOverview?.needs_info || []);
+          setNeedsInfoLoaded(true);
           staleDomainsRef.current.production = false;
         }
         if (markOthersStale) {
@@ -267,6 +289,24 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const handleUnauth = (ev) => {
+      const msg = ev?.detail?.message;
+      loadedUserIdRef.current = null;
+      prodRefreshSeqRef.current += 1;
+      setMeProfile(null);
+      applyProdData(null);
+      setInventoryData(null);
+      setMunimData(null);
+      setNeedsInfoList([]);
+      setNeedsInfoLoaded(false);
+      setError(typeof msg === "string" && msg ? msg : "Session expired — please sign in again.");
+      sbClient?.auth?.signOut?.().catch(() => {});
+    };
+    window.addEventListener("tfc:unauthorized", handleUnauth);
+    return () => window.removeEventListener("tfc:unauthorized", handleUnauth);
+  }, [sbClient]);
+
   function switchDomain(nextDomain) {
     const canMunim = meProfile?.can_login_munim === true;
     const canProd = meProfile?.can_login_prod !== false || canMunim;
@@ -282,6 +322,7 @@ export default function App() {
     if (nextDomain !== "attendance") {
       const needsLoad =
         staleDomainsRef.current[nextDomain] ||
+        (nextDomain === "production" && !prodDataRef.current) ||
         (nextDomain === "inventory" && !inventoryData) ||
         (nextDomain === "munim" && canMunim && !munimData);
       if (needsLoad) {
@@ -488,18 +529,19 @@ export default function App() {
     );
   }
 
-  if (!prodData?.me) {
-    return (
-      <>
-        <TopProgressBar />
-        <ToastHost />
-        <FurnitureLoader variant="splash" label="Loading Workshop Workspace" />
-      </>
-    );
-  }
-
-  const needsInfoList = prodData.needs_info || [];
   const defaultDomain = canProd ? "production" : canMunim ? "munim" : "attendance";
+
+  function openNeedsInfoDrawer() {
+    setShowNeedsInfo(true);
+    if (!needsInfoLoaded) {
+      apiFetch("/api/agent/needs-info")
+        .then((rows) => {
+          if (Array.isArray(rows)) setNeedsInfoList(rows);
+          setNeedsInfoLoaded(true);
+        })
+        .catch(() => {});
+    }
+  }
 
   return (
     <div className="min-h-screen bg-tfc-linen text-stone-900">
@@ -577,7 +619,7 @@ export default function App() {
               )}
 
               <button
-                onClick={() => setShowNeedsInfo(true)}
+                onClick={openNeedsInfoDrawer}
                 className={`min-h-[40px] px-2.5 sm:px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition ${
                   needsInfoList.length > 0
                     ? "bg-amber-300 border-amber-200 text-tfc-espresso shadow-sm"
@@ -590,7 +632,7 @@ export default function App() {
                 </span>
               </button>
 
-              {prodData.me.auth_type === "supabase" && (
+              {meProfile.auth_type === "supabase" && (
                 <button
                   onClick={handleLogout}
                   title="Sign out"
@@ -607,73 +649,87 @@ export default function App() {
 
       {/* Main Content */}
       <main className="max-w-6xl mx-auto px-3 pt-4">
-        {domain === "attendance" && canAtt ? (
-          <AttendancePortal me={meProfile} />
-        ) : domain === "inventory" ? (
-          <InventoryPortal
-            inventoryData={inventoryData}
-            canMunim={canMunim}
-            onRefresh={() => refreshActiveDomain("inventory")}
-            onOpenOrder={(projectId) => {
+        <Suspense fallback={<FurnitureLoader variant="section" label="Loading module" />}>
+          {domain === "attendance" && canAtt ? (
+            <AttendancePortal me={meProfile} />
+          ) : domain === "inventory" ? (
+            <InventoryPortal
+              inventoryData={inventoryData}
+              canMunim={canMunim}
+              onRefresh={() => refreshActiveDomain("inventory")}
+              onOpenOrder={(projectId) => {
+                switchDomain("production");
+                setSelectedOrderId(projectId);
+              }}
+            />
+          ) : domain === "production" || !canMunim ? (
+            prodData?.me ? (
+              <AllOrdersBoard
+                lookups={prodData.lookups}
+                people={prodData.people}
+                orders={prodData.orders}
+                inventoryItems={inventoryData?.items || prodData.inventory_items || []}
+                selectedOrderId={selectedOrderId}
+                onSelectOrder={setSelectedOrderId}
+                onMutated={(opts) =>
+                  refreshActiveDomain("production", {
+                    refreshInventory: Boolean(opts?.refreshInventory),
+                  })
+                }
+                onOptimisticPatchOrder={patchOrderOptimistically}
+                onShowUndoToast={showUndoBanner}
+              />
+            ) : (
+              <FurnitureLoader variant="section" label="Loading Production Board" />
+            )
+          ) : (
+            <MunimPortal
+              munimData={munimData}
+              onRefresh={() => refreshActiveDomain("munim")}
+              onOpenNeedsInfo={openNeedsInfoDrawer}
+            />
+          )}
+        </Suspense>
+      </main>
+
+      {/* Roster Slide-Over */}
+      {showRoster && (
+        <Suspense fallback={null}>
+          <RosterDrawer
+            open={showRoster}
+            onClose={() => setShowRoster(false)}
+            people={prodData?.people || []}
+            onSaved={() => refreshActiveDomain("production")}
+          />
+        </Suspense>
+      )}
+
+      {/* Persistent Omnichannel AI Command Bar + Needs Info Drawer */}
+      {domain !== "attendance" && (
+        <Suspense fallback={null}>
+          <AgentCommandBar
+            domainScope={domain}
+            viewingProjectId={
+              domain === "production" ? selectedOrderId : null
+            }
+            paymentAccounts={
+              munimData?.payment_accounts || inventoryData?.payment_accounts || []
+            }
+            needsInfo={needsInfoList}
+            showNeedsInfo={showNeedsInfo}
+            onCloseNeedsInfo={() => setShowNeedsInfo(false)}
+            onNeedsInfoUpdated={(fresh) => {
+              setNeedsInfoList(fresh || []);
+              setNeedsInfoLoaded(true);
+              applyProdData((prev) => (prev ? { ...prev, needs_info: fresh } : prev));
+            }}
+            onAfterAgentMutation={() => refreshActiveDomain(domain)}
+            onViewOrder={(projectId) => {
               switchDomain("production");
               setSelectedOrderId(projectId);
             }}
           />
-        ) : domain === "production" || !canMunim ? (
-          <AllOrdersBoard
-            lookups={prodData.lookups}
-            people={prodData.people}
-            orders={prodData.orders}
-            inventoryItems={inventoryData?.items || []}
-            selectedOrderId={selectedOrderId}
-            onSelectOrder={setSelectedOrderId}
-            onMutated={(opts) =>
-              refreshActiveDomain("production", {
-                refreshInventory: Boolean(opts?.refreshInventory),
-              })
-            }
-            onOptimisticPatchOrder={patchOrderOptimistically}
-            onShowUndoToast={showUndoBanner}
-          />
-        ) : (
-          <MunimPortal
-            munimData={munimData}
-            onRefresh={() => refreshActiveDomain("munim")}
-            onOpenNeedsInfo={() => setShowNeedsInfo(true)}
-          />
-        )}
-      </main>
-
-      {/* Roster Slide-Over */}
-      <RosterDrawer
-        open={showRoster}
-        onClose={() => setShowRoster(false)}
-        people={prodData.people}
-        onSaved={() => refreshActiveDomain("production")}
-      />
-
-      {/* Persistent Omnichannel AI Command Bar + Needs Info Drawer */}
-      {domain !== "attendance" && (
-        <AgentCommandBar
-          domainScope={domain}
-          viewingProjectId={
-            domain === "production" ? selectedOrderId : null
-          }
-          paymentAccounts={
-            munimData?.payment_accounts || inventoryData?.payment_accounts || []
-          }
-          needsInfo={needsInfoList}
-          showNeedsInfo={showNeedsInfo}
-          onCloseNeedsInfo={() => setShowNeedsInfo(false)}
-          onNeedsInfoUpdated={(fresh) =>
-            applyProdData((prev) => (prev ? { ...prev, needs_info: fresh } : prev))
-          }
-          onAfterAgentMutation={() => refreshActiveDomain(domain)}
-          onViewOrder={(projectId) => {
-            switchDomain("production");
-            setSelectedOrderId(projectId);
-          }}
-        />
+        </Suspense>
       )}
     </div>
   );

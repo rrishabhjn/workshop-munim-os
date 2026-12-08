@@ -12,7 +12,6 @@ Enforces:
 from __future__ import annotations
 
 import asyncio
-import base64
 from datetime import datetime, timedelta, timezone
 import hmac
 import json
@@ -24,7 +23,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 
 from app.config import Settings, get_settings
 from app.db import get_supabase_admin
-from app.services import agent_core, attendance_ocr, db_atomic, decisions_triage, goal_intelligence, inventory_ai, opening_picker, telegram_api, telegram_sweeper
+from app.services import agent_core, attendance_ocr, db_atomic, decisions_triage, goal_intelligence, inventory_ai, opening_picker, telegram_api, telegram_sweeper, zoho
 from app.services.goal_primitives import (
     format_voice_receipt_header,
     merge_buffered_telegram_burst,
@@ -35,42 +34,10 @@ from app.services.goal_primitives import (
 router = APIRouter(tags=["telegram"])
 logger = logging.getLogger(__name__)
 _BURST_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
-_STALE_CLAIM_SECONDS = 60
-
-
-def _detect_supported_media_mime(
-    data: bytes,
-    declared_mime: str | None = None,
-    file_name: str | None = None,
-    file_path: str | None = None,
-) -> str | None:
-    """Sniff supported image/PDF formats from magic bytes, MIME, or extension."""
-    if data:
-        if data[:3] == b"\xff\xd8\xff":
-            return "image/jpeg"
-        if data[:8] == b"\x89PNG\r\n\x1a\n":
-            return "image/png"
-        if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-            return "image/webp"
-        if data[:16].lstrip().startswith(b"%PDF-"):
-            return "application/pdf"
-
-    dm = (declared_mime or "").split(";")[0].strip().lower()
-    if dm == "image/jpg":
-        dm = "image/jpeg"
-    if dm in {"image/jpeg", "image/png", "image/webp", "application/pdf"}:
-        return dm
-
-    ref = (file_name or file_path or "").strip().lower()
-    if ref.endswith((".jpg", ".jpeg")):
-        return "image/jpeg"
-    if ref.endswith(".png"):
-        return "image/png"
-    if ref.endswith(".webp"):
-        return "image/webp"
-    if ref.endswith(".pdf"):
-        return "application/pdf"
-    return None
+_STALE_CLAIM_SECONDS = 300
+_dispatch_to_cloud_tasks = telegram_sweeper.dispatch_to_cloud_tasks
+_detect_supported_media_mime = telegram_sweeper.detect_supported_media_mime
+_build_goal_keyboard = telegram_sweeper.build_goal_keyboard
 
 
 def _get_burst_lock(chat_id: int, user_id: int) -> asyncio.Lock:
@@ -146,104 +113,21 @@ def _resolve_person_by_telegram(sb: Any, telegram_user_id: int | None, fallback_
     return None, fallback_name
 
 
-def _dispatch_to_cloud_tasks(
-    update: dict[str, Any], settings: Settings, delay_seconds: float = 0.0
-) -> None:
-    """Enqueue an async HTTP task via Cloud Tasks v2 REST API (zero grpcio dependency)."""
-    import google.auth
-    from google.auth.transport.requests import Request as GoogleAuthRequest
-    import httpx
-
-    creds, _ = google.auth.default(
-        scopes=["https://www.googleapis.com/auth/cloud-platform"]
-    )
-    creds.refresh(GoogleAuthRequest())
-
-    api_url = (
-        f"https://cloudtasks.googleapis.com/v2/projects/{settings.gcp_project_id}"
-        f"/locations/{settings.gcp_region}/queues/{settings.cloud_tasks_queue}/tasks"
-    )
-    target_url = f"{settings.app_base_url.rstrip('/')}/tasks/telegram-worker"
-    body_b64 = base64.b64encode(json.dumps(update).encode("utf-8")).decode("ascii")
-    task_obj: dict[str, Any] = {
-        "httpRequest": {
-            "httpMethod": "POST",
-            "url": target_url,
-            "headers": {
-                "Content-Type": "application/json",
-                "X-Cron-Secret": settings.cron_auth_secret,
-            },
-            "body": body_b64,
-        }
-    }
-    if delay_seconds > 0:
-        sched_dt = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
-        task_obj["scheduleTime"] = sched_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-    resp = httpx.post(
-        api_url,
-        headers={"Authorization": f"Bearer {creds.token}"},
-        json={"task": task_obj},
-        timeout=10.0,
-    )
-    resp.raise_for_status()
+async def _send_edited_message_hint(chat_id: int, message_id: int | None) -> None:
+    """Reply once with a short hint when a staff member edits a Telegram message."""
+    try:
+        await telegram_api.send_message(
+            chat_id=chat_id,
+            text=telegram_sweeper.EDITED_MESSAGE_HINT,
+            reply_to_message_id=message_id,
+        )
+    except Exception as exc:
+        logger.warning("Could not send edited_message hint for chat=%s: %s", chat_id, exc)
 
 
 # ---------------------------------------------------------------------------
-# Inline Keyboards for AgentCore Goal States
+# Inline Keyboards & Callback Handlers for AgentCore Goal States
 # ---------------------------------------------------------------------------
-def _build_choice_rows(gid: str, choices: list[dict[str, Any]]) -> list[list[dict[str, str]]]:
-    rows: list[list[dict[str, str]]] = []
-    btns = [
-        {
-            "text": str(ch.get("label") or f"Option {idx + 1}")[:48],
-            "callback_data": f"ag_choice:{gid}:{idx}",
-        }
-        for idx, ch in enumerate(choices[:4])
-    ]
-    if len(btns) >= 2 and all(len(b["text"]) <= 22 for b in btns):
-        for i in range(0, len(btns), 2):
-            rows.append(btns[i : i + 2])
-    else:
-        for b in btns:
-            rows.append([b])
-    return rows
-
-
-def _build_goal_keyboard(goal_out: dict[str, Any]) -> dict[str, Any] | None:
-    gid = str(goal_out.get("goal_id") or "")
-    st = goal_out.get("status")
-    choices = goal_out.get("choices") or []
-
-    if st == "completed":
-        if goal_out.get("undo_available"):
-            return {"inline_keyboard": [[{"text": "↩️ Undo", "callback_data": f"ag_undo:{gid}"}]]}
-        return None
-
-    if st in ("awaiting_confirmation", "transient_retry_pending"):
-        opening_kb = opening_picker.build_opening_confirm_keyboard(goal_out)
-        if opening_kb is not None:
-            return opening_kb
-        rows = _build_choice_rows(gid, choices) if choices else []
-        rows.append([
-            {"text": "✅ Confirm", "callback_data": f"ag_confirm:{gid}"},
-            {"text": "📥 Clerk Later", "callback_data": f"ag_park:{gid}"},
-            {"text": "❌ Discard", "callback_data": f"ag_discard:{gid}"},
-        ])
-        return {"inline_keyboard": rows}
-
-    if st in ("gathering_info", "needs_error_fix"):
-        rows = _build_choice_rows(gid, choices)
-        bottom_row = []
-        if st == "needs_error_fix":
-            bottom_row.append({"text": "📥 Let Clerk Fix Later", "callback_data": f"ag_park:{gid}"})
-        bottom_row.append({"text": "❌ Discard", "callback_data": f"ag_discard:{gid}"})
-        rows.append(bottom_row)
-        return {"inline_keyboard": rows}
-
-    return None
-
-
 async def _handle_agent_callback(
     sb: Any, cq: dict[str, Any], *, already_answered: bool = False
 ) -> dict[str, Any]:
@@ -253,8 +137,11 @@ async def _handle_agent_callback(
     chat_id = msg.get("chat", {}).get("id")
     message_id = msg.get("message_id")
     from_user = cq.get("from") or {}
-    actor_id, actor_name = _resolve_person_by_telegram(
-        sb, from_user.get("id"), from_user.get("first_name") or "Operator"
+    actor_id, actor_name = await asyncio.to_thread(
+        _resolve_person_by_telegram,
+        sb,
+        from_user.get("id"),
+        from_user.get("first_name") or "Operator",
     )
 
     parts = data.split(":")
@@ -277,7 +164,12 @@ async def _handle_agent_callback(
         if not already_answered:
             await telegram_api.answer_callback_query(cq_id, "Saving...")
         out = await agent_core.confirm_and_execute_goal(
-            sb, goal_id=goal_id, actor_person_id=actor_id, actor_label=actor_name, source_channel="telegram",
+            sb,
+            goal_id=goal_id,
+            actor_person_id=actor_id,
+            actor_label=actor_name,
+            source_channel="telegram",
+            defer_balance_sync=True,
         )
         if out.get("already_processed") or out.get("already_closed"):
             if not already_answered:
@@ -291,6 +183,8 @@ async def _handle_agent_callback(
                 text=f"✅ *Saved*\n{out.get('receipt') or ''}",
                 reply_markup=kb,
             )
+            if out.get("needs_balance_sync"):
+                await zoho.best_effort_sync_after_mutation(sb)
             return {"ok": True}
 
         kb = _build_goal_keyboard(out) or {"inline_keyboard": []}
@@ -357,13 +251,21 @@ async def _handle_agent_callback(
             except json.JSONDecodeError:
                 patch = {}
         out = await agent_core.apply_slot_patch_and_resume(
-            sb, goal_id=goal_id, slot_patch=patch, actor_person_id=actor_id, actor_label=actor_name, source_channel="telegram",
+            sb,
+            goal_id=goal_id,
+            slot_patch=patch,
+            actor_person_id=actor_id,
+            actor_label=actor_name,
+            source_channel="telegram",
+            defer_balance_sync=True,
         )
         if out.get("already_closed") or out.get("already_processed"):
             return {"ok": False, "already_closed": True}
         kb = _build_goal_keyboard(out) or {"inline_keyboard": []}
         txt = f"✅ *Saved*\n{out.get('receipt')}" if out.get("status") == "completed" else (out.get("prompt") or "Updated.")
         await telegram_api.edit_message_text(chat_id=chat_id, message_id=message_id, text=txt, reply_markup=kb)
+        if out.get("status") == "completed" and out.get("needs_balance_sync"):
+            await zoho.best_effort_sync_after_mutation(sb)
         return {"ok": True}
 
     if not already_answered:
@@ -381,20 +283,24 @@ async def _claim_next_telegram_burst(
     debounce_s: float,
     *,
     apply_debounce: bool,
+    settings: Settings | None = None,
 ) -> list[dict[str, Any]]:
     """Atomically claim the next ready burst for (chat_id, user_id), enforcing 1 active turn at a time."""
+    cfg = settings or get_settings()
     async with _get_burst_lock(chat_id, user_id):
         for attempt in range(3):
             now_utc = datetime.now(timezone.utc)
-            active_rows = (
-                sb.table("telegram_inbox_buffer")
-                .select("*")
-                .eq("chat_id", chat_id)
-                .eq("user_id", user_id)
-                .in_("status", ["buffered", "claimed"])
-                .execute()
-                .data
-                or []
+            active_rows = await asyncio.to_thread(
+                lambda: (
+                    sb.table("telegram_inbox_buffer")
+                    .select("*")
+                    .eq("chat_id", chat_id)
+                    .eq("user_id", user_id)
+                    .in_("status", ["buffered", "claimed"])
+                    .execute()
+                    .data
+                    or []
+                )
             )
             if not active_rows:
                 return []
@@ -405,17 +311,19 @@ async def _claim_next_telegram_burst(
                 if r.get("status") == "claimed":
                     c_at = _parse_iso_ts(r.get("claimed_at")) or _parse_iso_ts(r.get("created_at"))
                     if c_at and c_at < stale_cutoff:
-                        sb.table("telegram_inbox_buffer").update(
-                            {"status": "buffered", "claim_token": None}
-                        ).eq("id", r["id"]).eq("status", "claimed").execute()
-                        recovered_ids.add(str(r["id"]))
+                        rid = r["id"]
+                        await asyncio.to_thread(
+                            lambda rid=rid: sb.table("telegram_inbox_buffer").update(
+                                {"status": "buffered", "claim_token": None}
+                            ).eq("id", rid).eq("status", "claimed").execute()
+                        )
+                        recovered_ids.add(str(rid))
 
             still_claimed = any(
                 r.get("status") == "claimed" and str(r.get("id")) not in recovered_ids
                 for r in active_rows
             )
             if still_claimed:
-                # Active worker owns this (chat_id, user_id); it will drain buffered rows next.
                 return []
 
             buffered_rows = [
@@ -426,7 +334,10 @@ async def _claim_next_telegram_burst(
             if not buffered_rows:
                 return []
 
-            if apply_debounce and debounce_s > 0 and attempt < 2:
+            eff_debounce = telegram_sweeper.select_claimed_burst_debounce_seconds(
+                buffered_rows, debounce_s, cfg
+            )
+            if apply_debounce and eff_debounce > 0 and attempt < 2:
                 created_times = [
                     ts
                     for ts in (_parse_iso_ts(r.get("created_at")) for r in buffered_rows)
@@ -434,29 +345,31 @@ async def _claim_next_telegram_burst(
                 ]
                 if created_times:
                     latest_ts = max(created_times)
-                    remaining = debounce_s - (now_utc - latest_ts).total_seconds()
-                    if 0.05 < remaining <= debounce_s:
+                    remaining = eff_debounce - (now_utc - latest_ts).total_seconds()
+                    if 0.05 < remaining <= eff_debounce:
                         await asyncio.sleep(remaining)
                         continue
 
             claim_token = str(uuid.uuid4())
             target_ids = [r["id"] for r in buffered_rows]
-            return (
-                sb.table("telegram_inbox_buffer")
-                .update(
-                    {
-                        "status": "claimed",
-                        "claim_token": claim_token,
-                        "claimed_at": datetime.now(timezone.utc).isoformat(),
-                    }
+            return await asyncio.to_thread(
+                lambda: (
+                    sb.table("telegram_inbox_buffer")
+                    .update(
+                        {
+                            "status": "claimed",
+                            "claim_token": claim_token,
+                            "claimed_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                    )
+                    .eq("chat_id", chat_id)
+                    .eq("user_id", user_id)
+                    .eq("status", "buffered")
+                    .in_("id", target_ids)
+                    .execute()
+                    .data
+                    or []
                 )
-                .eq("chat_id", chat_id)
-                .eq("user_id", user_id)
-                .eq("status", "buffered")
-                .in_("id", target_ids)
-                .execute()
-                .data
-                or []
             )
     return []
 
@@ -513,21 +426,25 @@ async def _process_claimed_telegram_burst(
         combined_text = merged["combined_text"]
 
         sender_name = (first_msg.get("from") or {}).get("first_name") or "Operator"
-        actor_person_id, actor_label = _resolve_person_by_telegram(sb, user_id, sender_name)
+        actor_person_id, actor_label = await asyncio.to_thread(
+            _resolve_person_by_telegram, sb, user_id, sender_name
+        )
         scope = "munim" if domain_channel == "munim" else ("inventory_opening" if domain_channel == "inventory_opening" else "production")
 
-        raw_open_goals = (
-            sb.table("agent_goals")
-            .select(
-                "id,owner_person_id,telegram_chat_id,telegram_bot_msg_id,domain_scope,"
-                "goal_type,status,summary_title,missing_slots,pending_prompt,updated_at,created_at"
+        raw_open_goals = await asyncio.to_thread(
+            lambda: (
+                sb.table("agent_goals")
+                .select(
+                    "id,owner_person_id,telegram_chat_id,telegram_bot_msg_id,domain_scope,"
+                    "goal_type,status,summary_title,missing_slots,pending_prompt,updated_at,created_at"
+                )
+                .in_("status", ["gathering_info", "awaiting_confirmation", "needs_error_fix"])
+                .order("updated_at", desc=True)
+                .limit(20)
+                .execute()
+                .data
+                or []
             )
-            .in_("status", ["gathering_info", "awaiting_confirmation", "needs_error_fix"])
-            .order("updated_at", desc=True)
-            .limit(20)
-            .execute()
-            .data
-            or []
         )
         relevant_open_goals = rank_open_goals_for_turn(
             raw_open_goals,
@@ -547,9 +464,11 @@ async def _process_claimed_telegram_burst(
             and not ("@" in combined_text or combined_text.startswith("/"))
             and should_ignore_pure_chatter(combined_text, relevant_open_goals)
         ):
-            sb.table("telegram_inbox_buffer").update(
-                {"status": "ignored", "processed_at": datetime.now(timezone.utc).isoformat()}
-            ).in_("id", row_ids).execute()
+            await asyncio.to_thread(
+                lambda: sb.table("telegram_inbox_buffer").update(
+                    {"status": "ignored", "processed_at": datetime.now(timezone.utc).isoformat()}
+                ).in_("id", row_ids).execute()
+            )
             return
 
         if scope == "inventory_opening" and not has_media and not has_voice and combined_text:
@@ -557,28 +476,35 @@ async def _process_claimed_telegram_burst(
                 sb, chat_id=chat_id, text=combined_text, reply_to_message_id=merged["reply_to_message_id"],
                 latest_message_id=merged["latest_message_id"], open_goals=relevant_open_goals,
             ):
-                sb.table("telegram_inbox_buffer").update(
-                    {"status": "processed", "processed_at": datetime.now(timezone.utc).isoformat()}
-                ).in_("id", row_ids).execute()
+                await asyncio.to_thread(
+                    lambda: sb.table("telegram_inbox_buffer").update(
+                        {"status": "processed", "processed_at": datetime.now(timezone.utc).isoformat()}
+                    ).in_("id", row_ids).execute()
+                )
                 return
 
-        voice_clips: list[tuple[bytes, str]] = []
-        for vfid in merged["voice_file_ids"]:
-            v_data, _ = await telegram_api.download_file_bytes(vfid)
-            if v_data:
-                voice_clips.append((v_data, "audio/ogg"))
+        doc_items = merged.get("documents") or [{"file_id": dfid} for dfid in merged["document_file_ids"]]
+        download_ids = [*merged["voice_file_ids"], *merged["photo_file_ids"], *[d["file_id"] for d in doc_items]]
+        downloaded = (
+            await asyncio.gather(*(telegram_api.download_file_bytes(fid) for fid in download_ids))
+            if download_ids
+            else []
+        )
+        v_end = len(merged["voice_file_ids"])
+        p_end = v_end + len(merged["photo_file_ids"])
+
+        voice_clips: list[tuple[bytes, str]] = [
+            (v_data, "audio/ogg") for v_data, _ in downloaded[:v_end] if v_data
+        ]
         audio_bytes = voice_clips[0][0] if voice_clips else None
         extra_audio_files = voice_clips[1:] or None
 
         media_files: list[tuple[bytes, str]] = []
         unsupported_docs: list[str] = []
-        for fid in merged["photo_file_ids"]:
-            b_data, dl_path = await telegram_api.download_file_bytes(fid)
+        for b_data, dl_path in downloaded[v_end:p_end]:
             photo_mime = _detect_supported_media_mime(b_data, "image/jpeg", None, dl_path) or "image/jpeg"
             media_files.append((b_data, photo_mime))
-        doc_items = merged.get("documents") or [{"file_id": dfid} for dfid in merged["document_file_ids"]]
-        for doc in doc_items:
-            b_data, dl_path = await telegram_api.download_file_bytes(doc["file_id"])
+        for doc, (b_data, dl_path) in zip(doc_items, downloaded[p_end:]):
             doc_mime = _detect_supported_media_mime(
                 b_data, doc.get("mime_type"), doc.get("file_name"), dl_path
             )
@@ -673,18 +599,26 @@ async def _process_claimed_telegram_burst(
                     )
                     bot_mid = (sent.get("result") or {}).get("message_id")
                     if bot_mid and g_out.get("goal_id"):
-                        sb.table("agent_goals").update({"telegram_bot_msg_id": bot_mid}).eq(
-                            "id", g_out["goal_id"]
-                        ).execute()
+                        gid_upd = g_out["goal_id"]
+                        await asyncio.to_thread(
+                            lambda gid_upd=gid_upd, bot_mid=bot_mid: sb.table("agent_goals")
+                            .update({"telegram_bot_msg_id": bot_mid})
+                            .eq("id", gid_upd)
+                            .execute()
+                        )
 
-        sb.table("telegram_inbox_buffer").update(
-            {"status": "processed", "processed_at": datetime.now(timezone.utc).isoformat()}
-        ).in_("id", row_ids).execute()
+        await asyncio.to_thread(
+            lambda: sb.table("telegram_inbox_buffer").update(
+                {"status": "processed", "processed_at": datetime.now(timezone.utc).isoformat()}
+            ).in_("id", row_ids).execute()
+        )
     except Exception as exc:
         logger.exception("Error processing debounced Telegram burst for chat=%s user=%s", chat_id, user_id)
-        sb.table("telegram_inbox_buffer").update(
-            {"status": "failed", "processed_at": datetime.now(timezone.utc).isoformat()}
-        ).in_("id", row_ids).execute()
+        await asyncio.to_thread(
+            lambda: sb.table("telegram_inbox_buffer").update(
+                {"status": "failed", "processed_at": datetime.now(timezone.utc).isoformat()}
+            ).in_("id", row_ids).execute()
+        )
         try:
             await telegram_api.send_message(
                 chat_id=chat_id,
@@ -699,10 +633,16 @@ async def _process_claimed_telegram_burst(
 
 
 async def process_debounced_burst(
-    chat_id: int, user_id: int, wait_locally: bool = False
+    chat_id: int,
+    user_id: int,
+    wait_locally: bool = False,
+    debounce_override: float | None = None,
 ) -> None:
     settings = get_settings()
-    debounce_s = max(float(settings.telegram_burst_debounce_seconds or 0.0), 0.0)
+    if debounce_override is not None:
+        debounce_s = max(float(debounce_override), 0.0)
+    else:
+        debounce_s = max(float(settings.telegram_burst_debounce_seconds or 0.0), 0.0)
     if wait_locally and debounce_s > 0:
         await asyncio.sleep(debounce_s)
 
@@ -714,6 +654,7 @@ async def process_debounced_burst(
             user_id,
             debounce_s,
             apply_debounce=(_drain_pass == 0),
+            settings=settings,
         )
         if not claimed_rows:
             return
@@ -743,7 +684,9 @@ async def telegram_webhook(
 
     if domain_channel == "attendance":
         sb = get_supabase_admin()
-        ok_att, _ = attendance_ocr.is_telegram_user_authorized_for_attendance(sb, user_id, settings)
+        ok_att, _ = await asyncio.to_thread(
+            attendance_ocr.is_telegram_user_authorized_for_attendance, sb, user_id, settings
+        )
         if not ok_att:
             logger.warning("Ignored unauthorized Telegram attendance user_id=%s", user_id)
             return {"ok": True, "ignored": "unauthorized_user"}
@@ -756,18 +699,27 @@ async def telegram_webhook(
     if "callback_query" in update:
         cq = update["callback_query"]
         try:
-            ing = db_atomic.ingest_telegram_update(
-                sb, update_id=int(update_id), chat_id=int(chat_id or 0),
-                user_id=int(user_id) if user_id else None, insert_buffer=False,
+            ing = await asyncio.to_thread(
+                db_atomic.ingest_telegram_update,
+                sb,
+                update_id=int(update_id),
+                chat_id=int(chat_id or 0),
+                user_id=int(user_id) if user_id else None,
+                insert_buffer=False,
             )
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook dedup insert failed.") from exc
         if ing.get("deduped"):
             return {"ok": True, "deduped": True}
         if settings.cloud_tasks_enabled:
-            telegram_sweeper.dispatch_task_or_rollback(
-                sb, update_id=int(update_id), payload={"callback_query": cq},
-                settings=settings, delay_seconds=0.0, dispatch_fn=_dispatch_to_cloud_tasks,
+            await asyncio.to_thread(
+                telegram_sweeper.dispatch_task_or_rollback,
+                sb,
+                update_id=int(update_id),
+                payload={"callback_query": cq},
+                settings=settings,
+                delay_seconds=0.0,
+                dispatch_fn=_dispatch_to_cloud_tasks,
             )
             if settings.telegram_bot_token:
                 try:
@@ -778,37 +730,87 @@ async def telegram_webhook(
             background_tasks.add_task(_handle_agent_callback, sb, cq)
         return {"ok": True, "queued": True}
 
-    msg = update.get("message") or update.get("edited_message") or {}
+    if "edited_message" in update and "message" not in update:
+        edited_msg = update["edited_message"] or {}
+        edited_mid = edited_msg.get("message_id")
+        if not chat_id or not user_id:
+            return {"ok": True}
+        try:
+            ing_edit = await asyncio.to_thread(
+                db_atomic.ingest_telegram_update,
+                sb,
+                update_id=int(update_id),
+                chat_id=int(chat_id),
+                user_id=int(user_id),
+                insert_buffer=False,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook dedup insert failed.") from exc
+        if ing_edit.get("deduped"):
+            return {"ok": True, "deduped": True}
+        if settings.cloud_tasks_enabled:
+            await asyncio.to_thread(
+                telegram_sweeper.dispatch_task_or_rollback,
+                sb,
+                update_id=int(update_id),
+                payload={"edited_message_hint": {"chat_id": int(chat_id), "message_id": edited_mid}},
+                settings=settings,
+                delay_seconds=0.0,
+                dispatch_fn=_dispatch_to_cloud_tasks,
+            )
+        else:
+            background_tasks.add_task(_send_edited_message_hint, int(chat_id), edited_mid)
+        return {"ok": True, "ignored": "edited_message"}
+
+    msg = update.get("message") or {}
     if not msg or not chat_id or not user_id:
         return {"ok": True}
 
-    # 1+2. Atomic dedup + 2.5s burst buffer insert
+    # 1+2. Atomic dedup + smart burst buffer insert (0.8s text/voice vs 2.0s media/album)
     try:
-        ing = db_atomic.ingest_telegram_update(
-            sb, update_id=int(update_id), chat_id=int(chat_id), user_id=int(user_id),
-            insert_buffer=True, domain_channel=domain_channel,
+        ing = await asyncio.to_thread(
+            db_atomic.ingest_telegram_update,
+            sb,
+            update_id=int(update_id),
+            chat_id=int(chat_id),
+            user_id=int(user_id),
+            insert_buffer=True,
+            domain_channel=domain_channel,
             message_id=msg.get("message_id"),
             reply_to_message_id=(msg.get("reply_to_message") or {}).get("message_id"),
-            media_group_id=msg.get("media_group_id"), raw_payload=update,
+            media_group_id=msg.get("media_group_id"),
+            raw_payload=update,
         )
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook dedup insert failed.") from exc
     if ing.get("deduped"):
         return {"ok": True, "deduped": True}
 
-    worker_payload = {"chat_id": int(chat_id), "user_id": int(user_id)}
+    delay_s = telegram_sweeper.select_burst_debounce_seconds(msg, settings)
+    worker_payload = {"chat_id": int(chat_id), "user_id": int(user_id), "debounce_seconds": delay_s}
     if settings.cloud_tasks_enabled:
-        telegram_sweeper.dispatch_task_or_rollback(
-            sb, update_id=int(update_id), payload=worker_payload, settings=settings,
-            delay_seconds=settings.telegram_burst_debounce_seconds, dispatch_fn=_dispatch_to_cloud_tasks,
+        await asyncio.to_thread(
+            telegram_sweeper.dispatch_task_or_rollback,
+            sb,
+            update_id=int(update_id),
+            payload=worker_payload,
+            settings=settings,
+            delay_seconds=delay_s,
+            dispatch_fn=_dispatch_to_cloud_tasks,
         )
     else:
-        background_tasks.add_task(process_debounced_burst, int(chat_id), int(user_id), True)
+        background_tasks.add_task(process_debounced_burst, int(chat_id), int(user_id), True, delay_s)
 
     try:
-        telegram_sweeper.sweep_stale_telegram_buffers(
-            sb, settings, dispatch_fn=_dispatch_to_cloud_tasks, local_process_fn=process_debounced_burst,
-            background_tasks=background_tasks, exclude_pair=(int(chat_id), int(user_id)), limit=5,
+        await asyncio.to_thread(
+            telegram_sweeper.sweep_stale_telegram_buffers,
+            sb,
+            settings,
+            dispatch_fn=_dispatch_to_cloud_tasks,
+            local_process_fn=process_debounced_burst,
+            background_tasks=background_tasks,
+            exclude_pair=(int(chat_id), int(user_id)),
+            limit=5,
         )
     except Exception:
         pass
@@ -828,10 +830,18 @@ async def telegram_worker(
         return await _handle_agent_callback(
             get_supabase_admin(), payload["callback_query"], already_answered=True
         )
+    if isinstance(payload.get("edited_message_hint"), dict):
+        hint = payload["edited_message_hint"]
+        cid = int(hint.get("chat_id") or 0)
+        if cid:
+            await _send_edited_message_hint(cid, hint.get("message_id"))
+        return {"ok": True}
     chat_id = int(payload.get("chat_id") or 0)
     user_id = int(payload.get("user_id") or 0)
+    raw_deb = payload.get("debounce_seconds")
+    deb_ov = float(raw_deb) if raw_deb is not None else None
     if chat_id and user_id:
-        await process_debounced_burst(chat_id, user_id, wait_locally=False)
+        await process_debounced_burst(chat_id, user_id, wait_locally=False, debounce_override=deb_ov)
     return {"ok": True}
 
 

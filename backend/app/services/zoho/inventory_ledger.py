@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 import logging
 import re
 import sys
@@ -15,6 +16,12 @@ from app.services.goal_primitives import IST, build_zoho_standard_order_tags, cl
 from app.services.zoho.bridge import zoho_http_error_result
 
 logger = logging.getLogger(__name__)
+_TWO_PLACES = Decimal("0.01")
+
+
+def _quantize_inr(val: Any) -> Decimal:
+    """Quantize a monetary INR value to exact 2 decimal paisa using ROUND_HALF_UP."""
+    return Decimal(str(val if val is not None else 0)).quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
 def _pkg() -> Any:
@@ -141,7 +148,7 @@ async def push_inventory_journal_to_zoho(
     """Post a balanced Zoho Books Manual Journal for attribution or physical count variance."""
     pkg = _pkg()
     settings = pkg.get_settings()
-    amt = round(float(amount_inr or 0), 2)
+    amt = float(_quantize_inr(amount_inr or 0))
     if amt <= 0:
         return {"ok": True, "stubbed": True, "status_code": 200, "error_kind": "none", "zoho_type": "journal", "zoho_id": None}
 
@@ -171,7 +178,7 @@ async def push_inventory_journal_to_zoho(
     clean_date = journal_date or datetime.now(IST).date().isoformat()
 
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with pkg._zoho_http_client(timeout=12.0) as client:
             existing_id = await pkg._find_existing_by_reference(
                 client, "/journals", "journals", "journal_id", reference_number
             )
@@ -286,7 +293,9 @@ async def push_mixed_inventory_load_to_zoho(
             "zoho_id": f"STUB-{reference_number}",
         }
 
-    total_amt = round(sum(float(ln.get("total_inr") or 0) for ln in lines), 2)
+    line_decs = [_quantize_inr(ln.get("total_inr") or 0) for ln in lines]
+    total_dec = sum(line_decs, Decimal("0.00"))
+    total_amt = float(total_dec)
     if total_amt <= 0:
         return {"ok": True, "stubbed": True, "status_code": 200, "error_kind": "none", "zoho_type": ztype, "zoho_id": None}
 
@@ -298,7 +307,7 @@ async def push_mixed_inventory_load_to_zoho(
             bridges[pid] = await pkg.ensure_project_zoho_bridge(sb, pid)
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with pkg._zoho_http_client(timeout=15.0) as client:
             if settlement_mode == "paid_now":
                 existing = await pkg._find_existing_by_reference(client, "/expenses", "expenses", "expense_id", reference_number)
             elif settlement_mode == "vendor_udhaar":
@@ -349,13 +358,13 @@ async def push_mixed_inventory_load_to_zoho(
                     return {"ok": False, "status_code": 400, "error_kind": "validation_400", "error": {"message": f"Account '{acc_rows[0]['display_name']}' is not mapped in Zoho Books."}}
 
                 exp_lines = []
-                for ln in lines:
+                for ln, ldec in zip(lines, line_decs):
                     pid = str(ln.get("project_id") or "").strip()
                     is_cust = ln.get("destination") == "order" and bool(pid)
                     lacc = (cogs_acc or inv_asset) if is_cust else inv_asset
                     exp_lines.append({
                         "account_id": lacc["account_id"],
-                        "amount": round(float(ln["total_inr"]), 2),
+                        "amount": float(ldec),
                         "description": _clean_zoho_text(
                             f"{ln['material_label']} ({ln['quantity']:g} {ln['unit']})", 95
                         ),
@@ -414,7 +423,7 @@ async def push_mixed_inventory_load_to_zoho(
                         "account_id": lacc["account_id"],
                         "name": _clean_zoho_text(ln["material_label"], 95) or "Workshop Material",
                         "quantity": float(ln["quantity"]),
-                        "rate": round(float(ln["unit_rate_inr"]), 2),
+                        "rate": float(_quantize_inr(ln["unit_rate_inr"])),
                         **(_line_tags(pid) if is_cust else {}),
                     })
                 bill_payload: dict[str, Any] = {
@@ -438,14 +447,14 @@ async def push_mixed_inventory_load_to_zoho(
 
             # manual / opening load -> balanced Journal
             j_lines = []
-            for ln in lines:
+            for ln, ldec in zip(lines, line_decs):
                 pid = str(ln.get("project_id") or "").strip()
                 is_cust = ln.get("destination") == "order" and bool(pid)
                 lacc = (cogs_acc or inv_asset) if is_cust else inv_asset
                 j_lines.append({
                     "account_id": lacc["account_id"],
                     "debit_or_credit": "debit",
-                    "amount": round(float(ln["total_inr"]), 2),
+                    "amount": float(ldec),
                     "description": _clean_zoho_text(
                         f"{ln['material_label']} ({ln['quantity']:g} {ln['unit']})", 95
                     ),

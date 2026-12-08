@@ -45,7 +45,7 @@ async def find_existing_zoho_bill_by_reference(
     if not settings.zoho_enabled:
         return {"ok": True, "bill_id": None}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with pkg._zoho_http_client(timeout=10.0) as client:
             existing_bill_id = await pkg._find_existing_by_reference(
                 client, "/bills", "bills", "bill_id", reference_number
             )
@@ -80,7 +80,7 @@ async def check_duplicate_bill(
         return None
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with pkg._zoho_http_client(timeout=10.0) as client:
             resp = await pkg._zoho_request(
                 client, "GET", "/bills", params={"bill_number": invoice_no}
             )
@@ -202,7 +202,7 @@ async def create_draft_bill(
     bridge, order_tags = await _resolve_doc_order_tags(sb, project_id, settings)
 
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with pkg._zoho_http_client(timeout=12.0) as client:
             if reference_number:
                 existing_bill_id = await pkg._find_existing_by_reference(
                     client, "/bills", "bills", "bill_id", reference_number
@@ -334,7 +334,7 @@ async def create_draft_invoice(
 
     bridge, order_tags = await _resolve_doc_order_tags(sb, project_id, settings)
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with pkg._zoho_http_client(timeout=12.0) as client:
             if reference_number:
                 existing_inv_id = await pkg._find_existing_by_reference(
                     client, "/invoices", "invoices", "invoice_id", reference_number

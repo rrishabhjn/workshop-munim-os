@@ -802,11 +802,12 @@ async def test_surgical_fixes_1_to_4():
 
     sb = seed_goal_intelligence_sb()
     sb.store["agent_goals"] = [
-        {"id": "g-stale", "status": "executing", "updated_at": (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat(), "domain_scope": "munim", "steps": [], "collected_slots": {}},
+        {"id": "g-stale", "status": "executing", "updated_at": (datetime.now(timezone.utc) - timedelta(seconds=360)).isoformat(), "domain_scope": "munim", "steps": [], "collected_slots": {}},
+        {"id": "g-mid", "status": "executing", "updated_at": (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat(), "domain_scope": "munim", "steps": [], "collected_slots": {}},
         {"id": "g-fresh", "status": "executing", "updated_at": datetime.now(timezone.utc).isoformat(), "domain_scope": "munim", "steps": [], "collected_slots": {}},
         {"id": "g-401", "status": "awaiting_confirmation", "domain_scope": "munim", "summary_title": "401 check", "collected_slots": {"operation_kind": "customer_receipt", "amount_inr": 20000, "payment_account_id": "acc-cash"}, "steps": [{"step_index": 0, "target": "zoho", "operation": "customer_receipt", "status": "pending", "retry_count": 0}]},
     ]
-    assert claim_goal_for_execution(sb, "g-fresh") is None and claim_goal_for_execution(sb, "g-stale")["id"] == "g-stale"
+    assert claim_goal_for_execution(sb, "g-fresh") is None and claim_goal_for_execution(sb, "g-mid") is None and claim_goal_for_execution(sb, "g-stale")["id"] == "g-stale"
     fake_hy, dispatched = MagicMock(), []
     with patch("app.services.step_executors.execute_munim_financial_step", AsyncMock(return_value={"ok": False, "status_code": 401, "error_kind": "auth_401", "error": {"code": 57, "message": "Not authorized"}})), patch("app.services.agent_core.get_settings", return_value=Settings(gemini_api_key="test-key")), patch("app.services.agent_core._get_interactions_client", return_value=fake_hy):
         err_out = await agent_core.confirm_and_execute_goal(sb, goal_id="g-401", actor_person_id="p-shreyansh", actor_label="Shreyansh")

@@ -9,6 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from app.auth import CurrentUser, get_current_user
+from app.services import db_pagination
 from app.services.goal_primitives import merge_unique_str_list
 from app.services.needs_info_duplicates import enrich_needs_info_rows_local
 from app.services.parallel_reads import run_parallel
@@ -80,7 +81,6 @@ def get_production_overview(
                 .data
                 or []
             ),
-            "whos_raw": lambda: sb.table("v_whos_doing_what").select("*").execute().data or [],
             "needs_raw": lambda: sb.table("v_needs_info_queue").select("*").execute().data or [],
         }
     )
@@ -95,42 +95,39 @@ def get_production_overview(
     if order_ids:
         wave2 = run_parallel(
             {
-                "items": lambda: (
-                    sb.table("project_items")
-                    .select("*")
-                    .in_("project_id", order_ids)
-                    .order("created_at")
-                    .execute()
-                    .data
-                    or []
+                "items": lambda: db_pagination.fetch_all_rows(
+                    lambda: (
+                        sb.table("project_items")
+                        .select("*")
+                        .in_("project_id", order_ids)
+                        .order("created_at")
+                    )
                 ),
-                "materials": lambda: (
-                    sb.table("item_materials")
-                    .select("*")
-                    .in_("project_id", order_ids)
-                    .order("created_at")
-                    .execute()
-                    .data
-                    or []
+                "materials": lambda: db_pagination.fetch_all_rows(
+                    lambda: (
+                        sb.table("item_materials")
+                        .select("*")
+                        .in_("project_id", order_ids)
+                        .order("created_at")
+                    )
                 ),
-                "order_movs": lambda: (
-                    sb.table("inventory_movements")
-                    .select("*")
-                    .in_("project_id", order_ids)
-                    .neq("is_undone", True)
-                    .in_("movement_type", ["customer_attribution", "direct_order_receipt"])
-                    .order("created_at", desc=True)
-                    .execute()
-                    .data
-                    or []
+                "order_movs": lambda: db_pagination.fetch_all_rows(
+                    lambda: (
+                        sb.table("inventory_movements")
+                        .select("*")
+                        .in_("project_id", order_ids)
+                        .neq("is_undone", True)
+                        .in_("movement_type", ["customer_attribution", "direct_order_receipt"])
+                        .order("created_at", desc=True)
+                    )
                 ),
-                "inv_skus": lambda: (
-                    sb.table("inventory_items")
-                    .select("id,name,category,unit,aliases,avg_unit_cost_inr,on_hand_qty")
-                    .eq("is_active", True)
-                    .execute()
-                    .data
-                    or []
+                "inv_skus": lambda: db_pagination.fetch_all_rows(
+                    lambda: (
+                        sb.table("inventory_items")
+                        .select("id,name,category,unit,aliases,avg_unit_cost_inr,on_hand_qty")
+                        .eq("is_active", True)
+                        .order("id")
+                    )
                 ),
             }
         )
@@ -198,7 +195,6 @@ def get_production_overview(
                 },
             }
         )
-    whos_doing_what = pkg.step_executors.enrich_whos_doing_what_rows(sb, wave1["whos_raw"])
     needs_info = enrich_needs_info_rows_local(
         sb,
         _filter_needs_info_rows(wave1["needs_raw"], can_munim=can_munim),
@@ -231,7 +227,8 @@ def get_production_overview(
         "people": sanitized_people,
         "customers": customers,
         "orders": enriched_orders,
-        "whos_doing_what": whos_doing_what,
+        "inventory_items": inv_skus,
+        "whos_doing_what": [],
         "needs_info": needs_info,
     }
 

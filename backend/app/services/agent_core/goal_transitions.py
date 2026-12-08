@@ -91,6 +91,59 @@ def checkpoint_goal_step(
     ).eq("id", goal_id).eq("status", "executing").execute()
 
 
+def finalize_completed_goal(
+    sb: Any,
+    goal_id: str,
+    *,
+    steps: list[dict[str, Any]],
+    slots: dict[str, Any],
+    undo_ids: list[str],
+    meta_done: dict[str, Any],
+    project_uuid: str | None,
+    customer_uuid: str | None,
+) -> None:
+    """Mark an executing agent_goal completed with final steps, slots, undo IDs, and metadata."""
+    sb.table("agent_goals").update(
+        {
+            "status": "completed",
+            "steps": steps,
+            "collected_slots": slots,
+            "undo_event_ids": undo_ids,
+            "project_id": project_uuid,
+            "customer_id": customer_uuid,
+            "metadata": meta_done,
+            "resolved_at": datetime.now(timezone.utc).isoformat(),
+        }
+    ).eq("id", goal_id).execute()
+
+
+def persist_step_failure_status(
+    sb: Any,
+    goal_id: str,
+    *,
+    to_status: str = "needs_error_fix",
+    steps: list[dict[str, Any]],
+    pending_prompt: str,
+    repair_options: list[dict[str, Any]] | None = None,
+    slots: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Persist failed step outcome onto agent_goals without leaving the row stuck in executing."""
+    patch: dict[str, Any] = {
+        "status": to_status,
+        "steps": steps,
+        "pending_prompt": pending_prompt,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if repair_options is not None:
+        patch["repair_options"] = repair_options
+    if slots is not None:
+        patch["collected_slots"] = slots
+    if metadata is not None:
+        patch["metadata"] = metadata
+    sb.table("agent_goals").update(patch).eq("id", goal_id).execute()
+
+
 def persist_step_crash(
     sb: Any,
     goal_id: str,

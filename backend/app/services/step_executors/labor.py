@@ -266,7 +266,15 @@ async def execute_site_labor_batch(
 
     existing_by_ref: dict[str, dict[str, Any]] = {
         str(r["zoho_reference_number"]): r
-        for r in (sb.table("labor_allocations").select("*").execute().data or [])
+        for r in (
+            sb.table("labor_allocations")
+            .select("*")
+            .eq("is_undone", False)
+            .ilike("zoho_reference_number", f"{base_ref}-W%")
+            .execute()
+            .data
+            or []
+        )
         if not r.get("is_undone") and str(r.get("zoho_reference_number") or "").startswith(f"{base_ref}-W")
     }
     if existing_by_ref and len(existing_by_ref) >= len(lines):

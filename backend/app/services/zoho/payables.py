@@ -60,7 +60,7 @@ async def fetch_zoho_open_bills(
     has_more_zoho = False
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with pkg._zoho_http_client(timeout=15.0) as client:
             for page in range(1, capped_pages + 1):
                 resp = await pkg._zoho_request(
                     client, "GET", "/bills", params={"per_page": 200, "page": page}

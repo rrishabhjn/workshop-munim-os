@@ -63,7 +63,7 @@ async def delete_zoho_financial_entry(
 
     path = path_tmpl.format(id=zid)
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with pkg._zoho_http_client(timeout=12.0) as client:
             resp = await pkg._zoho_request(client, "DELETE", path)
             if resp.is_success or resp.status_code == 404:
                 return {

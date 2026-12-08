@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRightLeft, ClipboardList, Package, Plus, ScrollText, ShoppingCart } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
+import { generateIdempotencyKey } from "../lib/idempotency";
 import { formatINR } from "../lib/format";
 import { suggestOpenOrderMaterial } from "../lib/inventoryMatch";
 import { matchesSearchQuery } from "../lib/search";
@@ -199,6 +200,7 @@ export default function InventoryPortal({
       line.project_id = activeOrders[0].id;
     }
     setLoadModal({
+      idempotency_key: generateIdempotencyKey(),
       settlement_mode: "paid_now",
       payment_account_id: accounts[0]?.id || "",
       vendor_id: "",
@@ -218,12 +220,26 @@ export default function InventoryPortal({
       items.find((i) => Number(i.on_hand_qty || 0) > 0) ||
       items[0];
     setAttrModal({
+      idempotency_key: generateIdempotencyKey(),
       inventory_item_id: prefill.inventory_item_id || firstSku?.id || "",
       project_id: prefill.project_id || activeOrders[0]?.id || "",
       item_id: prefill.item_id || "",
       item_material_id: prefill.item_material_id || "",
       quantity: prefill.quantity ? String(prefill.quantity) : "1",
       notes: "",
+    });
+  }
+
+  function handleSetCountModal(nextOrUpdater) {
+    setCountModal((prev) => {
+      const next =
+        typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
+      if (!next) return null;
+      const key =
+        next.idempotency_key ||
+        prev?.idempotency_key ||
+        generateIdempotencyKey();
+      return { ...next, idempotency_key: key };
     });
   }
 
@@ -306,6 +322,7 @@ export default function InventoryPortal({
           txn_date: loadModal.txn_date || null,
           allow_duplicate_invoice: Boolean(loadModal.allow_duplicate_invoice),
           notes: loadModal.notes.trim() || null,
+          idempotency_key: loadModal.idempotency_key || null,
           lines: payloadLines,
         }),
       });
@@ -336,6 +353,7 @@ export default function InventoryPortal({
           item_material_id: attrModal.item_material_id || null,
           quantity: Number(attrModal.quantity || 0),
           notes: attrModal.notes.trim() || null,
+          idempotency_key: attrModal.idempotency_key || null,
         }),
       });
       setAttrModal(null);
@@ -363,6 +381,7 @@ export default function InventoryPortal({
           actual_qty: Number(countModal.actual_qty || 0),
           adjust_mode: countModal.adjust_mode || "live_cogs",
           notes: countModal.notes.trim() || null,
+          idempotency_key: countModal.idempotency_key || null,
         }),
       });
       setCountModal(null);
@@ -706,7 +725,7 @@ export default function InventoryPortal({
           openLoadStockModal={openLoadStockModal}
           openAttributeModal={openAttributeModal}
           setModalErr={setModalErr}
-          setCountModal={setCountModal}
+          setCountModal={handleSetCountModal}
           setSkuModal={setSkuModal}
         />
       )}
@@ -781,7 +800,7 @@ export default function InventoryPortal({
         attrModal={attrModal}
         setAttrModal={setAttrModal}
         countModal={countModal}
-        setCountModal={setCountModal}
+        setCountModal={handleSetCountModal}
         modalErr={modalErr}
         busyKey={busyKey}
         items={items}

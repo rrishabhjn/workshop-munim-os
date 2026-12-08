@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth import CurrentUser, get_current_user
-from app.services import attendance_parser
+from app.services import attendance_parser, db_pagination
 from app.services.goal_primitives import IST
 from app.services.parallel_reads import run_parallel
 from .common import _pkg, _require_munim_access
@@ -87,25 +87,23 @@ def _load_site_labor_db_sync(
                 .data
                 or []
             ),
-            "all_att": lambda: (
-                sb.table("worker_attendance")
-                .select("*")
-                .gte("work_date", start_date)
-                .lt("work_date", next_month_start)
-                .order("work_date")
-                .execute()
-                .data
-                or []
+            "all_att": lambda: db_pagination.fetch_all_rows(
+                lambda: (
+                    sb.table("worker_attendance")
+                    .select("*")
+                    .gte("work_date", start_date)
+                    .lt("work_date", next_month_start)
+                    .order("work_date")
+                )
             ),
-            "all_allocs": lambda: (
-                sb.table("labor_allocations")
-                .select("*")
-                .gte("allocation_date", start_date)
-                .lt("allocation_date", next_month_start)
-                .order("created_at", desc=True)
-                .execute()
-                .data
-                or []
+            "all_allocs": lambda: db_pagination.fetch_all_rows(
+                lambda: (
+                    sb.table("labor_allocations")
+                    .select("*")
+                    .gte("allocation_date", start_date)
+                    .lt("allocation_date", next_month_start)
+                    .order("created_at", desc=True)
+                )
             ),
         }
     )

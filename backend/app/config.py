@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     telegram_morning_brief_chat_id: str = ""
     admin_telegram_user_id: str = ""
     telegram_burst_debounce_seconds: float = 2.5
+    telegram_text_debounce_seconds: float = 0.8
+    telegram_media_debounce_seconds: float = 2.0
 
     # Supabase (PostgreSQL + Auth)
     supabase_url: str = ""

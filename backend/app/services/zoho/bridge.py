@@ -197,7 +197,7 @@ async def ensure_project_zoho_bridge(
 
     if not tag_option_id:
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with pkg._zoho_http_client(timeout=10.0) as client:
                 req_id = id(pkg._zoho_request)
                 org_id = str(getattr(settings, "zoho_org_id", "") or "")
                 ck = (org_id, str(tag_id or ""), req_id)

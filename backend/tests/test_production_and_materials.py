@@ -693,7 +693,8 @@ async def test_pass1_rbac_can_login_munim_and_packed_ready_owner():
                 assert r_prod.status_code == 200
                 p_body = r_prod.json()
                 assert p_body["me"]["can_login_munim"] is False
-                assert p_body["whos_doing_what"][0]["assigned_person_ids"] == [pid_shreyansh]
+                assert p_body["whos_doing_what"] == []
+                assert "inventory_items" in p_body
 
                 assert (await client.get("/api/munim/overview")).status_code == 403
                 assert (await client.post("/api/munim/sync-zoho")).status_code == 403

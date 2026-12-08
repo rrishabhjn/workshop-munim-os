@@ -10,7 +10,7 @@ from typing import Any
 
 from google import genai
 
-from app.services import goal_intelligence, step_executors
+from app.services import goal_intelligence, http_clients, step_executors
 from app.services.goal_primitives import (
     IST,
     build_compact_open_goals_tray,
@@ -26,7 +26,7 @@ def _get_interactions_client() -> genai.Client:
     settings = _pkg().get_settings()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
-    return genai.Client(api_key=settings.gemini_api_key)
+    return http_clients.get_genai_client(settings.gemini_api_key)
 
 
 def _build_compact_grounding(

@@ -30,9 +30,11 @@ from app.services.agent_core.goal_transitions import (
     checkpoint_goal_step,
     closed_goal_response,
     execute_sync_goal_undo,
+    finalize_completed_goal,
     guarded_discard_goal,
     guarded_park_goal,
     persist_step_crash,
+    persist_step_failure_status,
     transition_goal_status,
 )
 from app.services.agent_core.schemas import (
@@ -74,6 +76,7 @@ async def confirm_and_execute_goal(
     actor_person_id: str | None,
     actor_label: str,
     source_channel: str = "web",
+    defer_balance_sync: bool = False,
 ) -> dict[str, Any]:
     """Atomically claim and execute checkpointed steps; trigger Hydrogen repair on 400 errors."""
     pkg = _pkg()
@@ -95,7 +98,7 @@ async def confirm_and_execute_goal(
     receipts: list[str] = []
     undo_ids: list[str] = list(claimed.get("undo_event_ids") or [])
 
-    async with zoho.coalesce_zoho_sync(sb):
+    async with zoho.coalesce_zoho_sync(sb, suppress_sync=defer_balance_sync) as sync_state:
         for idx, step in enumerate(steps):
             if step.get("status") == "succeeded":
                 if step.get("result", {}).get("receipt"):
@@ -180,14 +183,10 @@ async def confirm_and_execute_goal(
                         f"⏳ Zoho/network busy — auto-retry {attempt}/"
                         f"{goal_intelligence.MAX_AUTO_ZOHO_RETRIES} scheduled (idempotency protected)."
                     )
-                    sb.table("agent_goals").update(
-                        {
-                            "status": "awaiting_confirmation",
-                            "steps": steps,
-                            "metadata": meta_retry,
-                            "pending_prompt": pending_msg,
-                        }
-                    ).eq("id", goal_id).execute()
+                    persist_step_failure_status(
+                        sb, goal_id, to_status="awaiting_confirmation", steps=steps,
+                        pending_prompt=pending_msg, metadata=meta_retry,
+                    )
                     return {
                         "goal_id": goal_id,
                         "status": "transient_retry_pending",
@@ -206,14 +205,9 @@ async def confirm_and_execute_goal(
                     "⚠️ Zoho remained unreachable after 3 automatic retries — "
                     "tap Confirm later or park for Clerk."
                 )
-                sb.table("agent_goals").update(
-                    {
-                        "status": "needs_error_fix",
-                        "steps": steps,
-                        "pending_prompt": exhausted_msg,
-                        "repair_options": [],
-                    }
-                ).eq("id", goal_id).execute()
+                persist_step_failure_status(
+                    sb, goal_id, steps=steps, pending_prompt=exhausted_msg, repair_options=[],
+                )
                 return {
                     "goal_id": goal_id,
                     "status": "needs_error_fix",
@@ -231,14 +225,9 @@ async def confirm_and_execute_goal(
                     f"🔒 Zoho Books permission/auth error ({detail_msg or 'Unauthorized'}) — "
                     "Zoho OAuth token scope check karein ya Clerk queue mein park karein."
                 )
-                sb.table("agent_goals").update(
-                    {
-                        "status": "needs_error_fix",
-                        "steps": steps,
-                        "pending_prompt": auth_msg,
-                        "repair_options": [],
-                    }
-                ).eq("id", goal_id).execute()
+                persist_step_failure_status(
+                    sb, goal_id, steps=steps, pending_prompt=auth_msg, repair_options=[],
+                )
                 return {
                     "goal_id": goal_id,
                     "status": "needs_error_fix",
@@ -256,14 +245,9 @@ async def confirm_and_execute_goal(
                 error_obj=res.get("error") or {},
             )
             repairs = [c.model_dump() for c in diagnosis.repair_options]
-            sb.table("agent_goals").update(
-                {
-                    "status": "needs_error_fix",
-                    "steps": steps,
-                    "pending_prompt": diagnosis.explanation_hinglish,
-                    "repair_options": repairs,
-                }
-            ).eq("id", goal_id).execute()
+            persist_step_failure_status(
+                sb, goal_id, steps=steps, pending_prompt=diagnosis.explanation_hinglish, repair_options=repairs,
+            )
             return {
                 "goal_id": goal_id,
                 "status": "needs_error_fix",
@@ -278,15 +262,9 @@ async def confirm_and_execute_goal(
         )
         if not verification.get("verified"):
             msg = f"⚠️ Post-save verification caught a mismatch: {verification.get('mismatch')}"
-            sb.table("agent_goals").update(
-                {
-                    "status": "needs_error_fix",
-                    "steps": steps,
-                    "collected_slots": slots,
-                    "pending_prompt": msg,
-                    "repair_options": [],
-                }
-            ).eq("id", goal_id).execute()
+            persist_step_failure_status(
+                sb, goal_id, steps=steps, pending_prompt=msg, repair_options=[], slots=slots,
+            )
             return {
                 "goal_id": goal_id,
                 "status": "needs_error_fix",
@@ -297,27 +275,28 @@ async def confirm_and_execute_goal(
                 "verification": verification,
             }
 
-        meta_done = {
-            **(claimed.get("metadata") or {}),
-            "verified_checks": verification.get("checks_run", 0),
-            "approved_by_person_id": actor_person_id,
-            "approved_by_name": actor_label,
-        }
-        sb.table("agent_goals").update(
-            {
-                "status": "completed",
-                "steps": steps,
-                "collected_slots": slots,
-                "undo_event_ids": undo_ids,
-                "project_id": goal_intelligence._safe_uuid_for_db(sb, slots.get("project_id"), project_lookup=True),
-                "customer_id": goal_intelligence._safe_uuid_for_db(sb, slots.get("customer_id")),
-                "metadata": meta_done,
-                "resolved_at": datetime.now(timezone.utc).isoformat(),
-            }
-        ).eq("id", goal_id).execute()
-
-        if any(s.get("status") == "succeeded" and s.get("operation") in _GOAL_BALANCE_SYNC_OPS for s in steps):
+        finalize_completed_goal(
+            sb,
+            goal_id,
+            steps=steps,
+            slots=slots,
+            undo_ids=undo_ids,
+            meta_done={
+                **(claimed.get("metadata") or {}),
+                "verified_checks": verification.get("checks_run", 0),
+                "approved_by_person_id": actor_person_id,
+                "approved_by_name": actor_label,
+            },
+            project_uuid=goal_intelligence._safe_uuid_for_db(sb, slots.get("project_id"), project_lookup=True),
+            customer_uuid=goal_intelligence._safe_uuid_for_db(sb, slots.get("customer_id")),
+        )
+        has_sync_op = any(s.get("status") == "succeeded" and s.get("operation") in _GOAL_BALANCE_SYNC_OPS for s in steps)
+        if has_sync_op:
             await zoho.best_effort_sync_after_mutation(sb)
+
+    needs_balance_sync = bool(sync_state.get("dirty")) or has_sync_op
+    if defer_balance_sync and needs_balance_sync:
+        zoho.invalidate_zoho_ledger_cache()
 
     has_entity_undo = any(bool((s.get("result") or {}).get("entity_undo")) for s in steps)
     fin_undoable = is_goal_undoable_today_ist(
@@ -334,6 +313,7 @@ async def confirm_and_execute_goal(
         "verified": True,
         "project_id": slots.get("project_id"),
         "collected_slots": slots,
+        "needs_balance_sync": needs_balance_sync,
     }
 
 
@@ -666,6 +646,7 @@ async def apply_slot_patch_and_resume(
     actor_label: str,
     source_channel: str = "web",
     correction_note: str | None = None,
+    defer_balance_sync: bool = False,
 ) -> dict[str, Any]:
     """Apply a 1-tap disambiguation or repair button patch and advance the goal."""
     pkg = _pkg()
@@ -801,6 +782,7 @@ async def apply_slot_patch_and_resume(
         actor_person_id=actor_person_id,
         actor_label=actor_label,
         source_channel=source_channel,
+        defer_balance_sync=defer_balance_sync,
     )
 
 

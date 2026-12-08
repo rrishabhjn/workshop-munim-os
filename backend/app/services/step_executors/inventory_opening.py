@@ -8,7 +8,7 @@ import hashlib
 import re
 from typing import Any
 
-from app.services import db_atomic, zoho
+from app.services import db_atomic, db_pagination, zoho
 from app.services.goal_primitives import IST, format_inr
 from app.services.step_executors.common import sanitize_iso_date
 
@@ -329,11 +329,23 @@ def check_duplicate_opening_invoice(
         return None
 
     clean_sup = _norm_supplier_key(supplier_name)
-    mov_rows = sb.table("inventory_movements").select("*").execute().data or []
-    vendor_ids = {str(r["vendor_id"]) for r in mov_rows if r.get("vendor_id")}
+    mov_rows = db_pagination.fetch_all_rows(
+        lambda: (
+            sb.table("inventory_movements")
+            .select("id,batch_id,vendor_id,invoice_no,total_inr,created_at,is_undone,metadata")
+            .eq("is_undone", False)
+            .not_.is_("invoice_no", "null")
+            .order("id")
+        )
+    )
+    vendor_ids = sorted({str(r["vendor_id"]) for r in mov_rows if r.get("vendor_id")})
     vendors_map: dict[str, str] = {}
-    if vendor_ids:
-        for v in sb.table("vendors").select("id,canonical_name").execute().data or []:
+    for start in range(0, len(vendor_ids), 200):
+        chunk = vendor_ids[start : start + 200]
+        for v in (
+            sb.table("vendors").select("id,canonical_name").in_("id", chunk).execute().data
+            or []
+        ):
             vendors_map[str(v["id"])] = str(v.get("canonical_name") or "")
 
     batches: dict[str, list[dict[str, Any]]] = {}
@@ -373,12 +385,13 @@ def check_duplicate_opening_invoice(
             }
 
     try:
-        arch_rows = (
-            sb.table("historical_archive")
-            .select("id,party_name,invoice_no,amount_inr,doc_date")
-            .execute()
-            .data
-            or []
+        arch_rows = db_pagination.fetch_all_rows(
+            lambda: (
+                sb.table("historical_archive")
+                .select("id,party_name,invoice_no,amount_inr,doc_date")
+                .not_.is_("invoice_no", "null")
+                .order("id")
+            )
         )
         for ar in arch_rows:
             if normalize_invoice_no(ar.get("invoice_no")) != norm_inv:

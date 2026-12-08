@@ -445,7 +445,7 @@ async def push_management_entry_to_zoho(
     ).strip()[:250]
 
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with pkg._zoho_http_client(timeout=12.0) as client:
             from_zoho_acc = await _resolve_zoho_paid_account_id(client, sb, from_acc)
             if not from_zoho_acc:
                 return {

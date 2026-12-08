@@ -27,7 +27,7 @@ from google import genai
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
-from app.services import decisions_triage, telegram_api
+from app.services import decisions_triage, http_clients, telegram_api
 from app.services.goal_primitives import merge_unique_str_list
 
 logger = logging.getLogger(__name__)
@@ -171,7 +171,7 @@ def _get_interactions_client() -> genai.Client:
     settings = get_settings()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
-    return genai.Client(api_key=settings.gemini_api_key)
+    return http_clients.get_genai_client(settings.gemini_api_key)
 
 
 def _fetch_one(sb: Any, table: str, record_id: str | None) -> dict[str, Any] | None:

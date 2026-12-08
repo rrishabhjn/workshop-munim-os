@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from app.config import get_settings
+from app.services import http_clients as _http_clients
 from app.services import storage as _storage_svc
 from app.services import zoho as _zoho_svc
 from app.services.zoho import sync as _zoho_sync
@@ -32,6 +33,7 @@ _OFFLINE_CLEAR_ENV_KEYS = (
 
 def _clear_test_caches() -> None:
     get_settings.cache_clear()
+    _http_clients.clear_all_client_caches()
     _storage_svc._LOCAL_MEM_BLOBS.clear()
     _storage_svc._get_gcs_client.cache_clear()
     _zoho_svc._COA_CACHE.clear()
@@ -64,6 +66,7 @@ class FakeQuery:
         self._payload: Any = None
         self._filters: list[Any] = []
         self._limit: int | None = None
+        self._range_bounds: tuple[int, int] | None = None
         self._order_col: str | None = None
         self._order_desc: bool = False
 
@@ -137,6 +140,10 @@ class FakeQuery:
         self._limit = n
         return self
 
+    def range(self, start: int, end: int) -> "FakeQuery":
+        self._range_bounds = (int(start), int(end))
+        return self
+
     def execute(self) -> SimpleNamespace:
         matched = [r for r in self._rows if all(fn(r) for fn in self._filters)]
         if self._op == "select" and self._order_col:
@@ -146,6 +153,9 @@ class FakeQuery:
             )
         if self._limit is not None and self._op == "select":
             matched = matched[: self._limit]
+        if self._range_bounds is not None and self._op == "select":
+            start, end = self._range_bounds
+            matched = matched[max(0, start) : max(0, end + 1)]
 
         if self._op == "select":
             return SimpleNamespace(data=[dict(r) for r in matched])
