@@ -416,7 +416,11 @@ async def execute_site_labor_batch(
         "allocations": created_allocs,
         "total_inr": batch_total,
         "warnings": warnings,
-        "project_undo_snapshot": {"project_id": project_id, "before": {"cost_cache_inr": before_cost}},
+        "project_undo_snapshot": {
+            "project_id": project_id,
+            "deltas": {"cost_cache_inr": batch_total},
+            "before": {"cost_cache_inr": before_cost},
+        },
         "receipt": (
             f"👷 *Site Labor COGS Saved* → *#{prj['project_code']} — {prj['customer_name']}*\n"
             f"• {worker_bits}\n"

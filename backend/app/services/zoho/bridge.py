@@ -56,6 +56,34 @@ def _extract_zoho_doc_project_keys(
     return tag_opt_ids, codes, zp_id
 
 
+class ZohoDedupLookupError(httpx.HTTPError):
+    """Raised when reference_number lookup fails so callers fail closed instead of double-posting."""
+
+    def __init__(self, message: str, *, status_code: int = 503):
+        super().__init__(message)
+        self.status_code = int(status_code)
+
+
+def zoho_http_error_result(
+    exc: httpx.HTTPError,
+    *,
+    prefix: str = "Zoho request failed",
+    default_status: int = 503,
+    as_dict_error: bool = True,
+) -> dict[str, Any]:
+    """Map Zoho HTTP / dedup lookup failures cleanly without ever swallowing 401/transient errors."""
+    status_code = int(getattr(exc, "status_code", None) or default_status)
+    err_kind = "auth_401" if isinstance(exc, ZohoDedupLookupError) and status_code == 401 else "transient_5xx"
+    msg = f"{prefix}: {exc}"
+    return {
+        "ok": False,
+        "stubbed": False,
+        "status_code": status_code,
+        "error_kind": err_kind,
+        "error": {"message": msg} if as_dict_error else msg,
+    }
+
+
 async def _find_existing_by_reference(
     client: httpx.AsyncClient,
     list_path: str,
@@ -63,7 +91,7 @@ async def _find_existing_by_reference(
     id_field: str,
     reference_number: str,
 ) -> str | None:
-    """Query Zoho by reference_number before retrying so timeouts never double-post."""
+    """Query Zoho by reference_number before retrying; fail closed on HTTP/network errors."""
     if not reference_number:
         return None
     pkg = _pkg()
@@ -72,13 +100,28 @@ async def _find_existing_by_reference(
             client, "GET", list_path, params={"reference_number": reference_number}
         )
         if not resp.is_success:
-            return None
-        rows = resp.json().get(list_key, []) or []
+            raise ZohoDedupLookupError(
+                f"Zoho dedup lookup {list_path} HTTP {resp.status_code}",
+                status_code=resp.status_code,
+            )
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise ZohoDedupLookupError(
+                f"Zoho dedup lookup {list_path} invalid JSON: {exc}",
+                status_code=502,
+            ) from exc
+        rows = payload.get(list_key, []) or []
         for row in rows:
             if (row.get("reference_number") or "").strip() == reference_number:
                 return str(row.get(id_field) or "")
-    except httpx.HTTPError:
-        return None
+    except ZohoDedupLookupError:
+        raise
+    except httpx.HTTPError as exc:
+        raise ZohoDedupLookupError(
+            f"Zoho dedup lookup {list_path} failed: {exc}",
+            status_code=503,
+        ) from exc
     return None
 
 

@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 import uuid
 
-from app.services import media_links, zoho
+from app.services import db_atomic, media_links, zoho
 from app.services.goal_primitives import format_inr, make_zoho_reference_number
 from app.services.step_executors.common import parse_positive_quantity, sanitize_iso_date
 from app.services.step_executors.inventory_matching import (
@@ -96,13 +96,10 @@ def _find_existing_by_ref(sb: Any, reference_number: str | None) -> list[dict[st
 def _adjust_project_cost_cache(sb: Any, project_id: str | None, delta_inr: float) -> float:
     if not project_id or abs(float(delta_inr or 0)) < 0.005:
         return 0.0
-    rows = sb.table("projects").select("id,cost_cache_inr").eq("id", project_id).limit(1).execute().data or []
-    if not rows:
+    res = db_atomic.adjust_project_financial_caches(sb, project_id, cost_delta=float(delta_inr))
+    if not res.get("ok"):
         return 0.0
-    old_val = float(rows[0].get("cost_cache_inr") or 0)
-    new_val = round(max(old_val + float(delta_inr), 0.0), 2)
-    sb.table("projects").update({"cost_cache_inr": new_val}).eq("id", project_id).execute()
-    return round(new_val - old_val, 2)
+    return round(float((res.get("applied_deltas") or {}).get("cost_cache_inr") or 0.0), 2)
 
 
 async def execute_inventory_load(
@@ -289,26 +286,9 @@ async def execute_inventory_load(
                 sku = sku_res["item"]
                 all_skus.append(sku)
                 created_sku = True
-            old_qty = float(sku.get("on_hand_qty") or 0)
-            old_avg = float(sku.get("avg_unit_cost_inr") or 0)
-            old_last = float(sku.get("last_purchase_rate_inr") or 0)
-            if mode == "rate_pending":
-                new_qty = round(old_qty + ln["quantity"], 2)
-                new_avg, new_last = old_avg, old_last
-            else:
-                new_qty, new_avg, _ = compute_weighted_avg_load(old_qty, old_avg, ln["quantity"], ln["unit_rate_inr"] or 0.0)
-                new_last = round(float(ln["unit_rate_inr"] or 0), 2)
-            sb.table("inventory_items").update({
-                "on_hand_qty": new_qty, "avg_unit_cost_inr": new_avg, "last_purchase_rate_inr": new_last
-            }).eq("id", sku["id"]).execute()
-            sku["on_hand_qty"], sku["avg_unit_cost_inr"], sku["last_purchase_rate_inr"] = new_qty, new_avg, new_last
-
             mov_meta: dict[str, Any] = {
                 "source_ref": ref_no,
-                "undo_snapshot": {
-                    "sku_id": sku["id"], "created_sku": created_sku,
-                    "before_sku": {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
-                },
+                "undo_snapshot": {"sku_id": sku["id"], "created_sku": created_sku},
             }
             media_links.attach_paths_to_movement_meta(mov_meta, uploaded_gcs_paths, ref_no)
             if is_opening:
@@ -339,9 +319,20 @@ async def execute_inventory_load(
                 "notes": mov_notes,
                 "metadata": mov_meta,
             }
-            ins = sb.table("inventory_movements").insert(mov_payload).execute().data or []
-            if ins:
-                created_movements.append(ins[0])
+            rpc_res = db_atomic.apply_inventory_stock_movement(
+                sb,
+                sku_id=sku["id"],
+                mode="stock_load_rate_pending" if mode == "rate_pending" else "stock_load_priced",
+                qty_delta=ln["quantity"],
+                unit_rate=ln["unit_rate_inr"],
+                movement=mov_payload,
+            )
+            after_sku = rpc_res.get("after_sku") or {}
+            sku["on_hand_qty"] = after_sku.get("on_hand_qty", sku.get("on_hand_qty"))
+            sku["avg_unit_cost_inr"] = after_sku.get("avg_unit_cost_inr", sku.get("avg_unit_cost_inr"))
+            sku["last_purchase_rate_inr"] = after_sku.get("last_purchase_rate_inr", sku.get("last_purchase_rate_inr"))
+            if rpc_res.get("movement"):
+                created_movements.append(rpc_res["movement"])
         else:
             ful = apply_order_material_fulfillment(
                 sb,
@@ -381,6 +372,7 @@ async def execute_inventory_load(
                 "zoho_reference_number": line_ref if mode != "rate_pending" else None,
                 "actor_person_id": actor_person_id,
                 "source_channel": "telegram" if source_channel == "telegram" else "web",
+                "is_undone": False,
                 "notes": (notes or "").strip() or None,
                 "metadata": media_links.attach_paths_to_movement_meta({"undo_snapshot": {"order_fulfill": ful["undo_meta"], "project_cost_delta": cost_delta}}, uploaded_gcs_paths, ref_no),
             }
@@ -509,22 +501,14 @@ async def complete_rate_pending_movement(
         qty = zl["quantity"]
         cost_delta = 0.0
         if r.get("inventory_item_id"):
-            skus = sb.table("inventory_items").select("*").eq("id", r["inventory_item_id"]).limit(1).execute().data or []
-            if skus:
-                sku = skus[0]
-                cur_on_hand = float(sku.get("on_hand_qty") or 0)
-                cur_avg = float(sku.get("avg_unit_cost_inr") or 0)
-                if cur_on_hand <= 0:
-                    # Keep zero-stock = ₹0.00 value invariant even if stock was consumed before pricing
-                    new_avg = 0.0
-                else:
-                    prior_qty = max(round(cur_on_hand - qty, 2), 0.0)
-                    _, new_avg, _ = compute_weighted_avg_load(prior_qty, cur_avg, qty, rate)
-                # Deliberately do NOT change on_hand_qty (physical qty was already loaded on Gate-In)!
-                sb.table("inventory_items").update({
-                    "avg_unit_cost_inr": new_avg,
-                    "last_purchase_rate_inr": rate,
-                }).eq("id", sku["id"]).execute()
+            # Deliberately do NOT change on_hand_qty (physical qty was already loaded on Gate-In)!
+            db_atomic.apply_inventory_stock_movement(
+                sb,
+                sku_id=str(r["inventory_item_id"]),
+                mode="rate_pending_price_only",
+                qty_delta=qty,
+                unit_rate=rate,
+            )
         elif r.get("project_id"):
             cost_delta = _adjust_project_cost_cache(sb, r["project_id"], tot)
 
@@ -631,62 +615,56 @@ async def execute_customer_stock_attribution(
     if not zoho_res.get("ok"):
         return zoho_res
 
-    sb.table("inventory_items").update({"on_hand_qty": new_qty, "avg_unit_cost_inr": new_avg}).eq("id", sku["id"]).execute()
-    ful = apply_order_material_fulfillment(
-        sb,
-        project_id=project_id,
-        incoming_name=sku["name"],
-        received_qty=req_qty,
-        unit=sku["unit"],
-        category=sku["category"],
-        matched_item_material_id=item_material_id,
-        item_id=item_id,
-        inventory_item_id=sku["id"],
-        notes=notes,
-        actor_person_id=actor_person_id,
-        source_channel=source_channel,
-    )
-    cost_delta = _adjust_project_cost_cache(sb, project_id, issue_cost)
     z_status = "not_applicable" if issue_cost <= 0 else ("stubbed" if zoho_res.get("stubbed") else "synced")
-    ins = sb.table("inventory_movements").insert({
-        "id": mov_id,
-        "batch_id": mov_id,
-        "inventory_item_id": sku["id"],
-        "movement_type": "customer_attribution",
-        "qty_delta": -req_qty,
-        "unit": sku["unit"],
-        "unit_rate_inr": old_avg,
-        "total_inr": issue_cost,
-        "settlement_mode": "attribution",
-        "project_id": project_id,
-        "item_id": item_id,
-        "item_material_id": ful.get("item_material_id"),
-        "material_label": sku["name"],
-        "category": sku["category"],
-        "zoho_sync_status": z_status,
-        "zoho_txn_type": zoho_res.get("zoho_type"),
-        "zoho_txn_id": zoho_res.get("zoho_id"),
-        "zoho_reference_number": ref_no,
-        "actor_person_id": actor_person_id,
+    mov_payload = {
+        "id": mov_id, "batch_id": mov_id, "inventory_item_id": sku["id"],
+        "movement_type": "customer_attribution", "qty_delta": -req_qty, "unit": sku["unit"],
+        "unit_rate_inr": old_avg, "total_inr": issue_cost, "settlement_mode": "attribution",
+        "project_id": project_id, "item_id": item_id, "item_material_id": None,
+        "material_label": sku["name"], "category": sku["category"], "zoho_sync_status": z_status,
+        "zoho_txn_type": zoho_res.get("zoho_type"), "zoho_txn_id": zoho_res.get("zoho_id"),
+        "zoho_reference_number": ref_no, "actor_person_id": actor_person_id,
         "source_channel": "telegram" if source_channel == "telegram" else "web",
-        "notes": (notes or "").strip() or None,
-        "metadata": {"undo_snapshot": {
-            "sku_id": sku["id"],
-            "before_sku": {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
-            "order_fulfill": ful["undo_meta"],
-            "project_cost_delta": cost_delta,
-        }},
-    }).execute().data or []
+        "notes": (notes or "").strip() or None, "metadata": {"undo_snapshot": {"sku_id": sku["id"]}},
+    }
+    rpc_res = db_atomic.apply_inventory_stock_movement(
+        sb, sku_id=sku["id"], mode="attribute", qty_delta=-req_qty, movement=mov_payload
+    )
+    if not rpc_res.get("ok"):
+        if zoho_res.get("zoho_id") and not zoho_res.get("stubbed") and not zoho_res.get("deduped"):
+            await zoho.delete_zoho_financial_entry(
+                zoho_id=str(zoho_res["zoho_id"]), zoho_type=str(zoho_res.get("zoho_type") or "journal")
+            )
+        avail = float(rpc_res.get("available_qty") or 0)
+        return {
+            "ok": False, "error_kind": "validation_400",
+            "error": {"code": "INSUFFICIENT_STOCK", "message": f"Only {avail:g} {sku['unit']} of '{sku['name']}' available in stock."},
+        }
+
+    locked_cost = float(rpc_res.get("issue_cost_inr") if rpc_res.get("issue_cost_inr") is not None else issue_cost)
+    new_qty = float((rpc_res.get("after_sku") or {}).get("on_hand_qty") if rpc_res.get("after_sku") else new_qty)
+    ful = apply_order_material_fulfillment(
+        sb, project_id=project_id, incoming_name=sku["name"], received_qty=req_qty, unit=sku["unit"],
+        category=sku["category"], matched_item_material_id=item_material_id, item_id=item_id,
+        inventory_item_id=sku["id"], notes=notes, actor_person_id=actor_person_id, source_channel=source_channel,
+    )
+    cost_delta = _adjust_project_cost_cache(sb, project_id, locked_cost)
+    z_status_final = "not_applicable" if locked_cost <= 0 else ("stubbed" if zoho_res.get("stubbed") else "synced")
+    final_meta = {"undo_snapshot": {
+        "sku_id": sku["id"],
+        "before_sku": rpc_res.get("before_sku") or {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
+        "order_fulfill": ful["undo_meta"], "project_cost_delta": cost_delta,
+    }}
+    upd_movs = sb.table("inventory_movements").update(
+        {"item_material_id": ful.get("item_material_id"), "zoho_sync_status": z_status_final, "metadata": final_meta}
+    ).eq("id", mov_id).execute().data or []
+    final_mov = upd_movs[0] if upd_movs else rpc_res.get("movement")
 
     return {
-        "ok": True,
-        "movement": ins[0] if ins else None,
-        "issue_cost_inr": issue_cost,
-        "new_on_hand_qty": new_qty,
-        "zoho_id": zoho_res.get("zoho_id"),
-        "reference_number": ref_no,
+        "ok": True, "movement": final_mov, "issue_cost_inr": locked_cost, "new_on_hand_qty": new_qty,
+        "zoho_id": zoho_res.get("zoho_id"), "reference_number": ref_no,
         "undo_event_ids": ful["undo_meta"].get("material_track_event_ids") or [],
-        "receipt": f"📤 Pulled *{req_qty:g} {sku['unit']}* of *{sku['name']}* ({format_inr(issue_cost)}) → *{prj['customer_name']}* (`#{prj['project_code']}`)",
+        "receipt": f"📤 Pulled *{req_qty:g} {sku['unit']}* of *{sku['name']}* ({format_inr(locked_cost)}) → *{prj['customer_name']}* (`#{prj['project_code']}`)",
     }
 
 
@@ -766,48 +744,37 @@ async def execute_inventory_count_adjust(
         mov_settlement = "count_adjust"
         mov_ref = ref_no
 
-    sb.table("inventory_items").update({"on_hand_qty": new_qty, "avg_unit_cost_inr": new_avg}).eq("id", sku["id"]).execute()
-    ins = sb.table("inventory_movements").insert({
-        "id": mov_id,
-        "batch_id": mov_id,
-        "inventory_item_id": sku["id"],
-        "movement_type": "count_adjust",
-        "qty_delta": delta,
-        "unit": sku["unit"],
-        "unit_rate_inr": rate_used,
-        "total_inr": adj_cost,
-        "settlement_mode": mov_settlement,
-        "material_label": sku["name"],
-        "category": sku["category"],
-        "zoho_sync_status": z_status,
-        "zoho_txn_type": zoho_res.get("zoho_type"),
-        "zoho_txn_id": zoho_res.get("zoho_id"),
-        "zoho_reference_number": mov_ref,
-        "actor_person_id": actor_person_id,
+    mov_payload = {
+        "id": mov_id, "batch_id": mov_id, "inventory_item_id": sku["id"],
+        "movement_type": "count_adjust", "qty_delta": delta, "unit": sku["unit"],
+        "unit_rate_inr": rate_used, "total_inr": adj_cost, "settlement_mode": mov_settlement,
+        "material_label": sku["name"], "category": sku["category"], "zoho_sync_status": z_status,
+        "zoho_txn_type": zoho_res.get("zoho_type"), "zoho_txn_id": zoho_res.get("zoho_id"),
+        "zoho_reference_number": mov_ref, "actor_person_id": actor_person_id,
         "source_channel": "telegram" if source_channel == "telegram" else "web",
         "notes": (notes or "").strip() or None,
         "metadata": {
             "source_ref": ref_no,
             "adjust_mode": "opening_balance" if is_opening_adj else "live_cogs",
-            "undo_snapshot": {
-                "sku_id": sku["id"],
-                "before_sku": {"on_hand_qty": old_qty, "avg_unit_cost_inr": old_avg, "last_purchase_rate_inr": old_last},
-            },
+            "undo_snapshot": {"sku_id": sku["id"]},
         },
-    }).execute().data or []
-
-    receipt_msg = (
-        f"🏗️ Opening Qty adjusted *{sku['name']}*: {old_qty:g} → *{new_qty:g} {sku['unit']}* "
-        f"({'-' if delta < 0 else '+'}{format_inr(adj_cost)}) · Pending Zoho Opening Push"
-        if is_opening_adj
-        else f"⚖️ Count adjusted *{sku['name']}*: {old_qty:g} → *{new_qty:g} {sku['unit']}* ({format_inr(adj_cost)})"
+    }
+    rpc_res = db_atomic.apply_inventory_stock_movement(
+        sb, sku_id=sku["id"], mode="count_adjust", target_qty=target_qty, movement=mov_payload
     )
+    if rpc_res.get("unchanged"):
+        return {"ok": True, "delta": 0.0, "receipt": f"✓ *{sku['name']}* count unchanged at {target_qty:g} {sku['unit']}"}
+    new_qty = float((rpc_res.get("after_sku") or {}).get("on_hand_qty") if rpc_res.get("after_sku") else new_qty)
+    delta = float(rpc_res.get("delta_qty") if rpc_res.get("delta_qty") is not None else delta)
+    adj_cost = float(rpc_res.get("issue_cost_inr") if rpc_res.get("issue_cost_inr") is not None else adj_cost)
     return {
-        "ok": True,
-        "movement": ins[0] if ins else None,
-        "delta": delta,
-        "new_on_hand_qty": new_qty,
-        "receipt": receipt_msg,
+        "ok": True, "movement": rpc_res.get("movement"), "delta": delta, "new_on_hand_qty": new_qty,
+        "receipt": (
+            f"🏗️ Opening Qty adjusted *{sku['name']}*: {old_qty:g} → *{new_qty:g} {sku['unit']}* "
+            f"({'-' if delta < 0 else '+'}{format_inr(adj_cost)}) · Pending Zoho Opening Push"
+            if is_opening_adj
+            else f"⚖️ Count adjusted *{sku['name']}*: {old_qty:g} → *{new_qty:g} {sku['unit']}* ({format_inr(adj_cost)})"
+        ),
     }
 
 
@@ -845,6 +812,16 @@ async def undo_inventory_movement(
 
     now_iso = datetime.now(timezone.utc).isoformat()
     for r in reversed(batch_rows):
+        if r.get("is_undone"):
+            continue
+        undo_q = sb.table("inventory_movements").update({
+            "is_undone": True, "undone_at": now_iso, "undone_by_person_id": actor_person_id
+        }).eq("id", r["id"])
+        if r.get("is_undone") is False:
+            undo_q = undo_q.eq("is_undone", False)
+        claimed_undo = undo_q.execute().data
+        if not claimed_undo:
+            continue
         snap = (r.get("metadata") or {}).get("undo_snapshot") or {}
         sku_id = snap.get("sku_id") or r.get("inventory_item_id")
         if sku_id and snap.get("before_sku"):
@@ -872,10 +849,6 @@ async def undo_inventory_movement(
             undo_stage_events(sb, ful["material_track_event_ids"], actor_person_id=actor_person_id)
         if ful.get("project_id") and snap.get("project_cost_delta"):
             _adjust_project_cost_cache(sb, ful["project_id"], -float(snap["project_cost_delta"]))
-
-        sb.table("inventory_movements").update({
-            "is_undone": True, "undone_at": now_iso, "undone_by_person_id": actor_person_id
-        }).eq("id", r["id"]).execute()
 
     if cash_deleted:
         await zoho.best_effort_sync_after_mutation(sb)

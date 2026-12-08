@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.services import storage as _storage_svc
 from app.services import zoho as _zoho_svc
 from app.services.zoho import sync as _zoho_sync
+from tests.fake_rpc import execute_fake_rpc
 
 _OFFLINE_CLEAR_ENV_KEYS = (
     "ZOHO_ORG_ID",
@@ -195,6 +196,18 @@ class FakeTable:
         return self._q().delete()
 
 
+class FakeRpcQuery:
+    """In-memory RPC builder returning `.execute().data`."""
+
+    def __init__(self, store: dict[str, list[dict[str, Any]]], fn_name: str, params: dict[str, Any]):
+        self._store = store
+        self._fn_name = fn_name
+        self._params = params
+
+    def execute(self) -> SimpleNamespace:
+        return SimpleNamespace(data=execute_fake_rpc(self._store, self._fn_name, self._params))
+
+
 class FakeSupabase:
     """In-memory Supabase client double backed by a `store` dict."""
 
@@ -203,6 +216,9 @@ class FakeSupabase:
 
     def table(self, name: str) -> FakeTable:
         return FakeTable(self.store.setdefault(name, []))
+
+    def rpc(self, fn_name: str, params: dict[str, Any] | None = None) -> FakeRpcQuery:
+        return FakeRpcQuery(self.store, fn_name, dict(params or {}))
 
 
 def _build_seed_sb(

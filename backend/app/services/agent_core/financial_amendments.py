@@ -8,8 +8,14 @@ import re
 import sys
 from typing import Any
 
-from app.services import goal_intelligence, inventory_ai, labor_ai, step_executors, zoho
+from app.services import db_atomic, goal_intelligence, inventory_ai, labor_ai, step_executors, zoho
+from app.services.agent_core.goal_transitions import (
+    claim_goal_for_undo,
+    finish_goal_undo,
+    rollback_goal_undo,
+)
 from app.services.goal_primitives import format_inr
+from app.services.step_executors.order_pricing import summarize_order_pricing
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -258,10 +264,42 @@ async def undo_zoho_steps_and_project_snapshots(
                 reverted.append(f"Voided Zoho {z_type} (`{z_id}`)")
 
         snap = res.get("project_undo_snapshot")
-        if isinstance(snap, dict) and snap.get("project_id") and isinstance(snap.get("before"), dict):
+        if isinstance(snap, dict) and snap.get("project_id"):
             pid = snap["project_id"]
-            before_patch = dict(snap["before"])
-            if before_patch:
+            deltas = snap.get("deltas")
+            before_patch = dict(snap.get("before") or {})
+            if isinstance(deltas, dict) and deltas:
+                paid_d = float(deltas.get("paid_cache_inr") or 0.0)
+                cost_d = float(deltas.get("cost_cache_inr") or 0.0)
+                inv_d = float(deltas.get("zoho_invoiced_cache") or 0.0)
+                bills_d = float(deltas.get("zoho_bills_cache") or 0.0)
+                eff_total = 0.0
+                can_auto = False
+                if abs(paid_d) > 0.004:
+                    p_rows = sb.table("projects").select("id,quoted_total").eq("id", pid).limit(1).execute().data or []
+                    p_items = sb.table("project_items").select("quantity,unit_price_inr").eq("project_id", pid).execute().data or []
+                    pricing = summarize_order_pricing(p_rows[0].get("quoted_total") if p_rows else 0, p_items)
+                    eff_total = float(pricing["effective_order_total"])
+                    can_auto = bool(pricing["can_auto_complete_payment"])
+                revert_pipe = (
+                    before_patch.get("pipeline_stage")
+                    if snap.get("pipeline_advanced") and before_patch.get("pipeline_stage")
+                    else None
+                )
+                db_atomic.adjust_project_financial_caches(
+                    sb,
+                    pid,
+                    paid_delta=-paid_d,
+                    cost_delta=-cost_d,
+                    invoiced_delta=-inv_d,
+                    bills_delta=-bills_d,
+                    recompute_payment_stage=abs(paid_d) > 0.004,
+                    effective_order_total=eff_total,
+                    can_auto_complete=can_auto,
+                    revert_pipeline_stage=revert_pipe,
+                )
+                reverted.append("Restored Order financial/stage snapshot")
+            elif before_patch:
                 sb.table("projects").update(before_patch).eq("id", pid).execute()
                 reverted.append("Restored Order financial/stage snapshot")
 
@@ -281,19 +319,29 @@ async def execute_void_prior_goal_step(sb: Any, *, prior_goal_id: str) -> dict[s
             "error_kind": "validation_400",
             "error": {"message": "Only same-day IST entries can be amended automatically."},
         }
-    reverted, errors = await undo_zoho_steps_and_project_snapshots(sb, prior_g)
-    if errors:
+    claimed, err_code = claim_goal_for_undo(sb, prior_goal_id)
+    if not claimed:
+        if err_code == "already_undone":
+            return {"ok": True, "voided_goal_id": prior_goal_id, "receipt": "↩️ Prior entry already voided."}
+        return {"ok": False, "error_kind": "validation_400", "error": {"message": "Prior entry cannot be voided right now."}}
+    try:
+        reverted, errors = await undo_zoho_steps_and_project_snapshots(sb, claimed)
+        if errors:
+            rollback_goal_undo(sb, prior_goal_id)
+            return {
+                "ok": False,
+                "error_kind": "transient_5xx" if goal_intelligence.is_transient_zoho_error_message("; ".join(errors)) else "validation_400",
+                "error": {"message": "; ".join(errors)},
+            }
+        finish_goal_undo(sb, prior_goal_id)
         return {
-            "ok": False,
-            "error_kind": "transient_5xx" if goal_intelligence.is_transient_zoho_error_message("; ".join(errors)) else "validation_400",
-            "error": {"message": "; ".join(errors)},
+            "ok": True,
+            "voided_goal_id": prior_goal_id,
+            "receipt": f"↩️ Replaced prior entry ({', '.join(reverted) or 'voided'})",
         }
-    sb.table("agent_goals").update({"status": "undone"}).eq("id", prior_goal_id).execute()
-    return {
-        "ok": True,
-        "voided_goal_id": prior_goal_id,
-        "receipt": f"↩️ Replaced prior entry ({', '.join(reverted) or 'voided'})",
-    }
+    except Exception as exc:
+        rollback_goal_undo(sb, prior_goal_id)
+        return {"ok": False, "error_kind": "transient_5xx", "error": {"message": str(exc)}}
 
 
 async def execute_auto_create_site_order_step(
@@ -401,42 +449,66 @@ async def run_async_financial_or_stage_undo(
     g = rows[0]
     if g.get("status") == "undone":
         return {"ok": True, "already_undone": True, "reverted": []}
-    if is_financial_goal_row(g):
-        if not is_goal_undoable_today_ist(g):
+
+    is_fin = is_financial_goal_row(g)
+    is_inv = any(s.get("operation") in inventory_ai.INVENTORY_OPS for s in (g.get("steps") or []))
+    is_lab = any(s.get("operation") in labor_ai.LABOR_OPS for s in (g.get("steps") or []))
+    if not (is_fin or is_inv or is_lab):
+        return sync_undo_fn(sb, goal_id=goal_id, actor_person_id=actor_person_id)
+
+    if not is_goal_undoable_today_ist(g):
+        if is_fin:
             return {
                 "ok": False,
                 "error": "Financial Undo sirf same-day IST tak available hai. Puraane entries ko directly Zoho Books ya Clerk se adjust karein.",
             }
-        fin_reverted, errors = await undo_zoho_steps_and_project_snapshots(sb, g)
-        if errors:
-            return {"ok": False, "error": "; ".join(errors)}
-        stage_reverted = step_executors.undo_stage_events(
-            sb, list(g.get("undo_event_ids") or []), actor_person_id=actor_person_id
-        )
-        sb.table("agent_goals").update({"status": "undone"}).eq("id", goal_id).execute()
-        await zoho.best_effort_sync_after_mutation(sb)
-        return {"ok": True, "reverted": fin_reverted + stage_reverted}
-    if any(s.get("operation") in inventory_ai.INVENTORY_OPS for s in (g.get("steps") or [])):
-        if not is_goal_undoable_today_ist(g):
+        if is_inv:
             return {"ok": False, "error": "Inventory Undo sirf same-day IST tak available hai."}
-        inv_reverted, errors = await inventory_ai.undo_inventory_goal_steps(sb, g, actor_person_id=actor_person_id)
-        if errors:
-            return {"ok": False, "error": "; ".join(errors)}
-        sb.table("agent_goals").update({"status": "undone"}).eq("id", goal_id).execute()
-        slots = g.get("collected_slots") or {}
-        if str(slots.get("settlement_mode") or "").lower() != "opening_balance":
+        return {
+            "ok": False,
+            "error": "Site Labor Undo sirf same-day IST tak available hai; web Site Labor tab se Void karein.",
+        }
+
+    claimed, err_code = claim_goal_for_undo(sb, goal_id)
+    if not claimed:
+        if err_code == "already_undone":
+            return {"ok": True, "already_undone": True, "reverted": []}
+        if err_code == "undo_in_progress":
+            return {"ok": False, "error": "Undo is already in progress."}
+        return {"ok": False, "error": "Goal cannot be undone in its current state."}
+
+    try:
+        if is_fin:
+            fin_reverted, errors = await undo_zoho_steps_and_project_snapshots(sb, claimed)
+            if errors:
+                rollback_goal_undo(sb, goal_id)
+                return {"ok": False, "error": "; ".join(errors)}
+            stage_reverted = step_executors.undo_stage_events(
+                sb, list(claimed.get("undo_event_ids") or []), actor_person_id=actor_person_id
+            )
+            finish_goal_undo(sb, goal_id)
             await zoho.best_effort_sync_after_mutation(sb)
-        return {"ok": True, "reverted": inv_reverted}
-    if any(s.get("operation") in labor_ai.LABOR_OPS for s in (g.get("steps") or [])):
-        if not is_goal_undoable_today_ist(g):
-            return {"ok": False, "error": "Site Labor Undo sirf same-day IST tak available hai; web Site Labor tab se Void karein."}
-        lab_reverted, errors = await labor_ai.undo_labor_goal_steps(sb, g, actor_person_id=actor_person_id)
+            return {"ok": True, "reverted": fin_reverted + stage_reverted}
+        if is_inv:
+            inv_reverted, errors = await inventory_ai.undo_inventory_goal_steps(sb, claimed, actor_person_id=actor_person_id)
+            if errors:
+                rollback_goal_undo(sb, goal_id)
+                return {"ok": False, "error": "; ".join(errors)}
+            finish_goal_undo(sb, goal_id)
+            slots = claimed.get("collected_slots") or {}
+            if str(slots.get("settlement_mode") or "").lower() != "opening_balance":
+                await zoho.best_effort_sync_after_mutation(sb)
+            return {"ok": True, "reverted": inv_reverted}
+        lab_reverted, errors = await labor_ai.undo_labor_goal_steps(sb, claimed, actor_person_id=actor_person_id)
         if errors:
+            rollback_goal_undo(sb, goal_id)
             return {"ok": False, "error": "; ".join(errors)}
-        sb.table("agent_goals").update({"status": "undone"}).eq("id", goal_id).execute()
+        finish_goal_undo(sb, goal_id)
         await zoho.best_effort_sync_after_mutation(sb)
         return {"ok": True, "reverted": lab_reverted}
-    return sync_undo_fn(sb, goal_id=goal_id, actor_person_id=actor_person_id)
+    except Exception as exc:
+        rollback_goal_undo(sb, goal_id)
+        return {"ok": False, "error": f"Undo failed: {exc}"}
 
 
 def _find_custodian_float_account(

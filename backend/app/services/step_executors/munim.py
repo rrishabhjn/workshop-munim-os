@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import json
 from typing import Any
 
-from app.services import goal_intelligence, zoho
+from app.services import db_atomic, goal_intelligence, zoho
 from app.services.goal_primitives import (
     PAYMENT_TRACK_STAGES,
     format_inr,
@@ -63,7 +63,8 @@ async def execute_munim_financial_step(
     # 2. Smart Auto-Bridge: Inflow matching an active Production order updates Payment Track
     pay_stage_note = ""
     project_undo_snapshot: dict[str, Any] | None = None
-    if entry_kind in ("customer_receipt", "customer_payment") and project_id:
+    is_deduped = bool(z_res.get("deduped"))
+    if not is_deduped and entry_kind in ("customer_receipt", "customer_payment") and project_id:
         p_rows = (
             sb.table("projects")
             .select("id,quoted_total,paid_cache_inr,payment_stage,pipeline_stage,pipeline_stage_at")
@@ -75,8 +76,6 @@ async def execute_munim_financial_step(
         )
         if p_rows:
             p = p_rows[0]
-            prev_paid = float(p.get("paid_cache_inr") or 0)
-            new_paid = round(prev_paid + float(amount_inr), 2)
             p_items = (
                 sb.table("project_items")
                 .select("quantity,unit_price_inr")
@@ -86,56 +85,44 @@ async def execute_munim_financial_step(
                 or []
             )
             pricing = summarize_order_pricing(p.get("quoted_total"), p_items)
-            eff_total = pricing["effective_order_total"]
-            if eff_total > 0 and new_paid >= eff_total and pricing["can_auto_complete_payment"]:
-                new_pstage = "payment_complete"
-            elif p.get("payment_stage") in (None, "", "advance_pending") or (
-                p.get("payment_stage") == "advance_in" and prev_paid <= 0
-            ):
-                new_pstage = "advance_in"
-            else:
-                new_pstage = "partial_paid" if new_paid > 0 else p.get("payment_stage")
-
-            prj_patch: dict[str, Any] = {}
-            if new_pstage in PAYMENT_TRACK_STAGES:
-                prj_patch["paid_cache_inr"] = new_paid
-                prj_patch["payment_stage"] = new_pstage
-                pay_stage_note = f" · Order Payment → *{new_pstage.replace('_', ' ').title()}*"
-
-            if is_explicit_advance and p.get("pipeline_stage") in (
-                "lead",
-                "design",
-                "estimating",
-                "quoted_awaiting_advance",
-            ):
-                prj_patch["pipeline_stage"] = "site_sizing_boq"
-                prj_patch["pipeline_stage_at"] = datetime.now(timezone.utc).isoformat()
-                pay_stage_note += " · Pipeline → *Site Sizing / BOQ*"
-
-            if prj_patch:
+            adj = db_atomic.adjust_project_financial_caches(
+                sb,
+                project_id,
+                paid_delta=float(amount_inr),
+                recompute_payment_stage=True,
+                effective_order_total=pricing["effective_order_total"],
+                can_auto_complete=pricing["can_auto_complete_payment"],
+                advance_pipeline_if_early=bool(is_explicit_advance),
+            )
+            if adj.get("ok"):
+                after_prj = adj.get("after") or {}
+                new_pstage = str(after_prj.get("payment_stage") or "")
+                if new_pstage in PAYMENT_TRACK_STAGES:
+                    pay_stage_note = f" · Order Payment → *{new_pstage.replace('_', ' ').title()}*"
+                if adj.get("pipeline_advanced"):
+                    pay_stage_note += " · Pipeline → *Site Sizing / BOQ*"
                 project_undo_snapshot = {
                     "project_id": project_id,
-                    "before": {k: p.get(k) for k in prj_patch},
+                    "deltas": adj.get("applied_deltas") or {"paid_cache_inr": round(float(amount_inr), 2)},
+                    "before": adj.get("before") or {},
+                    "pipeline_advanced": bool(adj.get("pipeline_advanced")),
                 }
-                sb.table("projects").update(prj_patch).eq("id", project_id).execute()
-    elif entry_kind in ("expense", "vendor_payment") and project_id and float(amount_inr or 0) > 0 and expense_category != "loan_principal":
-        p_rows = (
-            sb.table("projects")
-            .select("id,cost_cache_inr")
-            .eq("id", project_id)
-            .limit(1)
-            .execute()
-            .data
-            or []
+    elif (
+        not is_deduped
+        and entry_kind in ("expense", "vendor_payment")
+        and project_id
+        and float(amount_inr or 0) > 0
+        and expense_category != "loan_principal"
+    ):
+        adj = db_atomic.adjust_project_financial_caches(
+            sb, project_id, cost_delta=float(amount_inr)
         )
-        if p_rows:
-            old_cost = float(p_rows[0].get("cost_cache_inr") or 0)
-            new_cost = round(old_cost + float(amount_inr), 2)
+        if adj.get("ok"):
             project_undo_snapshot = {
                 "project_id": project_id,
-                "before": {"cost_cache_inr": old_cost},
+                "deltas": adj.get("applied_deltas") or {"cost_cache_inr": round(float(amount_inr), 2)},
+                "before": adj.get("before") or {},
             }
-            sb.table("projects").update({"cost_cache_inr": new_cost}).eq("id", project_id).execute()
             pay_stage_note = f" · Order Cost Updated (+{format_inr(amount_inr)})"
 
     acc_row = sb.table("payment_accounts").select("display_name").eq("id", payment_account_id).limit(1).execute().data
@@ -157,6 +144,7 @@ async def execute_munim_financial_step(
         "ok": True,
         "status_code": 200,
         "error_kind": "none",
+        "deduped": is_deduped,
         "zoho_id": z_res.get("zoho_id"),
         "zoho_type": z_res.get("zoho_type"),
         "reference_number": ref_no,
@@ -168,25 +156,27 @@ async def execute_munim_financial_step(
 def _bump_project_doc_caches(
     sb: Any, project_id: str | None, *, amount_inr: float, cols: tuple[str, ...]
 ) -> dict[str, Any] | None:
-    """Increment one or more project financial cache columns and return an undo snapshot."""
+    """Atomically increment one or more project financial cache columns and return an undo snapshot."""
     if not project_id or amount_inr <= 0:
         return None
     pid = str(project_id)
-    p_rows = (
-        sb.table("projects")
-        .select(",".join(("id", *cols)))
-        .eq("id", pid)
-        .limit(1)
-        .execute()
-        .data
-        or []
+    amt = float(amount_inr)
+    adj = db_atomic.adjust_project_financial_caches(
+        sb,
+        pid,
+        cost_delta=amt if "cost_cache_inr" in cols else 0.0,
+        invoiced_delta=amt if "zoho_invoiced_cache" in cols else 0.0,
+        bills_delta=amt if "zoho_bills_cache" in cols else 0.0,
     )
-    if not p_rows:
+    if not adj.get("ok"):
         return None
-    before = {col: float(p_rows[0].get(col) or 0) for col in cols}
-    patch = {col: round(before[col] + float(amount_inr), 2) for col in cols}
-    sb.table("projects").update(patch).eq("id", pid).execute()
-    return {"project_id": pid, "before": before}
+    before_all = adj.get("before") or {}
+    deltas_all = adj.get("applied_deltas") or {}
+    return {
+        "project_id": pid,
+        "deltas": {col: float(deltas_all.get(col) or 0.0) for col in cols},
+        "before": {col: float(before_all.get(col) or 0.0) for col in cols},
+    }
 
 
 async def execute_munim_draft_doc_step(
@@ -228,19 +218,29 @@ async def execute_munim_draft_doc_step(
             return {
                 "ok": False,
                 "error_kind": (
-                    "transient_5xx"
-                    if goal_intelligence.is_transient_zoho_error_message(err_msg)
-                    else "validation_400"
+                    draft_res.get("error_kind")
+                    if draft_res.get("error_kind") in ("transient_5xx", "auth_401", "validation_400")
+                    else (
+                        "transient_5xx"
+                        if goal_intelligence.is_transient_zoho_error_message(err_msg)
+                        else "validation_400"
+                    )
                 ),
                 "error": {"message": err_msg},
             }
         draft_status = str(draft_res.get("status") or (draft_res.get("invoice") or {}).get("status") or "draft")
         inv_id = str((draft_res.get("invoice") or {}).get("invoice_id") or "")
-        inv_undo_snap = _bump_project_doc_caches(
-            sb, slots.get("project_id"), amount_inr=amt, cols=("zoho_invoiced_cache",)
+        is_deduped = bool(draft_res.get("deduped"))
+        inv_undo_snap = (
+            None
+            if is_deduped
+            else _bump_project_doc_caches(
+                sb, slots.get("project_id"), amount_inr=amt, cols=("zoho_invoiced_cache",)
+            )
         )
         return {
             "ok": True,
+            "deduped": is_deduped,
             "draft_status": draft_status,
             "zoho_id": inv_id or None,
             "zoho_type": "invoice",
@@ -249,8 +249,22 @@ async def execute_munim_draft_doc_step(
             "receipt": f"📄 Zoho *Draft Invoice (AR)* saved: *{party_name}* · *{format_inr(amt)}*",
         }
 
-    # supplier_draft_bill
+    # supplier_draft_bill — P0-5: reference_number dedup BEFORE business-duplicate check
     inv_no = slots.get("invoice_no")
+    ref_check = await zoho.find_existing_zoho_bill_by_reference(ref_no)
+    if not ref_check.get("ok"):
+        return ref_check
+    if ref_check.get("bill_id"):
+        return {
+            "ok": True,
+            "deduped": True,
+            "draft_status": "open",
+            "zoho_id": ref_check["bill_id"],
+            "zoho_type": "bill",
+            "reference_number": ref_no,
+            "receipt": f"🧾 Zoho *Open Bill (AP)* already saved: *{party_name}* (`{inv_no or 'AP'}`) · *{format_inr(amt)}*",
+        }
+
     dup = await zoho.check_duplicate_bill(sb, party_name, inv_no, amt)
     if dup and not slots.get("force_ignore_duplicate"):
         return {
@@ -284,21 +298,31 @@ async def execute_munim_draft_doc_step(
         return {
             "ok": False,
             "error_kind": (
-                "transient_5xx"
-                if goal_intelligence.is_transient_zoho_error_message(err_msg)
-                else "validation_400"
+                draft_res.get("error_kind")
+                if draft_res.get("error_kind") in ("transient_5xx", "auth_401", "validation_400")
+                else (
+                    "transient_5xx"
+                    if goal_intelligence.is_transient_zoho_error_message(err_msg)
+                    else "validation_400"
+                )
             ),
             "error": {"message": err_msg},
         }
     bill_obj = draft_res.get("bill") or {}
     bill_status = str(draft_res.get("status") or bill_obj.get("status") or "open")
     bill_id = str(bill_obj.get("bill_id") or "")
-    bill_undo_snap = _bump_project_doc_caches(
-        sb, slots.get("project_id"), amount_inr=amt, cols=("cost_cache_inr", "zoho_bills_cache")
+    is_deduped = bool(draft_res.get("deduped"))
+    bill_undo_snap = (
+        None
+        if is_deduped
+        else _bump_project_doc_caches(
+            sb, slots.get("project_id"), amount_inr=amt, cols=("cost_cache_inr", "zoho_bills_cache")
+        )
     )
     acc_note = f" · _{draft_res['expense_account_name']}_" if draft_res.get("expense_account_name") else ""
     return {
         "ok": True,
+        "deduped": is_deduped,
         "draft_status": bill_status,
         "zoho_id": bill_id or None,
         "zoho_type": "bill",

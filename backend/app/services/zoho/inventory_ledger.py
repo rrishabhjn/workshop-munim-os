@@ -12,6 +12,7 @@ from typing import Any, Callable
 import httpx
 
 from app.services.goal_primitives import IST, build_zoho_standard_order_tags, classify_external_error
+from app.services.zoho.bridge import zoho_http_error_result
 
 logger = logging.getLogger(__name__)
 
@@ -251,7 +252,7 @@ async def push_inventory_journal_to_zoho(
     except httpx.TimeoutException as exc:
         return {"ok": False, "status_code": None, "error_kind": "transient_5xx", "error": {"message": f"Zoho journal timeout: {exc}"}}
     except httpx.HTTPError as exc:
-        return {"ok": False, "status_code": 503, "error_kind": "transient_5xx", "error": {"message": f"Zoho journal error: {exc}"}}
+        return zoho_http_error_result(exc, prefix="Zoho journal error", as_dict_error=True)
 
 
 async def push_mixed_inventory_load_to_zoho(
@@ -471,7 +472,7 @@ async def push_mixed_inventory_load_to_zoho(
     except httpx.TimeoutException as exc:
         return {"ok": False, "status_code": None, "error_kind": "transient_5xx", "error": {"message": f"Zoho inventory request timed out: {exc}"}}
     except httpx.HTTPError as exc:
-        return {"ok": False, "status_code": 503, "error_kind": "transient_5xx", "error": {"message": f"Zoho inventory request failed: {exc}"}}
+        return zoho_http_error_result(exc, prefix="Zoho inventory request failed", as_dict_error=True)
 
 
 async def build_fifo_vendor_bill_allocations(

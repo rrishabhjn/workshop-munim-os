@@ -1,8 +1,14 @@
 """Zoho Books India integration package (Standard Plan, GST-Off Management Ledger)."""
 
 from app.config import get_settings
-from app.services.zoho.bills import check_duplicate_bill, create_draft_bill, create_draft_invoice
+from app.services.zoho.bills import (
+    check_duplicate_bill,
+    create_draft_bill,
+    create_draft_invoice,
+    find_existing_zoho_bill_by_reference,
+)
 from app.services.zoho.bridge import (
+    ZohoDedupLookupError,
     _extract_zoho_doc_project_keys,
     _find_existing_by_reference,
     ensure_project_zoho_bridge,
@@ -88,6 +94,7 @@ __all__ = [
     "CONTRA_SALARY_ACCOUNT_NAME",
     "NON_PAYEE_WORDS",
     "ROLE_STOPWORDS",
+    "ZohoDedupLookupError",
     "_extract_zoho_doc_project_keys",
     "_find_existing_by_reference",
     "_get_access_token",
@@ -117,6 +124,7 @@ __all__ = [
     "extract_project_matched_doc_amount",
     "fetch_monthly_salary_advances",
     "fetch_zoho_open_bills",
+    "find_existing_zoho_bill_by_reference",
     "find_matching_active_orders",
     "get_open_payables_summary",
     "get_settings",

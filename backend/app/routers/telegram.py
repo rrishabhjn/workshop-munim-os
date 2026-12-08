@@ -24,7 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 
 from app.config import Settings, get_settings
 from app.db import get_supabase_admin
-from app.services import agent_core, attendance_ocr, decisions_triage, goal_intelligence, inventory_ai, opening_picker, telegram_api
+from app.services import agent_core, attendance_ocr, db_atomic, decisions_triage, goal_intelligence, inventory_ai, opening_picker, telegram_api, telegram_sweeper
 from app.services.goal_primitives import (
     format_voice_receipt_header,
     merge_buffered_telegram_burst,
@@ -96,7 +96,7 @@ def _parse_iso_ts(raw: Any) -> datetime | None:
 
 
 def _verify_webhook_secret(secret_header: str | None, expected: str) -> None:
-    if expected and not hmac.compare_digest(secret_header or "", expected):
+    if not expected or not hmac.compare_digest(secret_header or "", expected):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid Telegram webhook secret token.",
@@ -135,6 +135,7 @@ def _resolve_person_by_telegram(sb: Any, telegram_user_id: int | None, fallback_
         sb.table("people")
         .select("id,full_name")
         .eq("telegram_user_id", telegram_user_id)
+        .eq("is_active", True)
         .limit(1)
         .execute()
         .data
@@ -276,12 +277,12 @@ async def _handle_agent_callback(
         if not already_answered:
             await telegram_api.answer_callback_query(cq_id, "Saving...")
         out = await agent_core.confirm_and_execute_goal(
-            sb,
-            goal_id=goal_id,
-            actor_person_id=actor_id,
-            actor_label=actor_name,
-            source_channel="telegram",
+            sb, goal_id=goal_id, actor_person_id=actor_id, actor_label=actor_name, source_channel="telegram",
         )
+        if out.get("already_processed") or out.get("already_closed"):
+            if not already_answered:
+                await telegram_api.answer_callback_query(cq_id, str(out.get("receipt") or "Already processed.")[:180])
+            return {"ok": False, "already_closed": True}
         if out.get("status") == "completed":
             kb = _build_goal_keyboard(out) or {"inline_keyboard": []}
             await telegram_api.edit_message_text(
@@ -303,51 +304,41 @@ async def _handle_agent_callback(
 
     if cmd == "ag_undo":
         undo_async = getattr(agent_core, "undo_completed_goal_async", None)
-        if undo_async is not None:
-            res = await undo_async(sb, goal_id=goal_id, actor_person_id=actor_id)
-        else:
-            res = agent_core.undo_completed_goal(sb, goal_id=goal_id, actor_person_id=actor_id)
+        res = await undo_async(sb, goal_id=goal_id, actor_person_id=actor_id) if undo_async is not None else agent_core.undo_completed_goal(sb, goal_id=goal_id, actor_person_id=actor_id)
         if not res.get("ok"):
             err_msg = str(res.get("error") or "Undo failed.")
             if not already_answered:
                 await telegram_api.answer_callback_query(cq_id, err_msg[:180])
-            await telegram_api.send_message(
-                chat_id=chat_id,
-                text=f"⚠️ *Undo nahi ho saka:* {err_msg}",
-                reply_to_message_id=message_id,
-            )
+            await telegram_api.send_message(chat_id=chat_id, text=f"⚠️ *Undo nahi ho saka:* {err_msg}", reply_to_message_id=message_id)
             return {"ok": False, "error": err_msg}
+        if res.get("already_undone"):
+            if not already_answered:
+                await telegram_api.answer_callback_query(cq_id, "Already undone.")
+            return {"ok": True, "already_undone": True}
         summary = ", ".join(res.get("reverted") or []) or "Reverted."
-        await telegram_api.edit_message_text(
-            chat_id=chat_id,
-            message_id=message_id,
-            text=f"↩️ *Undone* — {summary}",
-            reply_markup={"inline_keyboard": []},
-        )
+        await telegram_api.edit_message_text(chat_id=chat_id, message_id=message_id, text=f"↩️ *Undone* — {summary}", reply_markup={"inline_keyboard": []})
         if not already_answered:
             await telegram_api.answer_callback_query(cq_id, "Undone!")
         return {"ok": True}
 
     if cmd == "ag_park":
-        agent_core.park_goal_for_clerk(sb, goal_id)
-        await telegram_api.edit_message_text(
-            chat_id=chat_id,
-            message_id=message_id,
-            text="📥 *Parked in 'Needs Info' Queue* for Clerk review.",
-            reply_markup={"inline_keyboard": []},
-        )
+        park_res = agent_core.park_goal_for_clerk(sb, goal_id)
+        if park_res.get("already_closed"):
+            if not already_answered:
+                await telegram_api.answer_callback_query(cq_id, "This card is no longer active.")
+            return {"ok": False, "already_closed": True}
+        await telegram_api.edit_message_text(chat_id=chat_id, message_id=message_id, text="📥 *Parked in 'Needs Info' Queue* for Clerk review.", reply_markup={"inline_keyboard": []})
         if not already_answered:
             await telegram_api.answer_callback_query(cq_id, "Parked for Clerk")
         return {"ok": True}
 
     if cmd == "ag_discard":
-        agent_core.discard_goal(sb, goal_id)
-        await telegram_api.edit_message_text(
-            chat_id=chat_id,
-            message_id=message_id,
-            text="❌ *Discarded* — nothing was saved.",
-            reply_markup={"inline_keyboard": []},
-        )
+        disc_res = agent_core.discard_goal(sb, goal_id)
+        if disc_res.get("already_closed"):
+            if not already_answered:
+                await telegram_api.answer_callback_query(cq_id, "This card is no longer active.")
+            return {"ok": False, "already_closed": True}
+        await telegram_api.edit_message_text(chat_id=chat_id, message_id=message_id, text="❌ *Discarded* — nothing was saved.", reply_markup={"inline_keyboard": []})
         if not already_answered:
             await telegram_api.answer_callback_query(cq_id, "Discarded")
         return {"ok": True}
@@ -366,21 +357,13 @@ async def _handle_agent_callback(
             except json.JSONDecodeError:
                 patch = {}
         out = await agent_core.apply_slot_patch_and_resume(
-            sb,
-            goal_id=goal_id,
-            slot_patch=patch,
-            actor_person_id=actor_id,
-            actor_label=actor_name,
-            source_channel="telegram",
+            sb, goal_id=goal_id, slot_patch=patch, actor_person_id=actor_id, actor_label=actor_name, source_channel="telegram",
         )
+        if out.get("already_closed") or out.get("already_processed"):
+            return {"ok": False, "already_closed": True}
         kb = _build_goal_keyboard(out) or {"inline_keyboard": []}
         txt = f"✅ *Saved*\n{out.get('receipt')}" if out.get("status") == "completed" else (out.get("prompt") or "Updated.")
-        await telegram_api.edit_message_text(
-            chat_id=chat_id,
-            message_id=message_id,
-            text=txt,
-            reply_markup=kb,
-        )
+        await telegram_api.edit_message_text(chat_id=chat_id, message_id=message_id, text=txt, reply_markup=kb)
         return {"ok": True}
 
     if not already_answered:
@@ -764,38 +747,33 @@ async def telegram_webhook(
         if not ok_att:
             logger.warning("Ignored unauthorized Telegram attendance user_id=%s", user_id)
             return {"ok": True, "ignored": "unauthorized_user"}
-    elif (
-        settings.allowed_telegram_id_set
-        and user_id not in settings.allowed_telegram_id_set
-    ):
+    elif not settings.allowed_telegram_id_set or user_id not in settings.allowed_telegram_id_set:
         logger.warning("Ignored unauthorized Telegram user_id=%s", user_id)
         return {"ok": True, "ignored": "unauthorized_user"}
     else:
         sb = get_supabase_admin()
 
-    # 1. Idempotent update_id dedup (covers messages AND callback_query retries)
-    try:
-        sb.table("telegram_webhook_dedup").insert(
-            {
-                "telegram_update_id": int(update_id),
-                "chat_id": int(chat_id or 0),
-                "user_id": int(user_id or 0) if user_id else None,
-            }
-        ).execute()
-    except Exception as exc:
-        if any(k in str(exc).lower() for k in ("23505", "duplicate", "unique")):
-            return {"ok": True, "deduped": True}
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Webhook dedup insert failed.",
-        ) from exc
-
     if "callback_query" in update:
         cq = update["callback_query"]
+        try:
+            ing = db_atomic.ingest_telegram_update(
+                sb, update_id=int(update_id), chat_id=int(chat_id or 0),
+                user_id=int(user_id) if user_id else None, insert_buffer=False,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook dedup insert failed.") from exc
+        if ing.get("deduped"):
+            return {"ok": True, "deduped": True}
         if settings.cloud_tasks_enabled:
+            telegram_sweeper.dispatch_task_or_rollback(
+                sb, update_id=int(update_id), payload={"callback_query": cq},
+                settings=settings, delay_seconds=0.0, dispatch_fn=_dispatch_to_cloud_tasks,
+            )
             if settings.telegram_bot_token:
-                await telegram_api.answer_callback_query(str(cq.get("id") or ""), "Working...")
-            _dispatch_to_cloud_tasks({"callback_query": cq}, settings, delay_seconds=0.0)
+                try:
+                    await telegram_api.answer_callback_query(str(cq.get("id") or ""), "Working...")
+                except Exception:
+                    pass
         else:
             background_tasks.add_task(_handle_agent_callback, sb, cq)
         return {"ok": True, "queued": True}
@@ -804,31 +782,36 @@ async def telegram_webhook(
     if not msg or not chat_id or not user_id:
         return {"ok": True}
 
-    # 2. Insert into 2.5s burst buffer
-    sb.table("telegram_inbox_buffer").insert(
-        {
-            "telegram_update_id": int(update_id),
-            "chat_id": int(chat_id),
-            "user_id": int(user_id),
-            "domain_channel": domain_channel,
-            "message_id": msg.get("message_id"),
-            "reply_to_message_id": (msg.get("reply_to_message") or {}).get("message_id"),
-            "media_group_id": msg.get("media_group_id"),
-            "raw_payload": update,
-            "status": "buffered",
-        }
-    ).execute()
+    # 1+2. Atomic dedup + 2.5s burst buffer insert
+    try:
+        ing = db_atomic.ingest_telegram_update(
+            sb, update_id=int(update_id), chat_id=int(chat_id), user_id=int(user_id),
+            insert_buffer=True, domain_channel=domain_channel,
+            message_id=msg.get("message_id"),
+            reply_to_message_id=(msg.get("reply_to_message") or {}).get("message_id"),
+            media_group_id=msg.get("media_group_id"), raw_payload=update,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook dedup insert failed.") from exc
+    if ing.get("deduped"):
+        return {"ok": True, "deduped": True}
 
     worker_payload = {"chat_id": int(chat_id), "user_id": int(user_id)}
     if settings.cloud_tasks_enabled:
-        _dispatch_to_cloud_tasks(
-            worker_payload,
-            settings,
-            delay_seconds=settings.telegram_burst_debounce_seconds,
+        telegram_sweeper.dispatch_task_or_rollback(
+            sb, update_id=int(update_id), payload=worker_payload, settings=settings,
+            delay_seconds=settings.telegram_burst_debounce_seconds, dispatch_fn=_dispatch_to_cloud_tasks,
         )
     else:
         background_tasks.add_task(process_debounced_burst, int(chat_id), int(user_id), True)
 
+    try:
+        telegram_sweeper.sweep_stale_telegram_buffers(
+            sb, settings, dispatch_fn=_dispatch_to_cloud_tasks, local_process_fn=process_debounced_burst,
+            background_tasks=background_tasks, exclude_pair=(int(chat_id), int(user_id)), limit=5,
+        )
+    except Exception:
+        pass
     return {"ok": True, "buffered": True}
 
 
@@ -838,13 +821,8 @@ async def telegram_worker(
     x_cron_secret: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    if settings.cron_auth_secret and not hmac.compare_digest(
-        x_cron_secret or "", settings.cron_auth_secret
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid task worker secret.",
-        )
+    if not settings.cron_auth_secret or not hmac.compare_digest(x_cron_secret or "", settings.cron_auth_secret):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid task worker secret.")
     payload: dict[str, Any] = await request.json()
     if isinstance(payload.get("callback_query"), dict):
         return await _handle_agent_callback(
@@ -863,13 +841,8 @@ async def goal_retry_worker(
     x_cron_secret: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    if settings.cron_auth_secret and not hmac.compare_digest(
-        x_cron_secret or "", settings.cron_auth_secret
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid task worker secret.",
-        )
+    if not settings.cron_auth_secret or not hmac.compare_digest(x_cron_secret or "", settings.cron_auth_secret):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid task worker secret.")
     payload: dict[str, Any] = await request.json()
     goal_id = str(payload.get("goal_id") or "")
     if not goal_id:

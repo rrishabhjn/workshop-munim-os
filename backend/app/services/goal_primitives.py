@@ -470,17 +470,18 @@ def claim_goal_for_execution(
         return rows[0]
     cur = sb.table("agent_goals").select("id,status,updated_at").eq("id", goal_id).limit(1).execute().data or []
     if cur and cur[0].get("status") == "executing":
-        ts = _parse_goal_utc(cur[0].get("updated_at"))
+        raw_ts = cur[0].get("updated_at")
+        ts = _parse_goal_utc(raw_ts)
         if ts and (now_utc - ts).total_seconds() > 90:
-            reclaimed = (
+            q = (
                 sb.table("agent_goals")
                 .update({"status": "executing", "updated_at": now_utc.isoformat()})
                 .eq("id", goal_id)
                 .eq("status", "executing")
-                .execute()
-                .data
-                or []
             )
+            if raw_ts is not None:
+                q = q.eq("updated_at", raw_ts)
+            reclaimed = q.execute().data or []
             return reclaimed[0] if reclaimed else None
     return None
 

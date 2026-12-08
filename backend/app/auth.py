@@ -82,7 +82,7 @@ def verify_telegram_init_data(
             detail="Missing Telegram user payload.",
         ) from exc
 
-    if allowed_ids and telegram_user_id not in allowed_ids:
+    if not allowed_ids or telegram_user_id not in allowed_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Telegram user is not allowlisted.",
@@ -158,8 +158,8 @@ def verify_supabase_bearer_token(
             detail="Authenticated user has no email.",
         )
 
-    if settings.allowed_email_set and email not in settings.allowed_email_set:
-        # Also check app_users table in case allowlist is managed dynamically
+    if email not in settings.allowed_email_set:
+        # Check active app_users table when email isn't in static env allowlist (never fail open)
         res = (
             sb.table("app_users")
             .select("id, full_name")

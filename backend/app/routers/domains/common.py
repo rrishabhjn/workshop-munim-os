@@ -129,6 +129,7 @@ def _resolve_actor_flags(
             sb.table("people")
             .select(select_cols)
             .eq("telegram_user_id", int(user.identifier))
+            .eq("is_active", True)
             .limit(1)
             .execute()
             .data
@@ -139,6 +140,7 @@ def _resolve_actor_flags(
             sb.table("people")
             .select(select_cols)
             .ilike("email", user.identifier)
+            .eq("is_active", True)
             .limit(1)
             .execute()
             .data
@@ -157,7 +159,7 @@ def _resolve_actor_flags(
             can_attendance,
         )
     else:
-        result = (None, user.display_name, True, False, False)
+        result = (None, user.display_name, False, False, False)
 
     if use_cache:
         with _ACTOR_CACHE_LOCK:

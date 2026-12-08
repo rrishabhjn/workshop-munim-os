@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from app.services.goal_primitives import IST, build_zoho_standard_order_tags, classify_external_error
+from app.services.zoho.bridge import zoho_http_error_result
 from app.services.zoho.inventory_ledger import _clean_zoho_text, _extract_zoho_error
 
 logger = logging.getLogger(__name__)
@@ -236,12 +237,7 @@ async def post_site_labor_journal_to_zoho(
         }
     except httpx.HTTPError as exc:
         logger.warning("Zoho post_site_labor_journal_to_zoho HTTP error: %s", exc)
-        return {
-            "ok": False,
-            "status_code": 502,
-            "error_kind": "transient_5xx",
-            "error": {"message": f"Zoho Journal HTTP error: {exc}"},
-        }
+        return zoho_http_error_result(exc, prefix="Zoho Journal HTTP error", default_status=502, as_dict_error=True)
 
 
 def _norm_space(val: Any) -> str:

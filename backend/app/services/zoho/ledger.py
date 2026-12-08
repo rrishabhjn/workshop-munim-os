@@ -17,6 +17,7 @@ from app.services.goal_primitives import (
     get_expense_category_label,
     normalize_or_infer_expense_category,
 )
+from app.services.zoho.bridge import zoho_http_error_result
 
 
 def _pkg() -> Any:
@@ -808,9 +809,4 @@ async def push_management_entry_to_zoho(
             "error": {"message": f"Zoho timeout: {exc}"},
         }
     except httpx.HTTPError as exc:
-        return {
-            "ok": False,
-            "status_code": 503,
-            "error_kind": "transient_5xx",
-            "error": {"message": f"Zoho network error: {exc}"},
-        }
+        return zoho_http_error_result(exc, prefix="Zoho network error", as_dict_error=True)

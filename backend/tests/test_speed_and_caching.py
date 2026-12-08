@@ -109,7 +109,7 @@ def test_actor_flags_and_lookups_caches_and_invalidation():
     clear_domain_caches()
     try:
         sb_mock = MagicMock(spec=["table"])
-        sb_mock.table.return_value.select.return_value.ilike.return_value.limit.return_value.execute.return_value = SimpleNamespace(
+        sb_mock.table.return_value.select.return_value.ilike.return_value.eq.return_value.limit.return_value.execute.return_value = SimpleNamespace(
             data=[
                 {
                     "id": "p-1",

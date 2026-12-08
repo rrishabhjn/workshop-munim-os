@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from app.services.goal_primitives import build_zoho_standard_order_tags, classify_external_error
+from app.services.zoho.bridge import zoho_http_error_result
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,27 @@ async def _resolve_doc_order_tags(
         custom_field_api_name=settings.zoho_project_custom_field,
     )
     return bridge, order_tags
+
+
+async def find_existing_zoho_bill_by_reference(
+    reference_number: str | None,
+) -> dict[str, Any]:
+    """Pre-check Zoho /bills by reference_number so retries dedup before duplicate-bill checks."""
+    if not reference_number:
+        return {"ok": True, "bill_id": None}
+    pkg = _pkg()
+    settings = pkg.get_settings()
+    if not settings.zoho_enabled:
+        return {"ok": True, "bill_id": None}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            existing_bill_id = await pkg._find_existing_by_reference(
+                client, "/bills", "bills", "bill_id", reference_number
+            )
+            return {"ok": True, "bill_id": existing_bill_id or None}
+    except httpx.HTTPError as exc:
+        logger.warning("Zoho bill reference lookup failed: %s", exc)
+        return zoho_http_error_result(exc, prefix="Zoho bill reference lookup failed", as_dict_error=True)
 
 
 async def check_duplicate_bill(
@@ -283,12 +305,7 @@ async def create_draft_bill(
         }
     except httpx.HTTPError as exc:
         logger.warning("Zoho create_draft_bill failed: %s", exc)
-        return {
-            "stubbed": False,
-            "status_code": 503,
-            "error_kind": "transient_5xx",
-            "error": f"Zoho request failed: {exc}",
-        }
+        return zoho_http_error_result(exc, prefix="Zoho request failed", as_dict_error=False)
 
 
 async def create_draft_invoice(
@@ -392,9 +409,4 @@ async def create_draft_invoice(
         }
     except httpx.HTTPError as exc:
         logger.warning("Zoho create_draft_invoice failed: %s", exc)
-        return {
-            "stubbed": False,
-            "status_code": 503,
-            "error_kind": "transient_5xx",
-            "error": f"Zoho request failed: {exc}",
-        }
+        return zoho_http_error_result(exc, prefix="Zoho request failed", as_dict_error=False)

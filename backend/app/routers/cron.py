@@ -7,14 +7,15 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from app.config import Settings, get_settings
 from app.db import get_supabase_admin
-from app.services import sheets_backup, step_executors, telegram_api, zoho
+from app.routers import telegram as telegram_router
+from app.services import sheets_backup, step_executors, telegram_api, telegram_sweeper, zoho
 from app.services.goal_primitives import IST, format_inr
 
 router = APIRouter(prefix="/cron", tags=["cron"])
 
 
 def _verify_cron_secret(header_val: str | None, expected: str) -> None:
-    if expected and not hmac.compare_digest(header_val or "", expected):
+    if not expected or not hmac.compare_digest(header_val or "", expected):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid cron auth secret.",
@@ -206,6 +207,16 @@ async def morning_brief(
                 )
                 sent_targets.append(f"fallback:{fallback}")
 
+    try:
+        await telegram_sweeper.sweep_stale_telegram_buffers_async(
+            sb,
+            settings,
+            dispatch_fn=telegram_router._dispatch_to_cloud_tasks,
+            local_process_fn=telegram_router.process_debounced_burst,
+            limit=20,
+        )
+    except Exception:
+        pass
     return {"ok": True, "sent_targets": sent_targets}
 
 
@@ -228,9 +239,39 @@ async def nightly_sync(
     pulse_res = await zoho.sync_owner_pulse_snapshot(sb)
     prj_sync_res = await zoho.sync_project_financial_caches(sb)
     sheet_res = await asyncio.to_thread(_run_nightly_sheets_and_cleanup, sb)
+    swept: list[tuple[int, int]] = []
+    try:
+        swept = await telegram_sweeper.sweep_stale_telegram_buffers_async(
+            sb,
+            settings,
+            dispatch_fn=telegram_router._dispatch_to_cloud_tasks,
+            local_process_fn=telegram_router.process_debounced_burst,
+            limit=20,
+        )
+    except Exception:
+        pass
     return {
         "ok": True,
         "zoho_pulse": pulse_res,
         "project_caches": prj_sync_res,
         "sheets": sheet_res,
+        **({"swept_buffers": len(swept)} if swept else {}),
     }
+
+
+@router.post("/sweep-telegram-buffer")
+async def sweep_telegram_buffer_endpoint(
+    x_cron_secret: str | None = Header(default=None),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Re-dispatch any orphaned buffered Telegram updates older than 30 seconds."""
+    _verify_cron_secret(x_cron_secret, settings.cron_auth_secret)
+    sb = get_supabase_admin()
+    swept = await telegram_sweeper.sweep_stale_telegram_buffers_async(
+        sb,
+        settings,
+        dispatch_fn=telegram_router._dispatch_to_cloud_tasks,
+        local_process_fn=telegram_router.process_debounced_burst,
+        limit=20,
+    )
+    return {"ok": True, "swept_count": len(swept), "pairs": [list(p) for p in swept]}

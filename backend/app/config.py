@@ -106,6 +106,24 @@ class Settings(BaseSettings):
         )
 
 
+def validate_production_security(settings: Settings) -> None:
+    """Refuse container startup in production if critical auth/webhook secrets are blank."""
+    if settings.app_env != "production":
+        return
+    missing: list[str] = []
+    if not (settings.telegram_webhook_secret or "").strip():
+        missing.append("TELEGRAM_WEBHOOK_SECRET")
+    if not (settings.cron_auth_secret or "").strip():
+        missing.append("CRON_AUTH_SECRET")
+    if not settings.allowed_telegram_id_set:
+        missing.append("ALLOWED_TELEGRAM_USER_IDS")
+    if missing:
+        raise RuntimeError(
+            "Production security misconfiguration — missing required settings: "
+            + ", ".join(missing)
+        )
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

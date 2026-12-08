@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
 import time
@@ -7,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import get_settings
+from app.config import get_settings, validate_production_security
 from app.logging_config import (
     bind_request_context,
     configure_logging,
@@ -24,11 +25,18 @@ configure_logging(
 )
 logger = logging.getLogger("workshop_munim.http")
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    validate_production_security(get_settings())
+    yield
+
+
 app = FastAPI(
     title="Workshop Munim OS API",
     version="0.2.0",
     docs_url="/docs" if settings.app_env != "production" else None,
     redoc_url=None,
+    lifespan=lifespan,
 )
 
 

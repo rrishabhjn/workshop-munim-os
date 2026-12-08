@@ -8,7 +8,7 @@ import hashlib
 import re
 from typing import Any
 
-from app.services import zoho
+from app.services import db_atomic, zoho
 from app.services.goal_primitives import IST, format_inr
 from app.services.step_executors.common import sanitize_iso_date
 
@@ -261,9 +261,14 @@ def apply_direct_opening_count_edit(
         weighted_avg_fn=weighted_avg_fn,
         issue_cost_fn=issue_cost_fn,
     )
-    sb.table("inventory_items").update(
-        {"on_hand_qty": new_qty, "avg_unit_cost_inr": new_avg, "last_purchase_rate_inr": new_last}
-    ).eq("id", sku_id).execute()
+    db_atomic.apply_inventory_stock_movement(
+        sb,
+        sku_id=sku_id,
+        mode="direct_set",
+        target_qty=new_qty,
+        target_avg=new_avg,
+        target_last=new_last,
+    )
 
     deactivated = maybe_deactivate_unused_opening_sku(sb, sku_id)
     receipt = (
@@ -660,7 +665,14 @@ def recompute_sku_after_movement_undo(
 
     mov_id = str(mov_row.get("id") or "")
     if not has_newer and not qty_drifted and before_sku:
-        sb.table("inventory_items").update(before_sku).eq("id", sku_id).execute()
+        db_atomic.apply_inventory_stock_movement(
+            sb,
+            sku_id=sku_id,
+            mode="direct_set",
+            target_qty=float(before_sku.get("on_hand_qty") or 0),
+            target_avg=float(before_sku.get("avg_unit_cost_inr") or 0),
+            target_last=float(before_sku.get("last_purchase_rate_inr") or 0),
+        )
         if str(mov_row.get("settlement_mode") or "").lower() == "opening_balance":
             maybe_deactivate_unused_opening_sku(sb, sku_id, all_movs=all_movs, exclude_mov_ids={mov_id})
         elif snap.get("created_sku") and float(before_sku.get("on_hand_qty") or 0) == 0:
@@ -683,9 +695,14 @@ def recompute_sku_after_movement_undo(
             weighted_avg_fn=weighted_avg_fn,
             issue_cost_fn=issue_cost_fn,
         )
-        sb.table("inventory_items").update(
-            {"on_hand_qty": qty, "avg_unit_cost_inr": avg, "last_purchase_rate_inr": last_rate}
-        ).eq("id", sku_id).execute()
+        db_atomic.apply_inventory_stock_movement(
+            sb,
+            sku_id=sku_id,
+            mode="direct_set",
+            target_qty=qty,
+            target_avg=avg,
+            target_last=last_rate,
+        )
         maybe_deactivate_unused_opening_sku(sb, sku_id, all_movs=all_movs, exclude_mov_ids={mov_id})
         return
 
@@ -699,7 +716,11 @@ def recompute_sku_after_movement_undo(
     else:
         rem_val = max((cur_qty * cur_avg) - signed_val, 0.0)
         new_avg = round(rem_val / target_qty, 2)
-    sb.table("inventory_items").update(
-        {"on_hand_qty": target_qty, "avg_unit_cost_inr": new_avg}
-    ).eq("id", sku_id).execute()
+    db_atomic.apply_inventory_stock_movement(
+        sb,
+        sku_id=sku_id,
+        mode="direct_set",
+        target_qty=target_qty,
+        target_avg=new_avg,
+    )
     maybe_deactivate_unused_opening_sku(sb, sku_id, all_movs=all_movs, exclude_mov_ids={mov_id})

@@ -201,7 +201,7 @@ def _sync_goal_opening_lines(
     sb: Any,
     goal_row: dict[str, Any],
     lines: list[dict[str, Any]],
-) -> tuple[dict[str, Any], str]:
+) -> tuple[dict[str, Any], str] | None:
     """Persist updated line exclusions, refresh duplicate warning, steps & confirmation card text."""
     gid = str(goal_row["id"])
     slots = dict(goal_row.get("collected_slots") or {})
@@ -217,13 +217,23 @@ def _sync_goal_opening_lines(
         if "slots" in steps[0]:
             steps[0]["slots"] = slots
 
-    sb.table("agent_goals").update(
-        {
-            "collected_slots": slots,
-            "pending_prompt": prompt_text,
-            "steps": steps,
-        }
-    ).eq("id", gid).execute()
+    updated = (
+        sb.table("agent_goals")
+        .update(
+            {
+                "collected_slots": slots,
+                "pending_prompt": prompt_text,
+                "steps": steps,
+            }
+        )
+        .eq("id", gid)
+        .in_("status", ["awaiting_confirmation", "gathering_info"])
+        .execute()
+        .data
+        or []
+    )
+    if not updated:
+        return None
     return slots, prompt_text
 
 
@@ -276,7 +286,12 @@ async def handle_opening_picker_callback(
     elif cmd == "ag_oback":
         picker_mode = False
 
-    updated_slots, prompt_text = _sync_goal_opening_lines(sb, goal_row, lines)
+    synced = _sync_goal_opening_lines(sb, goal_row, lines)
+    if synced is None:
+        if not already_answered:
+            await telegram_api.answer_callback_query(cq_id, "This card is no longer active.")
+        return {"ok": False}
+    updated_slots, prompt_text = synced
     kb = build_opening_confirm_keyboard(
         {"goal_id": goal_id, "status": goal_row.get("status"), "collected_slots": updated_slots},
         picker_mode=picker_mode,

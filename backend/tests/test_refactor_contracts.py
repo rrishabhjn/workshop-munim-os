@@ -80,6 +80,7 @@ def test_fastapi_route_inventory_and_wave0_removal():
         "/tasks/goal-retry",
         "/cron/morning-brief",
         "/cron/nightly-sync",
+        "/cron/sweep-telegram-buffer",
     }
     missing = expected_active - paths
     assert not missing, f"Missing expected active routes: {sorted(missing)}"

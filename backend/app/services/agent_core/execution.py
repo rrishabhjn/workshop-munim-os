@@ -25,6 +25,16 @@ from app.services.agent_core.formatting import (
     _default_missing_question,
     _format_confirmation_summary,
 )
+from app.services.agent_core.goal_transitions import (
+    OPEN_GOAL_STATUSES,
+    checkpoint_goal_step,
+    closed_goal_response,
+    execute_sync_goal_undo,
+    guarded_discard_goal,
+    guarded_park_goal,
+    persist_step_crash,
+    transition_goal_status,
+)
 from app.services.agent_core.schemas import (
     ErrorRepairProposal,
     _inline_json_schema,
@@ -111,19 +121,26 @@ async def confirm_and_execute_goal(
                 for d in (claimed.get("turn_digest") or [])
                 if isinstance(d, dict)
             )
-            res = await pkg._run_single_step(
-                sb,
-                goal_id=goal_id,
-                step_index=idx,
-                op=str(op),
-                slots=step_slots,
-                actor_person_id=actor_person_id,
-                actor_label=actor_label,
-                source_channel=source_channel,
-                heard_transcript=heard,
-                goal_domain_scope=claimed.get("domain_scope"),
-                turn_digest_text=" ".join(filter(None, [digest_blob, str(claimed.get("summary_title") or "")])),
-            )
+            try:
+                res = await pkg._run_single_step(
+                    sb,
+                    goal_id=goal_id,
+                    step_index=idx,
+                    op=str(op),
+                    slots=step_slots,
+                    actor_person_id=actor_person_id,
+                    actor_label=actor_label,
+                    source_channel=source_channel,
+                    heard_transcript=heard,
+                    goal_domain_scope=claimed.get("domain_scope"),
+                    turn_digest_text=" ".join(filter(None, [digest_blob, str(claimed.get("summary_title") or "")])),
+                )
+            except Exception as exc:
+                logger.exception("Unhandled error executing step %s of goal %s", idx, goal_id)
+                return persist_step_crash(
+                    sb, goal_id, op=str(op), step=step, steps=steps, slots=slots,
+                    undo_ids=undo_ids, summary_title=claimed.get("summary_title"), exc=exc,
+                )
 
             if res.get("ok"):
                 step["status"] = "succeeded"
@@ -135,6 +152,7 @@ async def confirm_and_execute_goal(
                     slots["project_id"] = res["project_id"]
                 if res.get("customer_id"):
                     slots["customer_id"] = res["customer_id"]
+                checkpoint_goal_step(sb, goal_id, steps=steps, slots=slots, undo_ids=undo_ids)
                 continue
 
             # Step failed: distinguish Transient 5xx/429 vs Validation 400!
@@ -655,6 +673,8 @@ async def apply_slot_patch_and_resume(
     if not rows:
         return {"ok": False, "error": "Goal not found."}
     g = rows[0]
+    if g.get("status") not in OPEN_GOAL_STATUSES:
+        return closed_goal_response(goal_id, g.get("status"))
     prior_slots = dict(g.get("collected_slots") or {})
     explicit_op = str(slot_patch["operation_kind"]).strip() if slot_patch.get("operation_kind") else None
     merged_slots = _sanitize_gemini_nulls({**prior_slots, **slot_patch})
@@ -692,8 +712,12 @@ async def apply_slot_patch_and_resume(
             if len(still_missing) == 1
             else []
         )
-        sb.table("agent_goals").update(
-            {
+        updated = transition_goal_status(
+            sb,
+            goal_id,
+            allowed_from=OPEN_GOAL_STATUSES,
+            to_status="gathering_info",
+            patch={
                 "collected_slots": merged_slots,
                 "missing_slots": still_missing,
                 "pending_prompt": next_prompt,
@@ -701,9 +725,10 @@ async def apply_slot_patch_and_resume(
                 "steps": steps,
                 "project_id": merged_slots.get("project_id"),
                 "customer_id": merged_slots.get("customer_id"),
-                "status": "gathering_info",
-            }
-        ).eq("id", goal_id).execute()
+            },
+        )
+        if not updated:
+            return closed_goal_response(goal_id)
         return {
             "goal_id": goal_id,
             "status": "gathering_info",
@@ -727,8 +752,12 @@ async def apply_slot_patch_and_resume(
     if (g.get("status") == "gathering_info" or is_guard_toggle) and not is_auto_commit:
         confirm_card_text = _format_confirmation_summary(op, merged_slots, target_before_row, sb=sb)
         next_choices = build_financial_guard_choices(op, merged_slots)
-        sb.table("agent_goals").update(
-            {
+        updated = transition_goal_status(
+            sb,
+            goal_id,
+            allowed_from=OPEN_GOAL_STATUSES,
+            to_status="awaiting_confirmation",
+            patch={
                 "collected_slots": merged_slots,
                 "missing_slots": [],
                 "pending_prompt": confirm_card_text,
@@ -736,9 +765,10 @@ async def apply_slot_patch_and_resume(
                 "steps": steps,
                 "project_id": merged_slots.get("project_id"),
                 "customer_id": merged_slots.get("customer_id"),
-                "status": "awaiting_confirmation",
-            }
-        ).eq("id", goal_id).execute()
+            },
+        )
+        if not updated:
+            return closed_goal_response(goal_id)
         return {
             "goal_id": goal_id,
             "status": "awaiting_confirmation",
@@ -749,16 +779,21 @@ async def apply_slot_patch_and_resume(
             "collected_slots": merged_slots,
         }
 
-    sb.table("agent_goals").update(
-        {
+    updated = transition_goal_status(
+        sb,
+        goal_id,
+        allowed_from=OPEN_GOAL_STATUSES,
+        to_status="awaiting_confirmation",
+        patch={
             "collected_slots": merged_slots,
             "missing_slots": [],
             "steps": steps,
             "project_id": merged_slots.get("project_id"),
             "customer_id": merged_slots.get("customer_id"),
-            "status": "awaiting_confirmation",
-        }
-    ).eq("id", goal_id).execute()
+        },
+    )
+    if not updated:
+        return closed_goal_response(goal_id)
 
     return await pkg.confirm_and_execute_goal(
         sb,
@@ -781,6 +816,8 @@ def edit_open_goal_slots(
     if not rows:
         return {"ok": False, "error": "Goal not found."}
     g = rows[0]
+    if g.get("status") not in OPEN_GOAL_STATUSES:
+        return closed_goal_response(goal_id, g.get("status"))
     prior_slots = dict(g.get("collected_slots") or {})
     merged_slots = _sanitize_gemini_nulls({**prior_slots, **slot_patch})
     _sanitize_and_resolve_slot_ids(
@@ -801,16 +838,21 @@ def edit_open_goal_slots(
     target_before_row = _fetch_target_row_for_slots(sb, op, merged_slots)
     confirm_card_text = _format_confirmation_summary(op, merged_slots, target_before_row, sb=sb)
 
-    sb.table("agent_goals").update(
-        {
+    updated = transition_goal_status(
+        sb,
+        goal_id,
+        allowed_from=OPEN_GOAL_STATUSES,
+        to_status="awaiting_confirmation",
+        patch={
             "collected_slots": merged_slots,
             "missing_slots": [],
             "pending_prompt": confirm_card_text,
             "repair_options": [],
             "steps": steps,
-            "status": "awaiting_confirmation",
-        }
-    ).eq("id", goal_id).execute()
+        },
+    )
+    if not updated:
+        return {"ok": False, "error": "Goal is no longer open for editing."}
 
     return {
         "ok": True,
@@ -829,48 +871,7 @@ def undo_completed_goal(
     sb: Any, *, goal_id: str, actor_person_id: str | None = None
 ) -> dict[str, Any]:
     """1-tap [↩️ Undo] for auto-committed Production stage moves AND low-risk Master/Order edits."""
-    rows = sb.table("agent_goals").select("*").eq("id", goal_id).limit(1).execute().data or []
-    if not rows:
-        return {"ok": False, "error": "Goal not found."}
-    g = rows[0]
-    if g.get("status") == "undone":
-        return {"ok": True, "already_undone": True, "reverted": []}
-    event_ids = list(g.get("undo_event_ids") or [])
-    reverted = step_executors.undo_stage_events(sb, event_ids, actor_person_id=actor_person_id)
-
-    entity_undos = [
-        (s.get("result") or {}).get("entity_undo")
-        for s in (g.get("steps") or [])
-        if (s.get("result") or {}).get("entity_undo")
-    ]
-    for item in reversed(entity_undos):
-        table = item.get("table")
-        rec_id = item.get("record_id")
-        snap = item.get("prior_snapshot") or {}
-        if table and rec_id and snap:
-            sb.table(table).update(snap).eq("id", rec_id).execute()
-            for prj_undo in item.get("cascaded_projects_before") or []:
-                if prj_undo.get("id") and prj_undo.get("patch"):
-                    sb.table("projects").update(prj_undo["patch"]).eq("id", prj_undo["id"]).execute()
-            z_cid = item.get("zoho_contact_id")
-            if z_cid and table in ("customers", "vendors"):
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(
-                        zoho.sync_existing_zoho_contact(
-                            z_cid,
-                            name=snap.get("full_name") or snap.get("canonical_name"),
-                            phone=snap.get("phone") or "",
-                            gstin=snap.get("gstin") if table == "vendors" else None,
-                            replace_notes=snap.get("notes") or "",
-                        )
-                    )
-                except RuntimeError:
-                    pass
-            reverted.append(f"Reverted {table[:-1] if table.endswith('s') else table} update")
-
-    sb.table("agent_goals").update({"status": "undone"}).eq("id", goal_id).execute()
-    return {"ok": True, "reverted": reverted}
+    return execute_sync_goal_undo(sb, goal_id=goal_id, actor_person_id=actor_person_id)
 
 
 async def undo_completed_goal_async(
@@ -883,14 +884,10 @@ async def undo_completed_goal_async(
 
 
 def park_goal_for_clerk(sb: Any, goal_id: str) -> dict[str, Any]:
-    """1-tap [📥 Let Clerk Fix Later] -> routes goal to Needs Info queue."""
-    sb.table("agent_goals").update({"status": "parked_for_clerk"}).eq("id", goal_id).execute()
-    return {"ok": True, "goal_id": goal_id, "status": "parked_for_clerk"}
+    """1-tap [📥 Let Clerk Fix Later] -> routes open goal to Needs Info queue."""
+    return guarded_park_goal(sb, goal_id)
 
 
 def discard_goal(sb: Any, goal_id: str) -> dict[str, Any]:
     """Explicit user discard (the ONLY way an unfinished goal closes besides completion)."""
-    sb.table("agent_goals").update(
-        {"status": "discarded", "resolved_at": datetime.now(timezone.utc).isoformat()}
-    ).eq("id", goal_id).execute()
-    return {"ok": True, "goal_id": goal_id, "status": "discarded"}
+    return guarded_discard_goal(sb, goal_id)
