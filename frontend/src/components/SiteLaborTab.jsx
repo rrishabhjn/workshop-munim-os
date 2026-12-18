@@ -41,6 +41,7 @@ export default function SiteLaborTab({ people, onMutated }) {
   const [tagProjectId, setTagProjectId] = useState("");
   const [tagging, setTagging] = useState(false);
   const [postingGroupKey, setPostingGroupKey] = useState("");
+  const [relinkingLabel, setRelinkingLabel] = useState("");
 
   // Quick Manual Crew Log State
   const [manualProjectId, setManualProjectId] = useState("");
@@ -85,6 +86,7 @@ export default function SiteLaborTab({ people, onMutated }) {
   );
   const attendanceRows = useMemo(() => data?.attendance_rows || [], [data]);
   const unpostedGroups = data?.unposted_site_groups || [];
+  const unlinkedCustomSites = data?.unlinked_custom_sites || [];
   const allocations = data?.allocations || [];
   const isLocked = Boolean(data?.is_locked);
 
@@ -158,6 +160,36 @@ export default function SiteLaborTab({ people, onMutated }) {
       toast.error(msg);
     } finally {
       setTagging(false);
+    }
+  }
+
+  async function handleRelinkCustomSite({ raw_label, target_project_id, new_site_name }) {
+    if (!raw_label) return;
+    setRelinkingLabel(raw_label);
+    setError("");
+    try {
+      const res = await apiFetch("/api/munim/site-labor/relink-custom-site", {
+        method: "POST",
+        body: JSON.stringify({
+          raw_label,
+          target_project_id: target_project_id || null,
+          new_site_name: new_site_name || null,
+          month,
+        }),
+      });
+      toast.success(
+        `Relinked ${res.updated_count} row(s) from "${raw_label}" to ${
+          res.customer_name || res.project_code || "Customer Order"
+        }`
+      );
+      await loadSiteLabor(month);
+      if (onMutated) onMutated();
+    } catch (err) {
+      const msg = parseErrorMessage(err, "Failed relinking custom site");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setRelinkingLabel("");
     }
   }
 
@@ -379,6 +411,9 @@ export default function SiteLaborTab({ people, onMutated }) {
           month={month}
           isLocked={isLocked}
           unpostedGroups={unpostedGroups}
+          unlinkedCustomSites={unlinkedCustomSites}
+          relinkingLabel={relinkingLabel}
+          handleRelinkCustomSite={handleRelinkCustomSite}
           postingGroupKey={postingGroupKey}
           handlePostGroup={handlePostGroup}
           orders={orders}

@@ -11,6 +11,7 @@ import sys
 from typing import Any
 
 from app.services import goal_intelligence, inventory_ai, labor_ai, step_executors, zoho
+from app.services.agent_core import smart_ap
 from app.services.agent_core.financial_amendments import (
     apply_financial_slot_patch_adjustments,
     build_financial_guard_choices,
@@ -567,6 +568,7 @@ async def _run_single_step(
             expense_category=slots.get("expense_category"),
             account_name=slots.get("account_name"),
             is_explicit_advance=is_explicit_advance,
+            allow_vendor_create=not bool(slots.get("matched_customer_as_site")),
         )
     if op == "void_prior_goal":
         return await execute_void_prior_goal_step(
@@ -726,27 +728,46 @@ async def apply_slot_patch_and_resume(
         op in ("update_customer", "update_vendor", "update_person", "update_order_details")
         and not is_high_sensitivity_master_mutation(op, merged_slots, target_before_row)
     )
+    if (
+        g.get("status") == "gathering_info"
+        and op in ("expense", "vendor_payment")
+        and not merged_slots.get("force_direct_expense")
+        and not is_auto_commit
+    ):
+        op, merged_slots = await smart_ap.apply_smart_ap_matching(sb, op=op, slots=merged_slots)
+        steps = _build_steps_for_slots(op, merged_slots)
     is_guard_toggle = g.get("status") == "awaiting_confirmation" and any(
         k in slot_patch
-        for k in ("force_direct_expense", "skip_amend_check", "auto_create_site_order", "skip_site_prompt")
+        for k in (
+            "force_direct_expense",
+            "skip_amend_check",
+            "auto_create_site_order",
+            "skip_site_prompt",
+            "convert_to_lump_sum_bill",
+        )
     )
     if (g.get("status") == "gathering_info" or is_guard_toggle) and not is_auto_commit:
         confirm_card_text = _format_confirmation_summary(op, merged_slots, target_before_row, sb=sb)
         next_choices = build_financial_guard_choices(op, merged_slots)
+        goal_patch: dict[str, Any] = {
+            "collected_slots": merged_slots,
+            "missing_slots": [],
+            "pending_prompt": confirm_card_text,
+            "repair_options": next_choices,
+            "steps": steps,
+            "project_id": merged_slots.get("project_id"),
+            "customer_id": merged_slots.get("customer_id"),
+        }
+        if slot_patch.get("convert_to_lump_sum_bill"):
+            goal_patch["goal_type"] = "supplier_bill"
+            goal_patch["domain_scope"] = "munim"
+            goal_patch["summary_title"] = f"Supplier Draft Bill: {merged_slots.get('party_name') or 'Vendor'}"[:180]
         updated = transition_goal_status(
             sb,
             goal_id,
             allowed_from=OPEN_GOAL_STATUSES,
             to_status="awaiting_confirmation",
-            patch={
-                "collected_slots": merged_slots,
-                "missing_slots": [],
-                "pending_prompt": confirm_card_text,
-                "repair_options": next_choices,
-                "steps": steps,
-                "project_id": merged_slots.get("project_id"),
-                "customer_id": merged_slots.get("customer_id"),
-            },
+            patch=goal_patch,
         )
         if not updated:
             return closed_goal_response(goal_id)

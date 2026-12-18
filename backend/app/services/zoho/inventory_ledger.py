@@ -484,17 +484,97 @@ async def push_mixed_inventory_load_to_zoho(
         return zoho_http_error_result(exc, prefix="Zoho inventory request failed", as_dict_error=True)
 
 
+_OPEN_VENDOR_BILL_STATUSES = frozenset({"open", "overdue", "partially_paid"})
+
+
+def match_vendor_bills_for_payout(
+    open_bills: list[dict[str, Any]], amount_inr: float
+) -> list[dict[str, Any]]:
+    """Prioritize an exact/near-exact single open bill, then fall back to oldest-first FIFO."""
+    remaining = round(float(amount_inr or 0), 2)
+    if remaining <= 0 or not open_bills:
+        return []
+
+    candidates: list[dict[str, Any]] = []
+    for b in open_bills:
+        if not b.get("bill_id"):
+            continue
+        raw_st = str(b.get("status") or "").strip().lower()
+        if raw_st and raw_st not in _OPEN_VENDOR_BILL_STATUSES:
+            continue
+        bal = round(float(b["balance"] if b.get("balance") is not None else (b.get("total") or 0)), 2)
+        if bal > 0:
+            candidates.append({**b, "_bal": bal})
+
+    if not candidates:
+        return []
+
+    candidates.sort(
+        key=lambda b: (str(b.get("date") or ""), str(b.get("created_time") or ""), str(b.get("bill_id") or ""))
+    )
+
+    allocations: list[dict[str, Any]] = []
+    near_exact = [
+        b for b in candidates if abs(b["_bal"] - remaining) <= max(200.0, 0.02 * b["_bal"])
+    ]
+    used_ids: set[str] = set()
+    if near_exact:
+        best = min(
+            near_exact,
+            key=lambda b: (
+                abs(b["_bal"] - remaining),
+                str(b.get("date") or ""),
+                str(b.get("created_time") or ""),
+                str(b.get("bill_id") or ""),
+            ),
+        )
+        apply_amt = round(min(remaining, best["_bal"]), 2)
+        if apply_amt > 0:
+            bid = str(best["bill_id"])
+            used_ids.add(bid)
+            allocations.append({
+                "bill_id": bid,
+                "bill_number": str(best.get("bill_number") or ""),
+                "date": str(best.get("date") or ""),
+                "balance": best["_bal"],
+                "amount_applied": apply_amt,
+                "remaining_after": round(max(best["_bal"] - apply_amt, 0.0), 2),
+            })
+            remaining = round(remaining - apply_amt, 2)
+
+    for b in candidates:
+        if remaining <= 0:
+            break
+        bid = str(b["bill_id"])
+        if bid in used_ids:
+            continue
+        bal = b["_bal"]
+        apply_amt = round(min(remaining, bal), 2)
+        if apply_amt > 0:
+            used_ids.add(bid)
+            allocations.append({
+                "bill_id": bid,
+                "bill_number": str(b.get("bill_number") or ""),
+                "date": str(b.get("date") or ""),
+                "balance": bal,
+                "amount_applied": apply_amt,
+                "remaining_after": round(max(bal - apply_amt, 0.0), 2),
+            })
+            remaining = round(remaining - apply_amt, 2)
+    return allocations
+
+
 async def build_fifo_vendor_bill_allocations(
     client: httpx.AsyncClient, vendor_zoho_id: str, amount_inr: float
 ) -> list[dict[str, Any]]:
-    """Allocate a vendor payment oldest-first (FIFO) across open Zoho Accounts Payable bills."""
+    """Allocate a vendor payment across unpaid Zoho AP bills (including overdue/partially_paid)."""
     pkg = _pkg()
     remaining = round(float(amount_inr or 0), 2)
     if not vendor_zoho_id or remaining <= 0:
         return []
     try:
         resp = await pkg._zoho_request(
-            client, "GET", "/bills", params={"vendor_id": vendor_zoho_id, "status": "open"}
+            client, "GET", "/bills", params={"vendor_id": vendor_zoho_id, "per_page": 200}
         )
         if not resp.is_success:
             return []
@@ -502,23 +582,8 @@ async def build_fifo_vendor_bill_allocations(
     except Exception:
         return []
 
-    open_bills = [
-        b
-        for b in bills
-        if b.get("bill_id") and float(b.get("balance") if b.get("balance") is not None else b.get("total") or 0) > 0
-    ]
-    open_bills.sort(key=lambda b: (str(b.get("date") or ""), str(b.get("created_time") or ""), str(b.get("bill_id") or "")))
-
-    allocations: list[dict[str, Any]] = []
-    for b in open_bills:
-        if remaining <= 0:
-            break
-        bal = round(float(b.get("balance") if b.get("balance") is not None else b.get("total") or 0), 2)
-        apply_amt = round(min(remaining, bal), 2)
-        if apply_amt > 0:
-            allocations.append({"bill_id": str(b["bill_id"]), "amount_applied": apply_amt})
-            remaining = round(remaining - apply_amt, 2)
-    return allocations
+    matched = match_vendor_bills_for_payout(bills, remaining)
+    return [{"bill_id": m["bill_id"], "amount_applied": m["amount_applied"]} for m in matched]
 
 
 def extract_project_matched_doc_amount(
@@ -550,5 +615,6 @@ def extract_project_matched_doc_amount(
 
     doc_opts, doc_codes, doc_zp = pkg._extract_zoho_doc_project_keys(doc, cf_name)
     if matches_fn(doc_opts, doc_codes, doc_zp):
-        return round(float(doc.get("total") or 0), 2)
+        hdr_val = doc.get("total") if doc.get("total") is not None else doc.get("amount")
+        return round(float(hdr_val or 0), 2)
     return 0.0

@@ -187,7 +187,18 @@ def _format_confirmation_summary(
         elif op == "customer_payment":
             cat_line = "\n• Type: *AR Settlement (Against Invoice)*"
         elif op == "vendor_payment":
-            cat_line = "\n• Type: *AP Settlement (Against Bill)*"
+            matched_bills = slots.get("smart_ap_matched_bills") or []
+            if matched_bills:
+                bill_bits = [
+                    f"  ↳ Clears Bill `{b.get('bill_number') or b.get('bill_id')}` ({format_inr(float(b.get('balance') or 0))}) → *{format_inr(float(b.get('amount_applied') or 0))}*"
+                    for b in matched_bills[:4]
+                ]
+                excess_v = float(slots.get("smart_ap_excess_advance_inr") or 0)
+                if excess_v > 0:
+                    bill_bits.append(f"  ↳ Excess Vendor Advance: *{format_inr(excess_v)}*")
+                cat_line = "\n• Type: *AP Settlement (Clears Open Bill)*\n" + "\n".join(bill_bits)
+            else:
+                cat_line = "\n• Type: *AP Settlement (Against Bill)*"
         order_line = ""
         if slots.get("project_id"):
             if row.get("project_code"):
@@ -225,11 +236,16 @@ def _format_confirmation_summary(
                 else ""
             )
         )
+        lump_hint = (
+            "\n_(Tap Confirm, or reply with a revised total like '52000')_"
+            if slots.get("convert_to_lump_sum_bill")
+            else ""
+        )
         return (
             f"{amend_hdr}🧾 *Confirm Zoho Open Bill (AP / Udhaar)*\n"
             f"• Vendor: *{slots.get('party_name')}*{match_tag}{site_line}\n"
             f"• Invoice: `{slots.get('invoice_no') or 'Auto'}` · Total: *{amt}*\n"
-            f"_(Posts as Open Accounts Payable; auto-clears FIFO when vendor payment is logged)_"
+            f"_(Posts as Open Accounts Payable; auto-clears FIFO when vendor payment is logged)_{lump_hint}"
         )
     if op == "customer_draft_invoice":
         amt = format_inr(float(slots.get("amount_inr") or 0))

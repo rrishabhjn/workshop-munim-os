@@ -341,6 +341,11 @@ async def test_attribution_count_adjust_fifo_ap_and_line_level_sync():
                     "page_context": {"has_more_page": False},
                 },
             )
+        if method == "GET" and path in ("/banktransactions", "/customerpayments"):
+            return httpx.Response(
+                200,
+                json={path.lstrip("/"): [], "page_context": {"has_more_page": False}},
+            )
         if method == "GET" and path == "/journals":
             return httpx.Response(
                 200,
@@ -550,6 +555,11 @@ async def test_zoho_notes_sanitization_retry_idempotency_and_hardening():
     posted_journals: list[dict] = []
 
     async def fake_jrn_zoho(client, method, path, *, params=None, json_body=None):
+        if method == "GET" and path in ("/banktransactions", "/customerpayments"):
+            return httpx.Response(
+                200,
+                json={path.lstrip("/"): [], "page_context": {"has_more_page": False}},
+            )
         if method == "GET" and path == "/journals":
             return httpx.Response(200, json={"journals": []})
         if method == "GET" and path == "/chartofaccounts":

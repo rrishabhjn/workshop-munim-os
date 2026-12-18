@@ -9,6 +9,7 @@ import sys
 from typing import Any
 
 from app.services import db_atomic, goal_intelligence, inventory_ai, labor_ai, step_executors, zoho
+from app.services.agent_core import smart_ap
 from app.services.agent_core.goal_transitions import (
     claim_goal_for_undo,
     finish_goal_undo,
@@ -601,8 +602,9 @@ async def apply_custodian_and_payee_guards(
     slots: dict[str, Any],
     user_text: str | None,
     heard_transcript: str | None,
+    include_smart_ap: bool = True,
 ) -> tuple[str, dict[str, Any]]:
-    """Enforce CUJ #3A (wallet custodian float default) and CUJ #3B (payee & site hygiene)."""
+    """Enforce CUJ #3A (wallet custodian float default), CUJ #3B (payee & site hygiene), and Smart AP."""
     out_op = op
     out = dict(slots)
     if out_op == "expense" and out.get("expense_category") in ("loan_principal", "loan_interest"):
@@ -611,14 +613,16 @@ async def apply_custodian_and_payee_guards(
         out["project_id"] = None
         out["is_new_payee"] = False
         return out_op, out
+    out = smart_ap.apply_site_expense_override(
+        sb, op=out_op, slots=out, user_text=user_text, heard_transcript=heard_transcript
+    )
     party = str(out.get("party_name") or out.get("full_name") or "").strip()
     party_low = party.lower()
-    notes_blob = f"{out.get('notes') or ''} {user_text or ''} {heard_transcript or ''}".strip()
 
     # CUJ #3A: Outgoing to an active supervisor wallet custodian defaults to float_transfer
     if out_op in ("expense", "vendor_payment") and not out.get("force_direct_expense"):
         is_explicit_salary = (
-            out.get("expense_category") == "salary_wages" or bool(_SALARY_HINT_RE.search(notes_blob))
+            out.get("expense_category") == "salary_wages" or bool(_SALARY_HINT_RE.search(f"{out.get('notes') or ''} {user_text or ''} {heard_transcript or ''}"))
         )
         if not is_explicit_salary:
             cust_acc = _find_custodian_float_account(
@@ -644,6 +648,9 @@ async def apply_custodian_and_payee_guards(
             out["zoho_contact_id"] = None
             out["is_new_payee"] = False
             out["is_generic_expense_label"] = True
+
+    # #5.2 Customer-not-vendor guard runs unconditionally even if project_id is already populated
+    out = smart_ap.guard_customer_not_vendor(sb, op=out_op, slots=out)
 
     # CUJ #3B (2): Customer matching & site order linking (0 / 1 / 2+ orders)
     if (
@@ -697,6 +704,8 @@ async def apply_custodian_and_payee_guards(
                 out["site_customer_name"] = matched_cust.get("full_name")
                 out["site_area_hint"] = matched_cust.get("area_landmark")
 
+    if include_smart_ap:
+        out_op, out = await smart_ap.apply_smart_ap_matching(sb, op=out_op, slots=out)
     return out_op, out
 
 
@@ -746,6 +755,7 @@ def build_financial_guard_choices(op: str, slots: dict[str, Any]) -> list[dict[s
                     "slot_patch_json": json.dumps({"auto_create_site_order": True}, ensure_ascii=False),
                 }
             )
+    choices.extend(smart_ap.build_smart_ap_and_bill_choices(op, slots))
     return choices
 
 

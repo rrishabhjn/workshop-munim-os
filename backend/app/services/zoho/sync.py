@@ -29,13 +29,48 @@ def _pkg() -> Any:
     return sys.modules[__package__]
 
 
+_DEPOSIT_TXN_TYPES = frozenset({"deposit", "sales_without_invoices", "other_income"})
+
+
+async def _collect_zoho_deposit_docs(
+    client: httpx.AsyncClient, pkg: Any, bank_txns: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Filter customer-receipt deposits and hydrate missing descriptions via detail GET (capped <=100)."""
+    deposit_docs: list[dict[str, Any]] = []
+    detail_fetches = 0
+    for bt in bank_txns:
+        t_type = str(bt.get("transaction_type") or "").strip().lower()
+        if t_type not in _DEPOSIT_TXN_TYPES or str(bt.get("status") or "").strip().lower() == "void":
+            continue
+        has_inline_keys = bool(
+            (bt.get("description") or "").strip()
+            or bt.get("tags")
+            or bt.get("custom_fields")
+            or bt.get("custom_field_hash")
+            or bt.get("project_id")
+        )
+        if not has_inline_keys and bt.get("transaction_id") and detail_fetches < 100:
+            detail_fetches += 1
+            try:
+                d_resp = await pkg._zoho_request(client, "GET", f"/banktransactions/{bt['transaction_id']}")
+                if getattr(d_resp, "is_success", False):
+                    bt_full = d_resp.json().get("banktransaction") or {}
+                    if bt_full:
+                        bt = {**bt, **bt_full}
+            except httpx.HTTPError:
+                pass
+        deposit_docs.append(bt)
+    return deposit_docs
+
+
 async def sync_project_financial_caches(
     sb: Any, *, force: bool = True, cooldown_seconds: float = 180.0
 ) -> dict[str, Any]:
-    """Nightly 02:00 IST & manual refresh of zoho_invoiced_cache / zoho_bills_cache.
+    """Nightly 02:00 IST & manual refresh of zoho_invoiced_cache / zoho_bills_cache / paid_cache_inr.
 
-    Aggregates non-void Zoho invoices & bills per active project using Zoho Standard Plan
-    Reporting Tags (zoho_tag_option_id) and cf_project_code, with legacy zoho_project_id fallback.
+    Aggregates non-void Zoho invoices, bills, expenses, journals, and deposits per active project
+    using Zoho Standard Plan Reporting Tags (zoho_tag_option_id) and cf_project_code, while preserving
+    seeded pre-Zoho advances in metadata.opening_paid_inr.
     """
     pkg = _pkg()
     settings = pkg.get_settings()
@@ -50,7 +85,10 @@ async def sync_project_financial_caches(
 
     projects = (
         sb.table("projects")
-        .select("id,project_code,cf_project_code,zoho_project_id,zoho_tag_id,zoho_tag_option_id")
+        .select(
+            "id,project_code,cf_project_code,zoho_project_id,zoho_tag_id,zoho_tag_option_id,"
+            "paid_cache_inr,quoted_total,payment_stage,metadata"
+        )
         .eq("status", "active")
         .execute()
         .data
@@ -65,18 +103,22 @@ async def sync_project_financial_caches(
             bill_ok, bills = await pkg._list_all_zoho_docs(client, "/bills", "bills")
             exp_ok, expenses = await pkg._list_all_zoho_docs(client, "/expenses", "expenses")
             jrn_ok, journals = await pkg._list_all_zoho_docs(client, "/journals", "journals")
+            bt_ok, bank_txns = await pkg._list_all_zoho_docs(client, "/banktransactions", "banktransactions")
+            cp_ok, cust_payments = await pkg._list_all_zoho_docs(client, "/customerpayments", "customerpayments")
+            deposit_docs = await _collect_zoho_deposit_docs(client, pkg, bank_txns) if bt_ok else []
     except httpx.HTTPError as exc:
         logger.warning("sync_project_financial_caches failed: %s", exc)
         return {"synced": 0, "stubbed": False, "error": str(exc)}
 
-    if not inv_ok and not bill_ok and not exp_ok and not jrn_ok:
-        return {"synced": 0, "stubbed": False, "error": "Failed to fetch Zoho invoices, bills, expenses, and journals"}
+    if not (inv_ok or bill_ok or exp_ok or jrn_ok or bt_ok or cp_ok):
+        return {"synced": 0, "stubbed": False, "error": "Failed to fetch Zoho invoices, bills, expenses, journals, and receipts"}
 
     cf_name = settings.zoho_project_custom_field
     inv_docs = [doc for doc in invoices if doc.get("status") != "void"]
     bill_docs = [doc for doc in bills if doc.get("status") != "void"]
     exp_docs = [doc for doc in expenses if doc.get("status") != "void"]
     jrn_docs = [doc for doc in journals if doc.get("status") != "void"]
+    cp_docs = [doc for doc in cust_payments if doc.get("status") != "void"]
 
     synced = 0
     for prj in projects:
@@ -123,6 +165,29 @@ async def sync_project_financial_caches(
             )
         if bill_ok or exp_ok or jrn_ok:
             patch["cost_cache_inr"] = round(bill_total + exp_total + jrn_total, 2)
+
+        if bt_ok and cp_ok:
+            zoho_paid_total = round(
+                sum(pkg.extract_project_matched_doc_amount(doc, cf_name, _matches) for doc in deposit_docs)
+                + sum(pkg.extract_project_matched_doc_amount(doc, cf_name, _matches) for doc in cp_docs),
+                2,
+            )
+            meta = dict(prj.get("metadata") or {}) if isinstance(prj.get("metadata"), dict) else {}
+            raw_opening = meta.get("opening_paid_inr")
+            if raw_opening is None:
+                opening_paid = round(max(float(prj.get("paid_cache_inr") or 0) - zoho_paid_total, 0.0), 2)
+                meta["opening_paid_inr"] = opening_paid
+                patch["metadata"] = meta
+            else:
+                opening_paid = round(float(raw_opening), 2)
+            new_paid = round(opening_paid + zoho_paid_total, 2)
+            patch["paid_cache_inr"] = new_paid
+            quoted_v = float(prj.get("quoted_total") or 0)
+            cur_pay_stage = str(prj.get("payment_stage") or "advance_pending")
+            if quoted_v > 0 and new_paid >= quoted_v:
+                patch["payment_stage"] = "payment_complete"
+            elif new_paid > 0 and cur_pay_stage == "advance_pending":
+                patch["payment_stage"] = "advance_in"
 
         sb.table("projects").update(patch).eq("id", prj["id"]).execute()
         synced += 1

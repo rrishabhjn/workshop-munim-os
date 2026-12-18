@@ -645,6 +645,21 @@ async def match_existing_payee(sb: Any, raw_name: str | None) -> dict[str, Any]:
     if (local_hit := _eval_payee_pool(pool)) is not None:
         return local_hit
 
+    from app.services.agent_core.smart_ap import fuzzy_match_vendor
+
+    if (fuzzy_vendor := fuzzy_match_vendor(sb, raw)) is not None:
+        cname = str(fuzzy_vendor.get("canonical_name") or raw).strip()
+        return {
+            "status": "matched",
+            "canonical_name": cname,
+            "zoho_contact_id": str(fuzzy_vendor["zoho_contact_id"]) if fuzzy_vendor.get("zoho_contact_id") else None,
+            "vendor_id": str(fuzzy_vendor["id"]),
+            "person_id": None,
+            "via_alias": raw if raw_low != cname.lower() else None,
+            "source": "vendor",
+            "role_hint": None,
+        }
+
     pkg = _pkg()
     if pkg.get_settings().zoho_enabled and core_tokens:
         z_hits = await pkg.search_zoho_contacts(" ".join(core_tokens), "vendor")

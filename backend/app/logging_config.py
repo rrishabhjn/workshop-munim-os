@@ -13,6 +13,12 @@ import uuid
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _TRACE_ID_RE = re.compile(r"^[A-Za-z0-9]{1,64}$")
+_BOT_TOKEN_URL_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+
+
+def redact_sensitive_tokens(text: str) -> str:
+    """Redact Telegram Bot API token segments from log strings."""
+    return _BOT_TOKEN_URL_RE.sub("bot<REDACTED>", text)
 
 _REQUEST_META_CTX: ContextVar[dict[str, str] | None] = ContextVar(
     "request_meta", default=None
@@ -80,7 +86,7 @@ class CloudRunJsonFormatter(logging.Formatter):
         ts = datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat()
         payload: dict[str, object] = {
             "severity": record.levelname,
-            "message": record.getMessage(),
+            "message": redact_sensitive_tokens(record.getMessage()),
             "logger": record.name,
             "timestamp": ts,
         }
@@ -108,7 +114,9 @@ class CloudRunJsonFormatter(logging.Formatter):
                 payload[key] = val
 
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = redact_sensitive_tokens(
+                self.formatException(record.exc_info)
+            )
 
         return json.dumps(payload, ensure_ascii=False, default=str)
 
@@ -125,5 +133,7 @@ def configure_logging(*, app_env: str, gcp_project_id: str = "") -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(logging.INFO)
-    # Suppress duplicate unstructured Uvicorn access lines; middleware logs http_request JSON.
+    # Suppress duplicate unstructured Uvicorn access lines and httpx URL logs (contain Telegram token).
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)

@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Split, X } from "lucide-react";
-import { selectModeChange } from "./attendanceUtils";
+import { findDuplicateSplitLabels, selectModeChange } from "./attendanceUtils";
 
 export default function LocationSplitPicker({
   value,
@@ -17,6 +17,13 @@ export default function LocationSplitPicker({
     0
   );
   const sumMatches = netHrs !== null && Math.abs(allocatedHrs - netHrs) < 0.05;
+  const duplicateLabels = findDuplicateSplitLabels(value.location_splits || []);
+  const hasFactoryLeg = (value.location_splits || []).some(
+    (leg) =>
+      leg?.location_mode === "factory" ||
+      (!leg?.location_mode?.startsWith("site:") &&
+        String(leg?.custom_text ?? leg?.site_location ?? "").trim().toLowerCase() === "factory")
+  );
 
   if (!value.splitEnabled) {
     return (
@@ -231,6 +238,17 @@ export default function LocationSplitPicker({
         ))}
       </div>
 
+      {duplicateLabels.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-1.5 text-[11px] font-medium text-amber-900"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+          <span>
+            Duplicate location in split ({duplicateLabels.join(", ")}). Combine hours into one leg or pick different sites.
+          </span>
+        </div>
+      )}
       <button
         type="button"
         disabled={disabled}
@@ -239,13 +257,21 @@ export default function LocationSplitPicker({
             ...value,
             location_splits: [
               ...(value.location_splits || []),
-              {
-                location_mode: "factory",
-                site_project_id: null,
-                site_location: "factory",
-                custom_text: "",
-                hours: "1",
-              },
+              hasFactoryLeg
+                ? {
+                    location_mode: "custom",
+                    site_project_id: null,
+                    site_location: "",
+                    custom_text: "",
+                    hours: "1",
+                  }
+                : {
+                    location_mode: "factory",
+                    site_project_id: null,
+                    site_location: "factory",
+                    custom_text: "",
+                    hours: "1",
+                  },
             ],
           })
         }

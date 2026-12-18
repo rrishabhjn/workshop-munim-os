@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import re
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -89,6 +90,20 @@ def _pick_matching_zoho_bank_account(
     return None
 
 
+_UNSUPPORTED_ORDER_TAG_PATHS: dict[tuple[str, str, int], float] = {}
+_UNSUPPORTED_ORDER_TAG_TTL_SEC = 3600.0
+
+
+def _strip_order_tags(payload: dict[str, Any]) -> dict[str, Any]:
+    cleaned = {k: v for k, v in payload.items() if k not in ("custom_fields", "tags")}
+    if isinstance(cleaned.get("line_items"), list):
+        cleaned["line_items"] = [
+            {lk: lv for lk, lv in li.items() if lk != "tags"} if isinstance(li, dict) else li
+            for li in cleaned["line_items"]
+        ]
+    return cleaned
+
+
 async def _post_zoho_with_order_tag_fallback(
     client: httpx.AsyncClient,
     path: str,
@@ -96,23 +111,22 @@ async def _post_zoho_with_order_tag_fallback(
     *,
     has_order_tags: bool,
 ) -> httpx.Response:
-    """POST to Zoho Books and retry once without custom_fields/tags on field-config 400."""
+    """POST to Zoho Books, skipping cached unsupported custom_fields/tags and retrying once on field-config 400."""
     pkg = _pkg()
+    settings = pkg.get_settings()
+    org_id = str(getattr(settings, "zoho_org_id", "") or "")
+    cache_key = (org_id, path, id(pkg._zoho_request))
+    if has_order_tags:
+        exp_ts = _UNSUPPORTED_ORDER_TAG_PATHS.get(cache_key)
+        if exp_ts and time.monotonic() < exp_ts:
+            return await pkg._zoho_request(client, "POST", path, json_body=_strip_order_tags(payload))
+
     resp = await pkg._zoho_request(client, "POST", path, json_body=payload)
     if not resp.is_success and resp.status_code == 400 and has_order_tags:
         err_low = resp.text.lower()
         if any(k in err_low for k in ("custom", "field", "tag")):
-            fallback_payload = {
-                k: v for k, v in payload.items() if k not in ("custom_fields", "tags")
-            }
-            if isinstance(fallback_payload.get("line_items"), list):
-                fallback_payload["line_items"] = [
-                    {lk: lv for lk, lv in li.items() if lk != "tags"}
-                    if isinstance(li, dict)
-                    else li
-                    for li in fallback_payload["line_items"]
-                ]
-            resp = await pkg._zoho_request(client, "POST", path, json_body=fallback_payload)
+            _UNSUPPORTED_ORDER_TAG_PATHS[cache_key] = time.monotonic() + _UNSUPPORTED_ORDER_TAG_TTL_SEC
+            resp = await pkg._zoho_request(client, "POST", path, json_body=_strip_order_tags(payload))
     return resp
 
 
@@ -378,6 +392,7 @@ async def push_management_entry_to_zoho(
     actor_label: str = "Munim",
     expense_category: str | None = None,
     account_name: str | None = None,
+    allow_vendor_create: bool = True,
 ) -> dict[str, Any]:
     """Push a confirmed management ledger transaction to Zoho Books India (GST-off Standard Plan)
     with reference_number idempotency and 1:1 Project Reporting Tag linking.
@@ -756,7 +771,7 @@ async def push_management_entry_to_zoho(
                 }
             payee = (
                 {}
-                if cat_code == "loan_interest"
+                if (cat_code == "loan_interest" or not allow_vendor_create)
                 else await pkg.resolve_payee_zoho_vendor(
                     sb, party_name, zoho_contact_id=zoho_contact_id, allow_adhoc_create=True
                 )

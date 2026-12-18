@@ -213,7 +213,9 @@ async def _execute_gemini_turn_body(
             else:
                 all_staged_cleanly = False
                 read_tools_called += 1
-                tool_out = await agent_tools.execute_read_tool(sb, fc.name, args_dict)
+                tool_out = await agent_tools.execute_read_tool(
+                    sb, fc.name, args_dict, domain_scope=domain_scope
+                )
             results.append({"type": "function_result", "call_id": fc.id, "name": fc.name, "result": [{"type": "text", "text": tool_out}]})
         return results, all_staged_cleanly
 

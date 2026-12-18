@@ -48,6 +48,7 @@ from app.services.zoho.inventory_ledger import (
     _pick_or_create_inventory_asset_account,
     build_fifo_vendor_bill_allocations,
     extract_project_matched_doc_amount,
+    match_vendor_bills_for_payout,
     push_inventory_journal_to_zoho,
     push_mixed_inventory_load_to_zoho,
 )
@@ -136,6 +137,7 @@ __all__ = [
     "match_existing_order_or_customer",
     "match_existing_payee",
     "match_salary_advances_to_people",
+    "match_vendor_bills_for_payout",
     "merge_notes_text",
     "pick_zoho_loan_liability_account",
     "post_site_labor_journal_to_zoho",

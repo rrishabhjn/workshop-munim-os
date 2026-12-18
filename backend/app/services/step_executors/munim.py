@@ -35,12 +35,13 @@ async def execute_munim_financial_step(
     expense_category: str | None = None,
     account_name: str | None = None,
     is_explicit_advance: bool = False,
+    allow_vendor_create: bool = True,
 ) -> dict[str, Any]:
     """Idempotent Munim -> Zoho Books Standard push + Smart Auto-Bridge Payment Track sync."""
     ref_no = make_zoho_reference_number(goal_id, step_index)
     clean_txn_date = sanitize_iso_date(txn_date)
 
-    # 1. Push to Zoho Books (with reference_number dedup + Reporting Tag bridge)
+    # 1. Push to Zoho Books (with reference_number idempotency + Reporting Tag bridge)
     z_res = await zoho.push_management_entry_to_zoho(
         sb,
         entry_kind=entry_kind,
@@ -56,6 +57,7 @@ async def execute_munim_financial_step(
         actor_label=actor_label,
         expense_category=expense_category,
         account_name=account_name,
+        allow_vendor_create=allow_vendor_create,
     )
     if not z_res.get("ok"):
         return z_res

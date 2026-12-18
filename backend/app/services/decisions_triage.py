@@ -185,8 +185,8 @@ def triage_media_upload(
                     "instructions": "Rate how hard the text/numbers in this document are to read accurately.",
                     "criteria": [
                         "Clean digital screenshot, native PDF, or crisp computer-printed invoice.",
-                        "Slightly angled, shadowed, or folded camera photo of a printed document.",
-                        "Handwritten Hindi/Hinglish kacchi parchi, carbon copy, smudged ink, or blurry numbers.",
+                        "Camera photo of a printed GST/supplier invoice (even multi-line, angled, or folded).",
+                        "Handwritten Hindi/Hinglish kacchi parchi, smudged carbon copy, or unreadable digits.",
                     ],
                 },
             },

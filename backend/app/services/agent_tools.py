@@ -8,11 +8,14 @@ or executing any state transition.
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 from typing import Any
 
-from app.services import step_executors, zoho
+from app.services import attendance_parser, db_pagination, step_executors, zoho
 from app.services.action_tools import ACTION_TOOLS_SCHEMA
+from app.services.agent_core import smart_ap
+from app.services.goal_primitives import IST
 from app.services.inventory_ai import INVENTORY_READ_TOOLS_SCHEMA, execute_inventory_read_tool
 
 
@@ -73,17 +76,28 @@ _READ_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "name": "query_workshop_pulse",
         "description": (
             "Answer live operational or financial questions: who's doing what / stuck items, "
-            "Ansh's pending material orders, account/float balances, project P&L / customer dues, "
-            "or recent ledger transactions."
+            "Ansh's pending material orders, account/float balances + total Open AP/AR (Munim), "
+            "worker or vendor ledger mini-statements / party hisab (Munim), "
+            "project P&L / customer dues, or recent ledger transactions."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "topic": {
                     "type": "string",
-                    "enum": ["whos_doing_what", "account_balances", "project_pnl", "needs_info", "recent_transactions"],
+                    "enum": [
+                        "whos_doing_what",
+                        "account_balances",
+                        "party_hisab",
+                        "project_pnl",
+                        "needs_info",
+                        "recent_transactions",
+                    ],
                 },
-                "filter_query": {"type": "string", "description": "Optional person, customer, or account filter"},
+                "filter_query": {
+                    "type": "string",
+                    "description": "Worker or vendor name for party_hisab, or optional person/customer/account filter",
+                },
             },
             "required": ["topic"],
         },
@@ -115,7 +129,13 @@ INTERACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [*_READ_TOOLS_SCHEMA, *INVENTOR
 ALL_INTERACTION_TOOLS_SCHEMA = INTERACTION_TOOLS_SCHEMA
 
 
-async def execute_read_tool(sb: Any, name: str, arguments: dict[str, Any]) -> str:
+async def execute_read_tool(
+    sb: Any,
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    domain_scope: str = "munim",
+) -> str:
     """Dispatch a side-effect-free tool call from Gemini and return compact JSON."""
     if name == "search_inventory":
         res = execute_inventory_read_tool(sb, arguments)
@@ -150,6 +170,7 @@ async def execute_read_tool(sb: Any, name: str, arguments: dict[str, Any]) -> st
             sb,
             topic=str(arguments.get("topic") or "whos_doing_what"),
             filter_query=str(arguments.get("filter_query") or ""),
+            domain_scope=domain_scope,
         )
     else:
         res = {"error": f"Unknown tool: {name}"}
@@ -362,10 +383,239 @@ async def _tool_search_people_and_vendors(sb: Any, query: str) -> dict[str, Any]
     }
 
 
+def _compute_active_ar_totals(sb: Any) -> tuple[float, int]:
+    rows = (
+        sb.table("v_project_pnl")
+        .select("*")
+        .eq("status", "active")
+        .eq("project_type", "customer")
+        .limit(500)
+        .execute()
+        .data
+        or []
+    )
+    need_fb_ids = [
+        str(r["project_id"])
+        for r in rows
+        if r.get("project_id") and r.get("order_total_source") is None
+    ]
+    items_by_pid: dict[str, list[dict[str, Any]]] = {}
+    if need_fb_ids:
+        for pi in (
+            sb.table("project_items")
+            .select("id,project_id,quantity,unit_price_inr")
+            .in_("project_id", need_fb_ids)
+            .execute()
+            .data
+            or []
+        ):
+            items_by_pid.setdefault(str(pi.get("project_id") or ""), []).append(pi)
+    enriched = [
+        step_executors.enrich_pnl_row_with_item_fallback(
+            r, items_by_pid.get(str(r.get("project_id") or ""))
+        )
+        for r in rows
+    ]
+    ar_rows = [r for r in enriched if float(r.get("balance_pending") or 0) > 0]
+    total_ar = round(sum(float(r.get("balance_pending") or 0) for r in ar_rows), 2)
+    return total_ar, len(ar_rows)
+
+
+async def _build_party_hisab(sb: Any, filter_query: str) -> dict[str, Any]:
+    fq = filter_query.strip().lower()
+    if not fq:
+        return {"error": "Specify a worker or vendor name in filter_query for party_hisab."}
+
+    ym = datetime.now(IST).strftime("%Y-%m")
+    start_date, next_month_start = attendance_parser.month_date_bounds(ym)
+
+    people_all = (
+        sb.table("people").select("*").eq("is_active", True).order("full_name").execute().data or []
+    )
+    matched_people: list[dict[str, Any]] = []
+    for p in people_all:
+        hay_names = [
+            str(p.get("full_name") or ""),
+            str(p.get("hindi_name") or ""),
+            *(str(a or "") for a in (p.get("aliases") or [])),
+            *(str(pa or "") for pa in (p.get("payout_aliases") or [])),
+        ]
+        if any(fq in nm.lower() for nm in hay_names if nm):
+            matched_people.append(p)
+    exact_people = [p for p in matched_people if str(p.get("full_name") or "").strip().lower() == fq]
+    if exact_people:
+        matched_people = exact_people
+    matched_people = matched_people[:3]
+
+    worker_hisabs: list[dict[str, Any]] = []
+    if matched_people:
+        pids = [str(p["id"]) for p in matched_people]
+        att_rows = db_pagination.fetch_all_rows(
+            lambda: (
+                sb.table("worker_attendance")
+                .select("*")
+                .in_("person_id", pids)
+                .gte("work_date", start_date)
+                .lt("work_date", next_month_start)
+                .order("work_date")
+            )
+        )
+        adv_res = await zoho.fetch_monthly_salary_advances(sb, matched_people, month=ym)
+        summaries = attendance_parser.compute_worker_monthly_summary(
+            matched_people,
+            att_rows,
+            month=ym,
+            include_financials=True,
+            advances_by_pid=adv_res.get("by_person_id"),
+            include_salaried_nontracked=True,
+        )
+        sum_by_pid = {str(s["person_id"]): s for s in summaries}
+        for p in matched_people:
+            pid = str(p["id"])
+            s = sum_by_pid.get(pid) or {}
+            salary = round(float(p.get("monthly_salary_inr") or 0.0), 2)
+            worked_mins = int(s.get("total_worked_minutes") or 0)
+            prorated_earned = (
+                s.get("estimated_earned_wage_inr")
+                if s.get("estimated_earned_wage_inr") is not None
+                else (round((worked_mins / 60.0) * (salary / 240.0), 2) if salary > 0 else 0.0)
+            )
+            recent_txns = await zoho.list_recent_ledger_transactions(
+                sb, limit=10, party_query=str(p.get("full_name") or filter_query)
+            )
+            worker_hisabs.append(
+                {
+                    "person_id": pid,
+                    "full_name": p.get("full_name"),
+                    "hindi_name": p.get("hindi_name"),
+                    "person_type": p.get("person_type"),
+                    "month": ym,
+                    "monthly_salary_inr": salary,
+                    "days_present": int(s.get("days_present") or 0),
+                    "paid_holidays": int(s.get("paid_holidays") or 0),
+                    "absent_days": int(s.get("absent_days") or 0),
+                    "incomplete_days": int(s.get("incomplete_days") or 0),
+                    "extra_hours_label": s.get("extra_hours_label") or "0m",
+                    "net_hours": float(s.get("net_hours") or 0.0),
+                    "net_effective_days": float(s.get("net_effective_days") or 0.0),
+                    "prorated_earned_inr": round(float(prorated_earned or 0.0), 2),
+                    "gross_payable_inr": round(float(s.get("gross_payable_inr") or 0.0), 2),
+                    "advances_paid_inr": round(float(s.get("advances_paid_inr") or 0.0), 2),
+                    "net_payable_inr": round(float(s.get("net_payable_inr") or 0.0), 2),
+                    "month_advances": list(s.get("advance_entries") or []),
+                    "recent_payouts": recent_txns[:10],
+                }
+            )
+
+    vendors_all = (
+        sb.table("vendors")
+        .select("id,canonical_name,vendor_kind,specialty,aliases,zoho_contact_id,is_active")
+        .eq("is_active", True)
+        .execute()
+        .data
+        or []
+    )
+    matched_vendors: list[dict[str, Any]] = []
+    for v in vendors_all:
+        hay_names = [
+            str(v.get("canonical_name") or ""),
+            *(str(a or "") for a in (v.get("aliases") or [])),
+        ]
+        if any(fq in nm.lower() for nm in hay_names if nm):
+            matched_vendors.append(v)
+    if not matched_vendors:
+        fuzzy_hit = smart_ap.fuzzy_match_vendor(sb, filter_query)
+        if fuzzy_hit:
+            matched_vendors = [fuzzy_hit]
+    matched_vendors = matched_vendors[:3]
+
+    ap_fetch = await zoho.fetch_zoho_open_bills()
+    ap_summary = zoho.build_open_payables_summary(ap_fetch, vendors_rows=vendors_all)
+    ap_bills_all = ap_summary.get("bills") or []
+    ap_vendors_all = ap_summary.get("vendors") or []
+
+    vendor_hisabs: list[dict[str, Any]] = []
+    seen_vendor_names: set[str] = set()
+    for v in matched_vendors:
+        vid = str(v["id"])
+        zcid = str(v.get("zoho_contact_id") or "").strip()
+        vnames = {
+            str(v.get("canonical_name") or "").strip().lower(),
+            *(str(a or "").strip().lower() for a in (v.get("aliases") or []) if str(a or "").strip()),
+        }
+        v_bills = [
+            b
+            for b in ap_bills_all
+            if str(b.get("local_vendor_id") or "") == vid
+            or (zcid and str(b.get("vendor_id") or "") == zcid)
+            or (str(b.get("vendor_name") or "").strip().lower() in vnames)
+        ]
+        recent_txns = await zoho.list_recent_ledger_transactions(
+            sb, limit=10, party_query=str(v.get("canonical_name") or filter_query)
+        )
+        cname = str(v.get("canonical_name") or "")
+        seen_vendor_names.add(cname.lower())
+        vendor_hisabs.append(
+            {
+                "vendor_id": vid,
+                "vendor_name": cname,
+                "zoho_contact_id": zcid or None,
+                "open_bill_count": len(v_bills),
+                "overdue_bill_count": sum(1 for b in v_bills if b.get("is_overdue")),
+                "total_open_ap_inr": round(sum(float(b.get("balance_inr") or 0) for b in v_bills), 2),
+                "overdue_ap_inr": round(
+                    sum(float(b.get("balance_inr") or 0) for b in v_bills if b.get("is_overdue")), 2
+                ),
+                "open_bills": v_bills[:10],
+                "recent_transactions": recent_txns[:10],
+            }
+        )
+
+    if not vendor_hisabs:
+        for vg in ap_vendors_all:
+            vname = str(vg.get("vendor_name") or "")
+            if fq in vname.lower() and vname.lower() not in seen_vendor_names:
+                v_bills = [
+                    b for b in ap_bills_all if str(b.get("vendor_name") or "").lower() == vname.lower()
+                ]
+                recent_txns = await zoho.list_recent_ledger_transactions(sb, limit=10, party_query=vname)
+                vendor_hisabs.append(
+                    {
+                        "vendor_id": vg.get("local_vendor_id"),
+                        "vendor_name": vname,
+                        "zoho_contact_id": vg.get("vendor_id"),
+                        "open_bill_count": int(vg.get("open_bill_count") or 0),
+                        "overdue_bill_count": int(vg.get("overdue_bill_count") or 0),
+                        "total_open_ap_inr": float(vg.get("total_payable_inr") or 0.0),
+                        "overdue_ap_inr": float(vg.get("overdue_total_inr") or 0.0),
+                        "open_bills": v_bills[:10],
+                        "recent_transactions": recent_txns[:10],
+                    }
+                )
+                seen_vendor_names.add(vname.lower())
+                if len(vendor_hisabs) >= 3:
+                    break
+
+    return {
+        "query": filter_query.strip(),
+        "month": ym,
+        "workers": worker_hisabs,
+        "vendors": vendor_hisabs,
+    }
+
+
 async def _tool_query_workshop_pulse(
-    sb: Any, topic: str, filter_query: str = ""
+    sb: Any,
+    topic: str,
+    filter_query: str = "",
+    *,
+    domain_scope: str = "munim",
 ) -> dict[str, Any]:
     fq = filter_query.strip().lower()
+    if topic in ("party_hisab", "account_balances") and str(domain_scope or "").strip() not in ("munim", "shared"):
+        return {"error": "Munim-only financial query. Ask in the Munim Telegram channel or /munim portal."}
+    if topic == "party_hisab":
+        return await _build_party_hisab(sb, filter_query)
     if topic == "recent_transactions":
         txns = await zoho.list_recent_ledger_transactions(sb, limit=20, party_query=filter_query)
         return {"transactions": txns}
@@ -382,7 +632,17 @@ async def _tool_query_workshop_pulse(
         )
         if fq:
             accs = [a for a in accs if fq in a["display_name"].lower() or fq in a["code"].lower()]
-        return {"payment_accounts": accs}
+        ap_sum = zoho.build_open_payables_summary(await zoho.fetch_zoho_open_bills())
+        total_ar, ar_cnt = _compute_active_ar_totals(sb)
+        return {
+            "payment_accounts": accs,
+            "total_open_ap_inr": ap_sum["total_payable_inr"],
+            "open_bill_count": ap_sum["open_bill_count"],
+            "overdue_ap_inr": ap_sum["overdue_total_inr"],
+            "overdue_bill_count": ap_sum["overdue_bill_count"],
+            "total_active_ar_inr": total_ar,
+            "active_ar_order_count": ar_cnt,
+        }
 
     if topic == "project_pnl":
         rows = (

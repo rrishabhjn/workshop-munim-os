@@ -208,9 +208,11 @@ async def ensure_project_zoho_bridge(
                     tag_id = tag_id or cached_tag[1]
                     opts = list(cached_tag[2])
                 else:
+                    tag_fetch_ok = False
                     if not tag_id:
                         tags_resp = await pkg._zoho_request(client, "GET", "/reportingtags")
                         if tags_resp.is_success:
+                            tag_fetch_ok = True
                             tags_json = tags_resp.json()
                             all_tags = tags_json.get("reporting_tags") or tags_json.get("tags") or []
                             project_tag = next(
@@ -228,17 +230,19 @@ async def ensure_project_zoho_bridge(
                     if tag_id:
                         tag_resp = await pkg._zoho_request(client, "GET", f"/reportingtags/{tag_id}")
                         if tag_resp.is_success:
+                            tag_fetch_ok = True
                             tag_json = tag_resp.json()
                             tag_obj = tag_json.get("reporting_tag") or tag_json.get("tag") or tag_json
                             opts = list(tag_obj.get("tag_options") or tag_json.get("tag_options") or [])
                         if not opts:
                             opts_resp = await pkg._zoho_request(client, "GET", f"/reportingtags/{tag_id}/options/all")
                             if opts_resp.is_success:
+                                tag_fetch_ok = True
                                 opts = list(opts_resp.json().get("tag_options") or [])
-                        if opts:
-                            exp_ts = time.monotonic() + 1800.0
-                            pkg._REPORTING_TAG_CACHE[(org_id, "", req_id)] = (exp_ts, tag_id, list(opts))
-                            pkg._REPORTING_TAG_CACHE[(org_id, str(tag_id), req_id)] = (exp_ts, tag_id, list(opts))
+                    if opts or tag_fetch_ok:
+                        exp_ts = time.monotonic() + 1800.0
+                        pkg._REPORTING_TAG_CACHE[(org_id, "", req_id)] = (exp_ts, tag_id, list(opts))
+                        pkg._REPORTING_TAG_CACHE[(org_id, str(tag_id or ""), req_id)] = (exp_ts, tag_id, list(opts))
 
                 if tag_id:
                     existing_opt = next(

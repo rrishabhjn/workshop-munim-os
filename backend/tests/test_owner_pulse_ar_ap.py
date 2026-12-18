@@ -444,7 +444,13 @@ async def test_munim_overview_ar_ap_error_resilience_and_sync_invalidation():
                     "page_context": {"has_more_page": False},
                 },
             )
-        if method == "GET" and path in ("/invoices", "/expenses", "/journals"):
+        if method == "GET" and path in (
+            "/invoices",
+            "/expenses",
+            "/journals",
+            "/banktransactions",
+            "/customerpayments",
+        ):
             key = path.lstrip("/")
             return httpx.Response(200, json={key: [], "page_context": {"has_more_page": False}})
         raise AssertionError(f"Unexpected {method} {path}")

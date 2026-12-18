@@ -8,6 +8,7 @@ from typing import Any
 import uuid
 
 from app.services import inventory_ai, labor_ai, step_executors
+from app.services.agent_core import smart_ap
 from app.services.agent_core.schemas import _NULL_STRINGS
 from app.services.goal_primitives import (
     MATERIAL_TRACK_STAGES,
@@ -329,12 +330,17 @@ def _backfill_financial_slots_from_text(
         slots["expense_category"] = "salary_wages"
 
     if op == "expense":
+        slots.update(
+            smart_ap.apply_site_expense_override(
+                sb, op=op, slots=slots, user_text=user_text, heard_transcript=heard_transcript
+            )
+        )
         cat = normalize_or_infer_expense_category(
             slots.get("expense_category"), slots.get("notes"), slots.get("summary_title"), slots.get("party_name")
         )
         if cat == "other_expense":
             cat = normalize_or_infer_expense_category(None, user_text, heard_transcript)
-        if cat == "other_expense":
+        if cat == "other_expense" and not slots.get("is_generic_expense_label"):
             if matched_person_kind == "salaried_karigar":
                 cat = "salary_wages"
             elif matched_person_kind == "contractor_mistri":
@@ -527,6 +533,7 @@ def _sanitize_and_resolve_slot_ids(
             if raw_v and not slots.get("party_name"):
                 slots["party_name"] = raw_v
             slots.pop("vendor_id", None)
+    smart_ap.fuzzy_match_vendor_into_slots(sb, slots)
 
     if slots.get("to_stage"):
         norm_st = step_executors.normalize_stage_code_for_op(op, str(slots["to_stage"]))

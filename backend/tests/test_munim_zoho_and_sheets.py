@@ -153,11 +153,12 @@ async def test_pass1_zoho_reporting_tags_draft_bill_and_pnl_sync():
                     "page_context": {"has_more_page": False},
                 },
             )
-        if method == "GET" and path == "/journals":
+        if method == "GET" and path in ("/journals", "/banktransactions", "/customerpayments"):
+            key = path.lstrip("/")
             return httpx.Response(
                 200,
                 json={
-                    "journals": [],
+                    key: [],
                     "page_context": {"has_more_page": False},
                 },
             )

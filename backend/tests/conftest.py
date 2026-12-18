@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.services import http_clients as _http_clients
 from app.services import storage as _storage_svc
 from app.services import zoho as _zoho_svc
+from app.services.zoho import ledger as _zoho_ledger
 from app.services.zoho import sync as _zoho_sync
 from tests.fake_rpc import execute_fake_rpc
 
@@ -41,6 +42,7 @@ def _clear_test_caches() -> None:
     _zoho_svc._REPORTING_TAG_CACHE.clear()
     _zoho_svc._LEDGER_ENDPOINT_CACHE.clear()
     _zoho_svc._OPEN_PAYABLES_CACHE.clear()
+    _zoho_ledger._UNSUPPORTED_ORDER_TAG_PATHS.clear()
     _zoho_sync._LAST_PULSE_SYNC_MONO.clear()
     _zoho_sync._LAST_PNL_SYNC_MONO.clear()
     _zoho_svc._token_cache["access_token"] = None

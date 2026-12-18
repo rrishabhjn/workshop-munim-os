@@ -333,6 +333,7 @@ async def enrich_candidate_entities(
                 slots=cand_dict,
                 user_text=user_text,
                 heard_transcript=heard_transcript,
+                include_smart_ap=False,
             )
             cand.operation_kind = new_op  # type: ignore[assignment]
             for fld in (
@@ -342,6 +343,9 @@ async def enrich_candidate_entities(
                 "zoho_contact_id",
                 "customer_id",
                 "project_id",
+                "party_name",
+                "expense_category",
+                "notes",
                 "is_new_payee",
                 "force_direct_expense",
                 "auto_create_site_order",

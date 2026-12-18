@@ -11,6 +11,7 @@ import {
   buildLocationPayload,
   currentDateIST,
   currentMonthIST,
+  findDuplicateSplitLabels,
   formatHhmm,
   formatReadableDate,
   inferLocationState,
@@ -327,9 +328,21 @@ export default function AttendancePortal({ me }) {
 
   async function handleSaveMarkToday() {
     if (isLocked) return;
-    const entries = Object.entries(todayEntries)
-      .filter(([, v]) => v.status && !v.is_attributed && v.touched)
-      .map(([person_id, v]) => ({
+    const touchedEntries = Object.entries(todayEntries).filter(
+      ([, v]) => v.status && !v.is_attributed && v.touched
+    );
+    for (const [, v] of touchedEntries) {
+      if (v.splitEnabled && v.status !== "absent" && v.status !== "paid_holiday") {
+        const dups = findDuplicateSplitLabels(v.location_splits || []);
+        if (dups.length > 0) {
+          const msg = `Duplicate location in split (${dups.join(", ")}). Combine hours into one leg or pick different sites.`;
+          setError(msg);
+          toast.error(msg);
+          return;
+        }
+      }
+    }
+    const entries = touchedEntries.map(([person_id, v]) => ({
         person_id,
         status: v.status,
         start_time_local:
@@ -387,8 +400,14 @@ export default function AttendancePortal({ me }) {
             const k = `${r.person_id}:${r.work_date}`;
             if (!existingKeys.has(k)) merged.push(r);
           }
-          return { ...prev, rows: merged };
+          return {
+            ...prev,
+            rows: merged,
+            ...(Array.isArray(res?.site_options) ? { site_options: res.site_options } : {}),
+          };
         });
+      } else if (Array.isArray(res?.site_options)) {
+        setMonthData((prev) => (prev ? { ...prev, site_options: res.site_options } : prev));
       }
       toast.success(
         `Saved ${res.saved_count} workers for ${formatReadableDate(res.work_date, false)}`
@@ -406,10 +425,23 @@ export default function AttendancePortal({ me }) {
   async function handleSaveCellModal(e) {
     e.preventDefault();
     if (!editingCell || isLocked || editingCell.is_attributed) return;
+    if (
+      editingCell.splitEnabled &&
+      editingCell.status !== "absent" &&
+      editingCell.status !== "paid_holiday"
+    ) {
+      const dups = findDuplicateSplitLabels(editingCell.location_splits || []);
+      if (dups.length > 0) {
+        const msg = `Duplicate location in split (${dups.join(", ")}). Combine hours into one leg or pick different sites.`;
+        setError(msg);
+        toast.error(msg);
+        return;
+      }
+    }
     setSavingCell(true);
     setError("");
     try {
-      await apiFetch("/api/attendance/cell", {
+      const res = await apiFetch("/api/attendance/cell", {
         method: "PUT",
         body: JSON.stringify({
           person_id: editingCell.person_id,
@@ -431,6 +463,9 @@ export default function AttendancePortal({ me }) {
           ...buildLocationPayload(editingCell, editingCell.status),
         }),
       });
+      if (Array.isArray(res?.site_options)) {
+        setMonthData((prev) => (prev ? { ...prev, site_options: res.site_options } : prev));
+      }
       const label = `${editingCell.worker_name} · ${formatReadableDate(editingCell.work_date, false)}`;
       setEditingCell(null);
       toast.success(`Saved ${label}`);

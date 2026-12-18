@@ -211,6 +211,49 @@ export function inferLocationState(row, siteOptions = []) {
   };
 }
 
+export function normalizeCustomLocationLabel(raw) {
+  const txt = String(raw || "").trim();
+  if (!txt) return "";
+  return txt.toLowerCase() === "factory" ? "factory" : txt;
+}
+
+export function findDuplicateSplitLabels(splits = []) {
+  if (!Array.isArray(splits) || splits.length < 2) return [];
+  const counts = new Map();
+  const labels = new Map();
+  for (const leg of splits) {
+    if (!leg) continue;
+    if (leg.hours !== undefined && leg.hours !== "" && Number(leg.hours) <= 0) continue;
+    let key = null;
+    let label = null;
+    if (leg.site_project_id || leg.location_mode?.startsWith("site:")) {
+      const sid = String(leg.site_project_id || leg.location_mode.slice(5) || "").trim();
+      if (!sid) continue;
+      key = `site:${sid}`;
+      label = String(leg.site_location || "Customer Site").trim() || "Customer Site";
+    } else if (leg.location_mode === "custom") {
+      const norm = normalizeCustomLocationLabel(leg.custom_text ?? leg.site_location);
+      if (!norm) continue;
+      key = norm === "factory" ? "factory" : `custom:${norm.toLowerCase()}`;
+      label = norm === "factory" ? "Factory" : norm;
+    } else if (leg.location_mode === "factory") {
+      key = "factory";
+      label = "Factory";
+    } else {
+      const norm = normalizeCustomLocationLabel(leg.site_location) || "factory";
+      key = norm === "factory" ? "factory" : `custom:${norm.toLowerCase()}`;
+      label = norm === "factory" ? "Factory" : norm;
+    }
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (!labels.has(key)) labels.set(key, label);
+  }
+  const dups = [];
+  for (const [k, cnt] of counts.entries()) {
+    if (cnt > 1) dups.push(labels.get(k));
+  }
+  return dups;
+}
+
 export function buildLocationPayload(locState, status) {
   if (status === "absent" || status === "paid_holiday") {
     return { site_location: "factory", site_project_id: null, location_splits: [] };
@@ -229,7 +272,7 @@ export function buildLocationPayload(locState, status) {
         }
         const txt =
           leg.location_mode === "custom"
-            ? (leg.custom_text || leg.site_location || "").trim() || "factory"
+            ? normalizeCustomLocationLabel(leg.custom_text || leg.site_location) || "factory"
             : "factory";
         return {
           site_project_id: null,
@@ -251,7 +294,7 @@ export function buildLocationPayload(locState, status) {
   }
   const singleLoc =
     locState?.location_mode === "custom"
-      ? (locState.custom_text || locState.site_location || "").trim() || "factory"
+      ? normalizeCustomLocationLabel(locState.custom_text || locState.site_location) || "factory"
       : "factory";
   return { site_location: singleLoc, site_project_id: null, location_splits: [] };
 }

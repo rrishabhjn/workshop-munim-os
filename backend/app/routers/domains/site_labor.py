@@ -50,6 +50,14 @@ class AttendanceMonthLockRequest(BaseModel):
     notes: str | None = None
 
 
+class RelinkCustomSiteRequest(BaseModel):
+    raw_label: str = Field(min_length=1)
+    target_project_id: str | None = None
+    new_site_name: str | None = None
+    new_site_area: str | None = None
+    month: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+
+
 def _normalize_month(month: str | None) -> str:
     val = (month or datetime.now(IST).strftime("%Y-%m")).strip()
     if not _MONTH_RE.match(val):
@@ -216,6 +224,62 @@ async def get_munim_site_labor_overview(
         for a in month_allocs
     ]
 
+    unlinked_map: dict[str, dict[str, Any]] = {}
+
+    def _acc_unlinked(raw_lbl: str, r: dict[str, Any], hours: float) -> None:
+        key = raw_lbl.strip()
+        if not key or key.lower() == "factory":
+            return
+        bucket = unlinked_map.setdefault(
+            key,
+            {
+                "raw_label": key,
+                "row_count": 0,
+                "hours": 0.0,
+                "worker_ids": set(),
+                "dates": set(),
+            },
+        )
+        bucket["row_count"] += 1
+        bucket["hours"] += max(0.0, hours)
+        if r.get("person_id"):
+            bucket["worker_ids"].add(str(r["person_id"]))
+        if r.get("work_date"):
+            bucket["dates"].add(str(r["work_date"]))
+
+    for r in att_rows:
+        if r.get("attributed_allocation_id") or r.get("attendance_status") == "absent":
+            continue
+        splits = r.get("location_splits") or []
+        if splits:
+            for leg in splits:
+                if not leg.get("site_project_id"):
+                    _acc_unlinked(
+                        str(leg.get("site_location") or ""),
+                        r,
+                        float(leg.get("hours") or 0.0),
+                    )
+        elif not r.get("site_project_id"):
+            _acc_unlinked(
+                str(r.get("site_location") or ""),
+                r,
+                float(r.get("worked_minutes") or 0.0) / 60.0,
+            )
+
+    unlinked_custom_sites = [
+        {
+            "raw_label": b["raw_label"],
+            "row_count": b["row_count"],
+            "hours": round(b["hours"], 2),
+            "worker_count": len(b["worker_ids"]),
+            "dates": sorted(b["dates"]),
+        }
+        for b in sorted(
+            unlinked_map.values(),
+            key=lambda x: (-int(x["row_count"]), str(x["raw_label"]).lower()),
+        )
+    ]
+
     return {
         "month": ym,
         "is_locked": bool(lock_info),
@@ -225,6 +289,7 @@ async def get_munim_site_labor_overview(
         "payroll_rows": payroll_rows,
         "attendance_rows": att_rows,
         "unposted_site_groups": unposted_site_groups,
+        "unlinked_custom_sites": unlinked_custom_sites,
         "allocations": enriched_allocs,
         "payroll_totals": payroll_totals,
         "advances_meta": {
@@ -307,6 +372,303 @@ def tag_attendance_days_to_site(
         or []
     )
     return {"ok": True, "updated_count": len(updated), "rows": updated}
+
+
+def _resolve_or_create_relink_project(
+    sb: Any,
+    *,
+    target_project_id: str | None,
+    new_site_name: str | None,
+    new_site_area: str | None,
+) -> tuple[str, str, str, bool]:
+    """Return (project_id, project_code, customer_name, created_new_site) for relinking."""
+    if target_project_id:
+        prj = (
+            sb.table("projects")
+            .select("id,project_code,customer_name,status")
+            .eq("id", target_project_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not prj or prj[0].get("status") == "deleted":
+            raise HTTPException(status_code=404, detail="Customer order not found.")
+        p = prj[0]
+        return (
+            str(p["id"]),
+            str(p.get("project_code") or "site"),
+            str(p.get("customer_name") or "Customer Order"),
+            False,
+        )
+
+    assert new_site_name
+    existing_custs = (
+        sb.table("customers")
+        .select("id,full_name,area_landmark,phone,is_active")
+        .eq("is_active", True)
+        .ilike("full_name", new_site_name)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if existing_custs:
+        cust = existing_custs[0]
+    else:
+        ins_cust = (
+            sb.table("customers")
+            .insert(
+                {
+                    "full_name": new_site_name,
+                    "area_landmark": (new_site_area or "").strip() or None,
+                    "aliases": [],
+                }
+            )
+            .execute()
+            .data
+            or []
+        )
+        if not ins_cust:
+            raise HTTPException(status_code=500, detail="Could not create customer for new site.")
+        cust = ins_cust[0]
+
+    existing_prjs = (
+        sb.table("projects")
+        .select("id,project_code,customer_name,status")
+        .eq("customer_id", cust["id"])
+        .eq("project_type", "customer")
+        .neq("status", "deleted")
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if existing_prjs:
+        p = existing_prjs[0]
+        return (
+            str(p["id"]),
+            str(p.get("project_code") or "site"),
+            str(p.get("customer_name") or cust["full_name"]),
+            False,
+        )
+
+    now_ist = datetime.now(IST)
+    code = f"PRJ-{now_ist.strftime('%y%m%d-%H%M%S')}"
+    ins_prj = (
+        sb.table("projects")
+        .insert(
+            {
+                "project_code": code,
+                "project_type": "customer",
+                "customer_id": cust["id"],
+                "customer_name": cust["full_name"],
+                "site_area_landmark": cust.get("area_landmark"),
+                "phone": cust.get("phone"),
+                "rough_scope": "Site work (relinked from Attendance)",
+                "pipeline_stage": "execution",
+                "material_stage": "not_started",
+                "payment_stage": "advance_pending",
+                "status": "active",
+            }
+        )
+        .execute()
+        .data
+        or []
+    )
+    if not ins_prj:
+        raise HTTPException(status_code=500, detail="Could not create project for new site.")
+    p = ins_prj[0]
+    return (
+        str(p["id"]),
+        str(p.get("project_code") or code),
+        str(p.get("customer_name") or cust["full_name"]),
+        True,
+    )
+
+
+def _merge_relinked_split_legs(
+    splits: list[dict[str, Any]],
+    *,
+    raw_label: str,
+    target_pid: str,
+    target_code: str,
+) -> list[dict[str, Any]]:
+    updated: list[dict[str, Any]] = []
+    for leg in splits:
+        copy_leg = dict(leg)
+        if not copy_leg.get("site_project_id") and str(copy_leg.get("site_location") or "").strip() == raw_label:
+            copy_leg["site_project_id"] = target_pid
+            copy_leg["site_location"] = target_code
+        updated.append(copy_leg)
+
+    merged: list[dict[str, Any]] = []
+    by_pid: dict[str, int] = {}
+    for leg in updated:
+        pid = str(leg.get("site_project_id") or "").strip()
+        if pid and pid in by_pid:
+            idx = by_pid[pid]
+            merged[idx]["hours"] = round(
+                float(merged[idx].get("hours") or 0.0) + float(leg.get("hours") or 0.0),
+                2,
+            )
+            continue
+        if pid:
+            by_pid[pid] = len(merged)
+        merged.append(leg)
+    return merged
+
+
+@router.post("/munim/site-labor/relink-custom-site")
+def relink_custom_site_attendance(
+    body: RelinkCustomSiteRequest,
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Relink free-text custom site attendance (top-level & location_splits JSONB) to a Customer Order."""
+    pkg = _pkg()
+    sb = pkg.get_supabase_admin()
+    _require_munim_access(sb, user)
+
+    raw_label = body.raw_label.strip()
+    if not raw_label or raw_label.lower() == "factory":
+        raise HTTPException(status_code=400, detail="Custom site label cannot be empty or factory.")
+
+    target_pid_in = (body.target_project_id or "").strip() or None
+    new_name_in = (body.new_site_name or "").strip() or None
+    if not target_pid_in and not new_name_in:
+        raise HTTPException(status_code=400, detail="Select a target Customer Order or enter a New Site name.")
+
+    if target_pid_in:
+        prj_chk = (
+            sb.table("projects")
+            .select("id,status")
+            .eq("id", target_pid_in)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not prj_chk or prj_chk[0].get("status") == "deleted":
+            raise HTTPException(status_code=404, detail="Customer order not found.")
+
+    if body.month:
+        ym = _normalize_month(body.month)
+        start_date, next_month_start = attendance_parser.month_date_bounds(ym)
+        rows = db_pagination.fetch_all_rows(
+            lambda: (
+                sb.table("worker_attendance")
+                .select("*")
+                .gte("work_date", start_date)
+                .lt("work_date", next_month_start)
+                .order("work_date")
+            )
+        )
+    else:
+        rows = db_pagination.fetch_all_rows(
+            lambda: sb.table("worker_attendance").select("*").order("work_date")
+        )
+
+    matched_top: list[dict[str, Any]] = []
+    matched_splits: list[dict[str, Any]] = []
+    skipped_attributed = 0
+    for r in rows:
+        splits = r.get("location_splits") or []
+        if splits:
+            has_match = any(
+                not leg.get("site_project_id")
+                and str(leg.get("site_location") or "").strip() == raw_label
+                for leg in splits
+            )
+            if not has_match:
+                continue
+            if r.get("attributed_allocation_id"):
+                skipped_attributed += 1
+                continue
+            matched_splits.append(r)
+        elif not r.get("site_project_id") and str(r.get("site_location") or "").strip() == raw_label:
+            if r.get("attributed_allocation_id"):
+                skipped_attributed += 1
+                continue
+            matched_top.append(r)
+
+    months = {
+        str(r.get("work_date") or "")[:7]
+        for r in (matched_top + matched_splits)
+        if r.get("work_date")
+    }
+    if months:
+        locks = (
+            sb.table("attendance_month_locks")
+            .select("attendance_month")
+            .in_("attendance_month", sorted(months))
+            .execute()
+            .data
+            or []
+        )
+        if locks:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Attendance for {locks[0]['attendance_month']} is locked — unlock before relinking.",
+            )
+
+    if not matched_top and not matched_splits:
+        return {
+            "ok": True,
+            "updated_count": 0,
+            "top_updated": 0,
+            "split_updated": 0,
+            "skipped_attributed_count": skipped_attributed,
+            "created_new_site": False,
+        }
+
+    target_pid, target_code, customer_name, created_new_site = _resolve_or_create_relink_project(
+        sb,
+        target_project_id=target_pid_in,
+        new_site_name=new_name_in,
+        new_site_area=body.new_site_area,
+    )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    top_ids = [str(r["id"]) for r in matched_top]
+    if top_ids:
+        sb.table("worker_attendance").update(
+            {"site_project_id": target_pid, "site_location": target_code, "updated_at": now_iso}
+        ).in_("id", top_ids).execute()
+
+    for r in matched_splits:
+        merged_splits = _merge_relinked_split_legs(
+            r.get("location_splits") or [],
+            raw_label=raw_label,
+            target_pid=target_pid,
+            target_code=target_code,
+        )
+        if len(merged_splits) == 1 and merged_splits[0].get("site_project_id"):
+            patch: dict[str, Any] = {
+                "site_project_id": target_pid,
+                "site_location": target_code,
+                "location_splits": [],
+                "updated_at": now_iso,
+            }
+        else:
+            patch = {
+                "site_project_id": None,
+                "site_location": "split",
+                "location_splits": merged_splits,
+                "updated_at": now_iso,
+            }
+        sb.table("worker_attendance").update(patch).eq("id", str(r["id"])).execute()
+
+    return {
+        "ok": True,
+        "updated_count": len(top_ids) + len(matched_splits),
+        "top_updated": len(top_ids),
+        "split_updated": len(matched_splits),
+        "skipped_attributed_count": skipped_attributed,
+        "project_id": target_pid,
+        "project_code": target_code,
+        "customer_name": customer_name,
+        "created_new_site": created_new_site,
+    }
 
 
 @router.post("/munim/site-labor/post")

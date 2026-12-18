@@ -84,9 +84,9 @@ def _normalize_month(month: str | None) -> str:
     return val
 
 
-def _format_site_option_label(row: dict[str, Any]) -> str | None:
-    cname = str(row.get("customer_name") or "").strip()
-    area = str(row.get("site_area_landmark") or "").strip()
+def _format_site_option_label(row: dict[str, Any], *, aliases: list[str] | None = None) -> str | None:
+    cname = str(row.get("customer_name") or row.get("full_name") or "").strip()
+    area = str(row.get("site_area_landmark") or row.get("area_landmark") or "").strip()
     if not cname:
         return None
     label = (
@@ -94,6 +94,16 @@ def _format_site_option_label(row: dict[str, Any]) -> str | None:
         if area and f"({area})".lower() not in cname.lower()
         else cname
     )
+    extra_aliases: list[str] = []
+    low_lbl = label.lower()
+    for a in aliases or []:
+        clean_a = str(a or "").strip()
+        if clean_a and clean_a.lower() not in low_lbl and clean_a.lower() not in {x.lower() for x in extra_aliases}:
+            extra_aliases.append(clean_a)
+        if len(extra_aliases) >= 2:
+            break
+    if extra_aliases:
+        label = f"{label} · {', '.join(extra_aliases)}"
     return label[:120]
 
 
@@ -101,7 +111,7 @@ def _load_sanitized_site_options(sb: Any) -> list[dict[str, str]]:
     """Return active Customer Site ID + non-financial label pairs ONLY (zero orders/INR/phones)."""
     rows = (
         sb.table("projects")
-        .select("id,customer_name,site_area_landmark,status")
+        .select("id,customer_id,customer_name,site_area_landmark,status")
         .eq("project_type", "customer")
         .order("updated_at", desc=True)
         .limit(120)
@@ -109,14 +119,42 @@ def _load_sanitized_site_options(sb: Any) -> list[dict[str, str]]:
         .data
         or []
     )
+    cust_rows = (
+        sb.table("customers")
+        .select("id,full_name,area_landmark,aliases,is_active")
+        .execute()
+        .data
+        or []
+    )
+    cust_by_id = {
+        str(c["id"]): c for c in cust_rows if c.get("id") and c.get("is_active", True) is not False
+    }
+    customers_with_active_project: set[str] = set()
     out: list[dict[str, str]] = []
     for r in rows:
         if str(r.get("status") or "active") != "active":
             continue
-        label = _format_site_option_label(r)
+        cid = str(r.get("customer_id") or "").strip()
+        if cid:
+            customers_with_active_project.add(cid)
+        cname_low = str(r.get("customer_name") or "").strip().lower()
+        if cname_low:
+            customers_with_active_project.add(cname_low)
+        cust = cust_by_id.get(cid)
+        label = _format_site_option_label(r, aliases=(cust or {}).get("aliases"))
         if not label:
             continue
         out.append({"id": str(r["id"]), "label": label})
+
+    for c in sorted(cust_by_id.values(), key=lambda x: str(x.get("full_name") or "").lower()):
+        cid = str(c["id"])
+        cname_low = str(c.get("full_name") or "").strip().lower()
+        if cid in customers_with_active_project or (cname_low and cname_low in customers_with_active_project):
+            continue
+        lbl = _format_site_option_label(c, aliases=c.get("aliases"))
+        if not lbl:
+            continue
+        out.append({"id": f"cust:{cid}", "label": f"{lbl[:109]} [New Site]"})
     return out
 
 
@@ -210,11 +248,130 @@ def _validate_attendance_write_entry(
                     status_code=400,
                     detail="Selected customer site is invalid or no longer active.",
                 )
-        elif sid not in all_customer_site_ids:
+        if sid not in all_customer_site_ids:
             raise HTTPException(
                 status_code=400,
                 detail="Invalid customer site_project_id.",
             )
+
+
+def _resolve_customer_site_token(
+    sb: Any,
+    raw_sid: str,
+    *,
+    resolved_cache: dict[str, str],
+    active_site_ids: set[str],
+    all_customer_site_ids: set[str],
+    site_label_by_id: dict[str, str],
+) -> tuple[str, bool]:
+    """Promote 'cust:<customer_id>' to an active customer execution project (once per batch)."""
+    cid = raw_sid[5:].strip()
+    if cid in resolved_cache:
+        return resolved_cache[cid], False
+
+    cust_rows = (
+        sb.table("customers").select("id,full_name,area_landmark,phone,is_active").eq("id", cid).limit(1).execute().data
+        or []
+    )
+    if not cust_rows or cust_rows[0].get("is_active") is False:
+        raise HTTPException(status_code=400, detail="Selected customer site is invalid or no longer active.")
+    cust = cust_rows[0]
+    existing_prjs = (
+        sb.table("projects")
+        .select("id,customer_name,site_area_landmark,status")
+        .eq("customer_id", cid).eq("project_type", "customer").eq("status", "active").limit(1).execute().data
+        or []
+    )
+    created_new = False
+    if existing_prjs:
+        prj = existing_prjs[0]
+    else:
+        code = f"PRJ-{datetime.now(IST).strftime('%y%m%d-%H%M%S')}"
+        ins = sb.table("projects").insert({
+            "project_code": code,
+            "project_type": "customer",
+            "customer_id": cust["id"],
+            "customer_name": cust["full_name"],
+            "site_area_landmark": cust.get("area_landmark"),
+            "phone": cust.get("phone"),
+            "rough_scope": "Site work (from Attendance)",
+            "pipeline_stage": "execution",
+            "material_stage": "not_started",
+            "payment_stage": "advance_pending",
+            "status": "active",
+        }).execute().data or []
+        prj = ins[0]
+        created_new = True
+
+    pid = str(prj["id"])
+    resolved_cache[cid] = pid
+    active_site_ids.add(pid)
+    all_customer_site_ids.add(pid)
+    lbl = _format_site_option_label(prj)
+    if lbl:
+        site_label_by_id[pid] = lbl
+    return pid, created_new
+
+
+def _normalize_and_resolve_attendance_location(
+    sb: Any,
+    *,
+    site_location: str | None,
+    site_project_id: str | None,
+    location_splits: list[LocationSplitPayload] | None,
+    resolved_cache: dict[str, str],
+    active_site_ids: set[str],
+    all_customer_site_ids: set[str],
+    site_label_by_id: dict[str, str],
+) -> tuple[str | None, str | None, list[LocationSplitPayload] | None, bool]:
+    """Normalize 'Factory' casing, block duplicate split legs, and promote cust:<id> site options."""
+    created_any = False
+    norm_loc = site_location
+    norm_pid = str(site_project_id).strip() if site_project_id and str(site_project_id).strip() else None
+
+    if norm_loc and norm_loc.strip().lower() == "factory":
+        norm_loc = "factory"
+        if not norm_pid:
+            norm_pid = None
+
+    if norm_pid and norm_pid.startswith("cust:"):
+        norm_pid, created = _resolve_customer_site_token(
+            sb, norm_pid, resolved_cache=resolved_cache, active_site_ids=active_site_ids,
+            all_customer_site_ids=all_customer_site_ids, site_label_by_id=site_label_by_id,
+        )
+        created_any = created_any or created
+        norm_loc = site_label_by_id.get(norm_pid) or norm_loc
+
+    norm_splits: list[LocationSplitPayload] | None = None
+    if location_splits is not None:
+        norm_splits = []
+        seen_keys: set[tuple[str, ...]] = set()
+        for sp in location_splits:
+            sp_loc = str(sp.site_location or "").strip()
+            sp_pid = str(sp.site_project_id).strip() if sp.site_project_id and str(sp.site_project_id).strip() else None
+            if sp_loc.lower() == "factory":
+                sp_loc, sp_pid = "factory", None
+            elif sp_pid and sp_pid.startswith("cust:"):
+                sp_pid, created = _resolve_customer_site_token(
+                    sb, sp_pid, resolved_cache=resolved_cache, active_site_ids=active_site_ids,
+                    all_customer_site_ids=all_customer_site_ids, site_label_by_id=site_label_by_id,
+                )
+                created_any = created_any or created
+                sp_loc = site_label_by_id.get(sp_pid) or sp_loc
+
+            dup_key: tuple[str, ...] = (
+                ("project", sp_pid)
+                if sp_pid
+                else (("factory",) if sp_loc.lower() == "factory" else ("custom", sp_loc.lower()))
+            )
+            if dup_key in seen_keys:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cannot split into the same location twice — combine hours into one row.",
+                )
+            seen_keys.add(dup_key)
+            norm_splits.append(LocationSplitPayload(site_location=sp_loc or "factory", site_project_id=sp_pid, hours=sp.hours))
+    return norm_loc, norm_pid, norm_splits, created_any
 
 
 def _fmt_hhmm(val: Any) -> str | None:
@@ -484,10 +641,20 @@ def update_single_attendance_cell(
     all_person_ids, tracked_person_ids = pre["people_sets"]
     active_site_ids, all_customer_site_ids, site_label_by_id = pre["site_maps"]
     existing_row = pre["existing_rows"][0] if pre["existing_rows"] else None
-    _validate_attendance_write_entry(
-        person_id=body.person_id,
+    norm_loc, norm_pid, norm_splits, created_any = _normalize_and_resolve_attendance_location(
+        sb,
+        site_location=body.site_location,
         site_project_id=body.site_project_id,
         location_splits=body.location_splits,
+        resolved_cache={},
+        active_site_ids=active_site_ids,
+        all_customer_site_ids=all_customer_site_ids,
+        site_label_by_id=site_label_by_id,
+    )
+    _validate_attendance_write_entry(
+        person_id=body.person_id,
+        site_project_id=norm_pid,
+        location_splits=norm_splits,
         existing_row=existing_row,
         all_person_ids=all_person_ids,
         tracked_person_ids=tracked_person_ids,
@@ -505,11 +672,11 @@ def update_single_attendance_cell(
         raw_cell_text=body.raw_cell_text,
         notes=body.notes,
         edited_by_person_id=actor_id,
-        site_location=body.site_location,
-        site_project_id=body.site_project_id,
+        site_location=norm_loc,
+        site_project_id=norm_pid,
         location_splits=(
-            [sp.model_dump() for sp in body.location_splits]
-            if body.location_splits is not None
+            [sp.model_dump() for sp in norm_splits]
+            if norm_splits is not None
             else None
         ),
         site_label_by_id=site_label_by_id,
@@ -519,7 +686,10 @@ def update_single_attendance_cell(
     if not res.get("ok"):
         code = 409 if res.get("skipped_locked_attributed") else 400
         raise HTTPException(status_code=code, detail=res.get("error") or "Failed saving attendance cell.")
-    return {"ok": True, "action": res["action"], "row": _sanitize_attendance_row(res["row"])}
+    out_cell: dict[str, Any] = {"ok": True, "action": res["action"], "row": _sanitize_attendance_row(res["row"])}
+    if created_any:
+        out_cell["site_options"] = _load_sanitized_site_options(sb)
+    return out_cell
 
 
 @router.post("/attendance/mark-today")
@@ -551,19 +721,42 @@ def mark_today_attendance_batch(
     all_person_ids, tracked_person_ids = pre["people_sets"]
     active_site_ids, all_customer_site_ids, site_label_by_id = pre["site_maps"]
     existing_by_pid = {str(r["person_id"]): r for r in pre["existing_rows"]}
+    resolved_cache: dict[str, str] = {}
+    created_any_site = False
+    norm_entries: list[MarkTodayEntryPayload] = []
     for entry in body.entries:
-        _validate_attendance_write_entry(
-            person_id=entry.person_id,
+        n_loc, n_pid, n_splits, created = _normalize_and_resolve_attendance_location(
+            sb,
+            site_location=entry.site_location,
             site_project_id=entry.site_project_id,
             location_splits=entry.location_splits,
+            resolved_cache=resolved_cache,
+            active_site_ids=active_site_ids,
+            all_customer_site_ids=all_customer_site_ids,
+            site_label_by_id=site_label_by_id,
+        )
+        created_any_site = created_any_site or created
+        _validate_attendance_write_entry(
+            person_id=entry.person_id,
+            site_project_id=n_pid,
+            location_splits=n_splits,
             existing_row=existing_by_pid.get(entry.person_id),
             all_person_ids=all_person_ids,
             tracked_person_ids=tracked_person_ids,
             active_site_ids=active_site_ids,
             all_customer_site_ids=all_customer_site_ids,
         )
+        norm_entries.append(
+            entry.model_copy(
+                update={
+                    "site_location": n_loc,
+                    "site_project_id": n_pid,
+                    "location_splits": n_splits,
+                }
+            )
+        )
 
-    def _run_entry(entry: MarkTodayWorkerEntry) -> dict[str, Any]:
+    def _run_entry(entry: MarkTodayEntryPayload) -> dict[str, Any]:
         return attendance_ocr.upsert_worker_attendance_cell(
             sb,
             person_id=entry.person_id,
@@ -586,27 +779,30 @@ def mark_today_attendance_batch(
             skip_existing_lookup=True,
         )
 
-    if hasattr(sb, "store") or len(body.entries) <= 1:
-        results = [_run_entry(entry) for entry in body.entries]
+    if hasattr(sb, "store") or len(norm_entries) <= 1:
+        results = [_run_entry(entry) for entry in norm_entries]
     else:
-        raw_res = run_parallel({str(i): (lambda e=entry: _run_entry(e)) for i, entry in enumerate(body.entries)})
-        results = [raw_res[str(i)] for i in range(len(body.entries))]
+        raw_res = run_parallel({str(i): (lambda e=entry: _run_entry(e)) for i, entry in enumerate(norm_entries)})
+        results = [raw_res[str(i)] for i in range(len(norm_entries))]
 
     saved_rows: list[dict[str, Any]] = []
     skipped_locked: list[dict[str, str]] = []
-    for entry, res in zip(body.entries, results):
+    for entry, res in zip(norm_entries, results):
         if res.get("ok"):
             saved_rows.append(_sanitize_attendance_row(res["row"]))
         elif res.get("skipped_locked_attributed"):
             skipped_locked.append({"person_id": entry.person_id, "work_date": w_date})
 
-    return {
+    out_batch: dict[str, Any] = {
         "ok": True,
         "work_date": w_date,
         "saved_count": len(saved_rows),
         "skipped_locked_count": len(skipped_locked),
         "rows": saved_rows,
     }
+    if created_any_site:
+        out_batch["site_options"] = _load_sanitized_site_options(sb)
+    return out_batch
 
 
 @router.post("/attendance/workers")
