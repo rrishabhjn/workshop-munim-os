@@ -213,6 +213,22 @@ export default function DirectoryEditModal({
                 className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
               />
             </Field>
+            <label className="flex items-center gap-3 min-h-[44px] px-3 rounded-lg border border-stone-200 bg-stone-50 cursor-pointer text-xs font-medium text-stone-800">
+              <input
+                type="checkbox"
+                checked={Boolean(editingEntity.tracks_inventory)}
+                onChange={(e) =>
+                  setEditingEntity({
+                    ...editingEntity,
+                    tracks_inventory: e.target.checked,
+                  })
+                }
+                className="w-4 h-4 accent-tfc-oxblood shrink-0"
+              />
+              <span>
+                Inventory Supplier (tracked via Stock — exclude untagged payouts from Assign Expenses)
+              </span>
+            </label>
             <Field label="Notes">
               <textarea
                 rows={2}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+import re
 import sys
 from typing import Any
 import uuid
@@ -16,6 +17,7 @@ from app.services.goal_primitives import (
     classify_external_error,
 )
 from app.services.zoho.bridge import zoho_http_error_result
+from app.services.zoho.contacts import NON_PAYEE_WORDS
 from app.services.zoho.inventory_ledger import _clean_zoho_text, _extract_zoho_error
 
 logger = logging.getLogger(__name__)
@@ -500,9 +502,30 @@ async def backfill_zoho_tagged_expenses_to_supabase(
             .data
             or []
         )
+        vendor_rows = (
+            sb.table("vendors")
+            .select("id,canonical_name,aliases,is_active")
+            .eq("is_active", True)
+            .execute()
+            .data
+            or []
+        )
     except Exception as exc:
         logger.debug("Expense backfill pre-read skipped: %s", exc)
         return 0
+
+    def _norm_tok(raw: str | None) -> str:
+        return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]+", " ", str(raw or "").lower())).strip()
+
+    vendor_id_by_tok: dict[str, str] = {}
+    for vr in vendor_rows:
+        vid = str(vr.get("id") or "").strip()
+        if not vid:
+            continue
+        for nm in [vr.get("canonical_name"), *(vr.get("aliases") or [])]:
+            tok = _norm_tok(nm)
+            if tok:
+                vendor_id_by_tok[tok] = vid
 
     known_sources = {
         (str(r.get("zoho_source_type") or ""), str(r.get("zoho_source_id") or ""))
@@ -561,7 +584,14 @@ async def backfill_zoho_tagged_expenses_to_supabase(
 
             batch_id = str(uuid.uuid4())
             doc_date = str(doc.get("date") or datetime.now(IST).date().isoformat())[:10]
-            party = str(doc.get("vendor_name") or "").strip() or None
+            party = str(doc.get("vendor_name") or "").strip()
+            if not party:
+                clean_desc = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", str(doc.get("description") or "").strip()).strip()
+                if "—" in clean_desc:
+                    cand = clean_desc.split("—", 1)[0].strip(" :-")
+                    if cand and len(cand) <= 45 and cand.lower() not in NON_PAYEE_WORDS:
+                        party = cand
+            matched_vendor_id = vendor_id_by_tok.get(_norm_tok(party)) if party else None
             acc_hint = str(doc.get("account_name") or ("raw_materials" if src_type == "bill" else "")).strip()
             bucket = expense_category_to_cost_bucket(acc_hint or desc_blob)
             doc_hits = 0
@@ -583,7 +613,8 @@ async def backfill_zoho_tagged_expenses_to_supabase(
                             "batch_id": batch_id,
                             "allocation_kind": "direct_site",
                             "project_id": prj["id"],
-                            "party_name": party,
+                            "vendor_id": matched_vendor_id,
+                            "party_name": party or None,
                             "cost_bucket": bucket,
                             "allocation_date": doc_date,
                             "amount_inr": amt,

@@ -193,11 +193,16 @@ export default function MasterDirectoryTab({
                 className="w-full text-left px-4 py-3 hover:bg-tfc-blush/50 transition flex items-center justify-between gap-2 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="font-bold text-stone-900">
-                    {v.canonical_name}
-                    <span className="font-normal text-stone-500 ml-1.5">
+                  <div className="font-bold text-stone-900 flex items-center gap-1.5 flex-wrap">
+                    <span>{v.canonical_name}</span>
+                    <span className="font-normal text-stone-500">
                       • {formatVendorKind(v.vendor_kind)}
                     </span>
+                    {v.tracks_inventory === true && (
+                      <span className="px-2 py-0.5 rounded-full bg-stone-100 border border-stone-200 text-stone-700 text-[10px] font-semibold">
+                        📦 Inventory
+                      </span>
+                    )}
                   </div>
                   {(v.specialty || v.phone) && (
                     <div className="text-[11px] text-stone-500 tabular-nums mt-0.5">

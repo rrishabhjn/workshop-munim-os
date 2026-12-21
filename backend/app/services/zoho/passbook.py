@@ -525,6 +525,18 @@ async def query_ledger_passbook(
                     mapped_type, direction = "float_transfer", "transfer"
                     cat = f"Transfer -> {offset_name}".strip(" ->") or "Float Transfer"
                     cust_name = ""
+                elif ttype in ("vendor_payment", "vendor_advance", "vendor_payment_refund") or str(
+                    x.get("transaction_type_formatted") or ""
+                ).strip().lower() in ("vendor payment", "vendor advance"):
+                    mapped_type, direction = "vendor_payment", "out"
+                    cat = str(x.get("transaction_type_formatted") or offset_name or "Vendor Payment")
+                    cust_name = ""
+                elif ttype in ("customer_payment", "customer_advance") or str(
+                    x.get("transaction_type_formatted") or ""
+                ).strip().lower() in ("customer payment", "customer advance"):
+                    mapped_type, direction = "customer_receipt", "in"
+                    cat = offset_name or str(x.get("transaction_type_formatted") or "Customer Payment")
+                    cust_name = party_resolved
                 else:
                     is_out = str(x.get("debit_or_credit") or "").lower() == "credit"
                     mapped_type = "expense" if is_out else "customer_receipt"

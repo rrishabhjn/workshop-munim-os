@@ -424,7 +424,7 @@ export default function MunimLedgerTab({
                               ? "bg-sky-100 text-sky-900"
                               : tx.site_badge.status === "unassigned"
                               ? "bg-amber-100 text-amber-950"
-                              : tx.site_badge.status === "inventory_managed"
+                              : tx.site_badge.status === "inventory_managed" || tx.site_badge.status === "inventory_vendor"
                               ? "bg-stone-100 text-stone-700"
                               : "bg-stone-100 text-stone-500"
                           }`}

@@ -34,7 +34,7 @@ _GENERIC_LABELS: frozenset[str] = frozenset(
 )
 _PRJ_CODE_RE = re.compile(r"\b(PRJ-[A-Z0-9-]+)\b", re.IGNORECASE)
 _CONTRACTOR_SPEC_RE = re.compile(
-    r"\b(paint|polish|cushion|sofa|fit|carpent|cnc|labor|labour|contractor|theka|mistri)\b",
+    r"\b(paint|polish|cushion|upholster|fit|carpent|cnc|labor|labour|contractor|theka|mistri)\b",
     re.IGNORECASE,
 )
 
@@ -197,7 +197,9 @@ def classify_zoho_doc_for_triage(
         return {**base, "status": "overhead", "label": "Overhead", "can_assign": bool(vendor_key)}
     if has_prj_tag_in_text and not site_allocs:
         return {**base, "status": "direct_tagged", "can_assign": False}
-    if vendor_key and site_likely:
+    if vendor_row and vendor_row.get("tracks_inventory") is True:
+        return {**base, "status": "inventory_vendor", "label": "📦 Inventory", "can_assign": remaining > 0.01}
+    if vendor_key and site_likely and cat_code != "transport_freight":
         return {**base, "status": "pool", "label": "Running Pool", "can_assign": True}
     if site_likely:
         return {**base, "status": "unassigned", "label": "Unassigned", "can_assign": remaining > 0.01}
@@ -354,6 +356,7 @@ async def compute_assign_expenses_state(
                 )
 
     vendor_pools_raw: dict[str, dict[str, Any]] = {}
+    excluded_inv_by_vid: dict[str, dict[str, Any]] = {}
     other_unassigned: list[dict[str, Any]] = []
     unallocated_overhead_fy = overhead_dismissals_total
 
@@ -368,6 +371,21 @@ async def compute_assign_expenses_state(
         )
         status = info.get("status")
         amt = round(float(doc.get("amount_inr") or 0), 2)
+        if status == "inventory_vendor":
+            ev_id = str(info.get("vendor_id") or info.get("vendor_key") or "")
+            if ev_id:
+                rec = excluded_inv_by_vid.setdefault(
+                    ev_id,
+                    {
+                        "vendor_id": info.get("vendor_id"),
+                        "vendor_name": info.get("vendor_name") or doc.get("party_name") or "Vendor",
+                        "doc_count": 0,
+                        "total_fy_inr": 0.0,
+                    },
+                )
+                rec["doc_count"] += 1
+                rec["total_fy_inr"] = round(rec["total_fy_inr"] + amt, 2)
+            continue
         if status == "excluded" and info.get("reason") not in ("salary_wages", "loan_principal"):
             unallocated_overhead_fy = round(unallocated_overhead_fy + amt, 2)
             continue
@@ -380,7 +398,7 @@ async def compute_assign_expenses_state(
             continue
 
         vkey = info.get("vendor_key")
-        if vkey:
+        if vkey and info.get("category_code") != "transport_freight":
             pool = vendor_pools_raw.get(vkey)
             if not pool:
                 vrow = vendor_by_id.get(str(info.get("vendor_id") or ""))
@@ -514,6 +532,10 @@ async def compute_assign_expenses_state(
     completed_orders = [p for p in projects if p.get("status") != "active" or p.get("pipeline_stage") == "completed"]
     orders_picker = [*active_orders, *[p for p in completed_orders if p not in active_orders]]
 
+    excluded_inventory_vendors = sorted(
+        excluded_inv_by_vid.values(), key=lambda x: x["total_fy_inr"], reverse=True
+    )
+
     return {
         "fy_start": fy_start,
         "date_from": df,
@@ -521,6 +543,7 @@ async def compute_assign_expenses_state(
         "unassigned_total_inr": unassigned_total,
         "unallocated_overhead_fy_inr": round(unallocated_overhead_fy, 2),
         "running_vendors": running_vendors,
+        "excluded_inventory_vendors": excluded_inventory_vendors,
         "other_unassigned": other_unassigned,
         "recent_assignments": recent_assignments,
         "orders": orders_picker,
@@ -764,7 +787,7 @@ def annotate_passbook_rows_with_site_badges(sb: Any, rows: list[dict[str, Any]])
     min_date = min(dates) if dates else fy_start
     ctx = run_parallel(
         {
-            "vendors": lambda: _safe_select(lambda: sb.table("vendors").select("id,canonical_name,aliases,vendor_kind,specialty,is_active").eq("is_active", True).execute().data),
+            "vendors": lambda: _safe_select(lambda: sb.table("vendors").select("id,canonical_name,aliases,vendor_kind,specialty,tracks_inventory,is_active").eq("is_active", True).execute().data),
             "projects": lambda: _safe_select(lambda: sb.table("projects").select("id,project_code,customer_name").eq("project_type", "customer").limit(500).execute().data),
             "inv_movs": lambda: _safe_select(
                 lambda: sb.table("inventory_movements")
@@ -834,7 +857,7 @@ def annotate_passbook_rows_with_site_badges(sb: Any, rows: list[dict[str, Any]])
             "status": st,
             "label": label,
             "can_assign": bool(info.get("can_assign")),
-            "mode": "vendor_pool" if info.get("vendor_key") else "single_expense",
+            "mode": "vendor_pool" if (info.get("vendor_key") and st == "pool") else "single_expense",
             "vendor_key": info.get("vendor_key"),
             "vendor_id": info.get("vendor_id"),
             "vendor_name": info.get("vendor_name"),

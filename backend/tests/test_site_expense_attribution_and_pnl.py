@@ -16,6 +16,7 @@ from app.services.agent_core import financial_amendments
 from tests.conftest import FakeSupabase
 
 _MIGRATION_017 = Path(__file__).resolve().parents[2] / "supabase/migrations/017_site_expense_allocations.sql"
+_MIGRATION_018 = Path(__file__).resolve().parents[2] / "supabase/migrations/018_vendor_tracks_inventory.sql"
 
 
 def _seed_site_pnl_sb() -> FakeSupabase:
@@ -467,3 +468,198 @@ async def test_zoho_reclass_journal_debit_tagged_credit_untagged(monkeypatch):
     assert credit["account_id"] == "a-tr"
     assert "tags" not in credit
     assert "PRJ-" not in credit["description"]
+
+
+def test_migration_018_security_and_hygiene():
+    sql = _MIGRATION_018.read_text(encoding="utf-8")
+    sql_no_comments = "\n".join(line for line in sql.splitlines() if not line.strip().startswith("--"))
+    assert "ADD COLUMN IF NOT EXISTS tracks_inventory BOOLEAN NOT NULL DEFAULT FALSE" in sql_no_comments
+    assert "idx_vendors_tracks_inventory" in sql_no_comments
+    assert "SECURITY DEFINER" not in sql_no_comments.upper()
+    assert "DO $$" not in sql_no_comments
+    assert "CREATE TYPE" not in sql_no_comments.upper()
+    assert "inventory_movements" in sql_no_comments and "agent_goals" in sql_no_comments
+
+
+@pytest.mark.asyncio
+async def test_passbook_vendor_payment_banktxn_does_not_leak_to_expense(monkeypatch):
+    monkeypatch.setenv("ZOHO_ORG_ID", "org-1")
+    monkeypatch.setenv("ZOHO_CLIENT_ID", "cid-1")
+    monkeypatch.setenv("ZOHO_CLIENT_SECRET", "csec-1")
+    monkeypatch.setenv("ZOHO_REFRESH_TOKEN", "rtok-1")
+    zoho.get_settings.cache_clear()
+
+    sb = _seed_site_pnl_sb()
+
+    async def _fake_req(_client, method, path, params=None, json_body=None):
+        if path == "/banktransactions":
+            return SimpleNamespace(
+                is_success=True,
+                status_code=200,
+                json=lambda: {
+                    "banktransactions": [
+                        {
+                            "transaction_id": "bt-vp-1",
+                            "date": "2026-12-05",
+                            "transaction_type": "vendor_payment",
+                            "transaction_type_formatted": "Vendor Payment",
+                            "debit_or_credit": "credit",
+                            "amount": 42980.0,
+                            "account_name": "RGB",
+                            "payee": "Veenashree Foam Furnishing Pvt Ltd",
+                            "reference_number": "CLEANUP-DEC18-VEENA",
+                        },
+                        {
+                            "transaction_id": "bt-exp-1",
+                            "date": "2026-12-06",
+                            "transaction_type": "expense",
+                            "transaction_type_formatted": "Expense",
+                            "debit_or_credit": "credit",
+                            "amount": 1000.0,
+                            "account_name": "Cash Galla",
+                            "payee": "Devilal Ji",
+                            "offset_account_name": "Transportation Expense",
+                        },
+                    ],
+                    "page_context": {"has_more_page": False},
+                },
+                text="",
+            )
+        return SimpleNamespace(is_success=True, status_code=200, json=lambda: {"expenses": [], "page_context": {"has_more_page": False}}, text="")
+
+    with patch.object(zoho, "_zoho_request", side_effect=_fake_req):
+        res_exp = await zoho.query_ledger_passbook(
+            sb, limit=100, entry_type="expense", date_from="2026-04-01", date_to="2026-12-21", force_refresh=True, include_pending=False
+        )
+    ids = [tx["id"] for tx in res_exp["transactions"]]
+    assert "bt-vp-1" not in ids
+    assert "bt-exp-1" in ids
+
+
+@pytest.mark.asyncio
+async def test_tracks_inventory_exclusion_sofa_regex_and_transport_split():
+    sb = _seed_site_pnl_sb()
+    sb.store["vendors"].append(
+        {
+            "id": "v-veena",
+            "canonical_name": "Veenashree Foam Furnishing Pvt Ltd",
+            "vendor_kind": "supplier",
+            "specialty": "Sleepwell / High-Density Sofa & Mattress Foam",
+            "aliases": ["Veenashree Foam"],
+            "tracks_inventory": True,
+            "is_active": True,
+        }
+    )
+    sb.store["vendors"].append(
+        {
+            "id": "v-raja",
+            "canonical_name": "Raja Ram Raut",
+            "vendor_kind": "supplier",
+            "specialty": "",
+            "aliases": [],
+            "tracks_inventory": False,
+            "is_active": True,
+        }
+    )
+    sb.store["vendors"].append(
+        {
+            "id": "v-vrl",
+            "canonical_name": "VRL Logistics Ltd",
+            "vendor_kind": "supplier",
+            "specialty": "",
+            "aliases": [],
+            "tracks_inventory": False,
+            "is_active": True,
+        }
+    )
+    fake_txns = {
+        "expense": [
+            {"id": "e-veena-1", "date": "2026-11-12", "entry_type": "expense", "amount_inr": 42980.0, "category_or_offset": "Materials", "party_name": "Veenashree Foam", "description": "Foam purchase"},
+            {"id": "e-veena-tag", "date": "2026-11-13", "entry_type": "expense", "amount_inr": 3000.0, "category_or_offset": "Materials", "party_name": "Veenashree Foam", "description": "[PRJ-104] custom order"},
+            {"id": "e-raja", "date": "2026-12-05", "entry_type": "expense", "amount_inr": 3031.0, "category_or_offset": "Transportation Expense", "party_name": "Raja Ram Raut", "description": "Arvind ji ticket"},
+            {"id": "e-dev", "date": "2026-12-16", "entry_type": "expense", "amount_inr": 1000.0, "category_or_offset": "Transportation Expense", "party_name": "Devilal Ji", "description": "old fuel expenses"},
+            {"id": "e-vrl", "date": "2026-11-28", "entry_type": "expense", "amount_inr": 460.0, "category_or_offset": "Transportation Expense", "party_name": "VRL Logistics Ltd", "description": "Freight"},
+            {"id": "e-ramesh", "date": "2026-11-01", "entry_type": "expense", "amount_inr": 10000.0, "category_or_offset": "Subcontractor", "party_name": "Ramesh Painter", "description": "Advance"},
+        ],
+        "bill": [],
+    }
+
+    async def _fake_passbook(_sb, *, entry_type="", **_kw):
+        return {"transactions": list(fake_txns.get(entry_type, []))}
+
+    with patch.object(zoho, "query_ledger_passbook", side_effect=_fake_passbook):
+        state = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2026-12-21")
+
+    open_rv = [v["vendor_name"] for v in state["running_vendors"] if v["unallocated_inr"] > 0.01]
+    assert open_rv == ["Ramesh Painter"]
+    veena_settled = [v for v in state["running_vendors"] if v["vendor_id"] == "v-veena"]
+    assert len(veena_settled) == 1 and veena_settled[0]["unallocated_inr"] == 0.0
+    assert veena_settled[0]["paid_fy_inr"] == 3000.0
+    assert [e["vendor_name"] for e in state["excluded_inventory_vendors"]] == ["Veenashree Foam Furnishing Pvt Ltd"]
+    assert state["excluded_inventory_vendors"][0]["total_fy_inr"] == 42980.0
+    other_parties = {x["party_name"] for x in state["other_unassigned"]}
+    assert other_parties == {"Raja Ram Raut", "Devilal Ji", "VRL Logistics Ltd"}
+    assert state["unassigned_total_inr"] == 14491.0
+
+    # Passbook badges: sofa specialty maps to materials (not subcontractor), inventory_vendor & transport use single_expense
+    badge_rows = step_executors.annotate_passbook_rows_with_site_badges(
+        sb,
+        [
+            {"id": "e-veena-1", "date": "2026-11-12", "entry_type": "expense", "amount_inr": 42980.0, "category_or_offset": "Materials", "party_name": "Veenashree Foam", "description": "Foam"},
+            {"id": "e-raja", "date": "2026-12-05", "entry_type": "expense", "amount_inr": 3031.0, "category_or_offset": "Transportation Expense", "party_name": "Raja Ram Raut", "description": "ticket"},
+        ],
+    )
+    assert badge_rows[0]["site_badge"]["status"] == "inventory_vendor"
+    assert badge_rows[0]["site_badge"]["default_bucket"] == "materials"
+    assert badge_rows[0]["site_badge"]["can_assign"] is True
+    assert badge_rows[0]["site_badge"]["mode"] == "single_expense"
+    assert badge_rows[1]["site_badge"]["status"] == "unassigned"
+    assert badge_rows[1]["site_badge"]["mode"] == "single_expense"
+
+
+def test_mark_vendor_tracks_inventory_by_id_and_alias():
+    sb = _seed_site_pnl_sb()
+    sb.store["vendors"].append(
+        {
+            "id": "v-amba",
+            "canonical_name": "Amba Laminate Pvt Ltd",
+            "vendor_kind": "supplier",
+            "specialty": "Laminates",
+            "aliases": ["Amba Laminate", "Amba Laminates"],
+            "tracks_inventory": False,
+            "is_active": True,
+        }
+    )
+    assert step_executors.mark_vendor_tracks_inventory(sb, vendor_id="v-glass") == "v-glass"
+    assert next(v for v in sb.store["vendors"] if v["id"] == "v-glass")["tracks_inventory"] is True
+
+    assert step_executors.mark_vendor_tracks_inventory(sb, supplier_name="Amba Laminate Private Limited") == "v-amba"
+    assert next(v for v in sb.store["vendors"] if v["id"] == "v-amba")["tracks_inventory"] is True
+
+
+@pytest.mark.asyncio
+async def test_backfill_zoho_tagged_expenses_extracts_party_and_vendor_id():
+    sb = _seed_site_pnl_sb()
+    exp_docs = [
+        {
+            "expense_id": "ze-1",
+            "date": "2026-12-12",
+            "vendor_name": "",
+            "account_name": "Subcontractor",
+            "total": 4500.0,
+            "description": "[Shreyansh] [PRJ-104] Ramesh Painter — site touchup",
+            "tags": [{"tag_option_name": "PRJ-104 - Vikas Sharma"}],
+        }
+    ]
+    cnt = await zoho.backfill_zoho_tagged_expenses_to_supabase(
+        sb,
+        client=None,
+        projects=sb.store["projects"],
+        exp_docs=exp_docs,
+        bill_docs=[],
+        cf_name="cf_project_code",
+    )
+    assert cnt == 1
+    row = sb.store["expense_allocations"][0]
+    assert row["party_name"] == "Ramesh Painter"
+    assert row["vendor_id"] == "v-ramesh"

@@ -275,4 +275,90 @@ describe("Site P&L & Expense Attribution UI", () => {
     expect(await screen.findByText(/18mm HDHMR Ply/i)).toBeInTheDocument();
     expect(mockApiFetch).toHaveBeenCalledWith("/api/munim/site-pnl/orders/prj-sharma");
   });
+
+  it("hides settled vendors, supports 1-tap Inventory toggle and Excluded suppliers Include", async () => {
+    const assignFixture = {
+      ...FIXTURE_ASSIGN,
+      running_vendors: [
+        {
+          ...FIXTURE_ASSIGN.running_vendors[0],
+          vendor_key: "vid:v-singh",
+          vendor_id: "v-singh",
+          vendor_name: "Singh Plywood",
+          vendor_kind: "supplier",
+          default_bucket: "materials",
+          paid_fy_inr: 200000,
+          assigned_inr: 0,
+          unallocated_inr: 200000,
+        },
+        {
+          vendor_key: "vid:v-done",
+          vendor_id: "v-done",
+          vendor_name: "Vinod Mistri",
+          vendor_kind: "supplier",
+          default_bucket: "subcontractor",
+          paid_fy_inr: 3670,
+          assigned_inr: 3670,
+          unallocated_inr: 0,
+          payout_count: 1,
+          payouts: [],
+          recent_site_assignments: [],
+        },
+      ],
+      excluded_inventory_vendors: [
+        {
+          vendor_id: "v-amba",
+          vendor_name: "Amba Laminate Pvt Ltd",
+          doc_count: 1,
+          total_fy_inr: 49033,
+        },
+      ],
+      other_unassigned: [],
+    };
+    mockApiFetch.mockImplementation((url) => {
+      if (String(url).startsWith("/api/munim/site-pnl?")) return Promise.resolve(FIXTURE_PNL);
+      if (String(url).startsWith("/api/munim/site-expenses/assign-queue")) return Promise.resolve(assignFixture);
+      if (String(url).startsWith("/api/munim/vendors/")) return Promise.resolve({ ok: true });
+      return Promise.resolve({});
+    });
+
+    render(<SitePnlTab onMutated={vi.fn()} />);
+    await screen.findByText(/Vikas Sharma/i);
+    fireEvent.click(screen.getByRole("button", { name: /Assign Expenses/i }));
+
+    // Settled vendor hidden by default
+    expect(await screen.findByText(/Singh Plywood/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Vinod Mistri/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Show settled \(1\)/i }));
+    expect(screen.getByText(/Vinod Mistri/i)).toBeInTheDocument();
+
+    // 1-tap Inventory button on open non-contractor row
+    fireEvent.click(screen.getByRole("button", { name: /📦 Inventory/i }));
+    await waitFor(() =>
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/munim/vendors/v-singh",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ tracks_inventory: true }),
+        })
+      )
+    );
+
+    // Excluded inventory suppliers toggle & Include button
+    fireEvent.click(
+      screen.getByRole("button", { name: /Excluded inventory suppliers \(1\)/i })
+    );
+    expect(screen.getByText(/Amba Laminate Pvt Ltd/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Include$/i }));
+    await waitFor(() =>
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/munim/vendors/v-amba",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ tracks_inventory: false }),
+        })
+      )
+    );
+  }, 15000);
 });

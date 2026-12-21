@@ -28,6 +28,7 @@ from app.services.step_executors.inventory import (
 )
 from app.services.step_executors.inventory_matching import (
     apply_order_material_fulfillment,
+    mark_vendor_tracks_inventory,
     match_inventory_sku,
     match_order_open_material,
     normalize_inventory_unit,
@@ -135,6 +136,7 @@ __all__ = [
     "infer_material_category",
     "is_item_upsert_price_gated",
     "is_person_eligible_for_site_labor",
+    "mark_vendor_tracks_inventory",
     "match_inventory_sku",
     "match_order_open_material",
     "normalize_inventory_unit",

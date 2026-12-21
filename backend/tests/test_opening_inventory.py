@@ -153,7 +153,8 @@ async def test_opening_load_isolated_from_zoho_vendors_and_orders():
 
     assert res["ok"] is True
     assert res["zoho_sync_status"] == "opening_pending"
-    assert sb.store["vendors"] == vendors_before
+    assert [{k: v for k, v in row.items() if k != "tracks_inventory"} for row in sb.store["vendors"]] == vendors_before
+    assert sb.store["vendors"][0].get("tracks_inventory") is True
     assert len(sb.store["inventory_items"]) == 1
     sku = sb.store["inventory_items"][0]
     assert sku["on_hand_qty"] == 3.0

@@ -12,6 +12,7 @@ from app.services.goal_primitives import format_inr, make_zoho_reference_number
 from app.services.step_executors.common import parse_positive_quantity, sanitize_iso_date
 from app.services.step_executors.inventory_matching import (
     apply_order_material_fulfillment,
+    mark_vendor_tracks_inventory,
     match_inventory_sku,
     normalize_inventory_unit,
 )
@@ -379,6 +380,13 @@ async def execute_inventory_load(
             ins = sb.table("inventory_movements").insert(mov_payload).execute().data or []
             if ins:
                 created_movements.append(ins[0])
+
+    if created_movements:
+        mark_vendor_tracks_inventory(
+            sb,
+            vendor_id=vendor_id,
+            supplier_name=opening_supplier or resolved_vendor_name,
+        )
 
     if mode == "paid_now" and not zoho_res.get("stubbed"):
         await zoho.best_effort_sync_after_mutation(sb)

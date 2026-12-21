@@ -190,6 +190,7 @@ async def update_vendor_record(
     specialty: str | None = None,
     aliases: list[str] | None = None,
     notes: str | None = None,
+    tracks_inventory: bool | None = None,
     is_active: bool | None = None,
     replace_lists_and_notes: bool = False,
 ) -> dict[str, Any]:
@@ -207,6 +208,7 @@ async def update_vendor_record(
         "specialty": cur.get("specialty"),
         "aliases": list(cur.get("aliases") or []),
         "notes": cur.get("notes"),
+        "tracks_inventory": bool(cur.get("tracks_inventory", False)),
         "is_active": cur.get("is_active", True),
     }
 
@@ -246,6 +248,11 @@ async def update_vendor_record(
         if new_notes != cur.get("notes"):
             patch["notes"] = new_notes
             changes_desc.append("Notes updated")
+    if tracks_inventory is not None and bool(tracks_inventory) != bool(cur.get("tracks_inventory", False)):
+        patch["tracks_inventory"] = bool(tracks_inventory)
+        changes_desc.append(
+            "Inventory Supplier (tracked via stock)" if tracks_inventory else "Expense Pool Vendor"
+        )
     if is_active is not None and bool(is_active) != bool(cur.get("is_active", True)):
         patch["is_active"] = bool(is_active)
         changes_desc.append("Archived" if not is_active else "Restored")

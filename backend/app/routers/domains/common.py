@@ -378,6 +378,7 @@ class VendorCreateRequest(BaseModel):
     gstin: str | None = None
     aliases: list[str] = Field(default_factory=list)
     notes: str | None = None
+    tracks_inventory: bool = False
 
 
 class VendorPatchRequest(BaseModel):
@@ -388,6 +389,7 @@ class VendorPatchRequest(BaseModel):
     gstin: str | None = None
     aliases: list[str] | None = None
     notes: str | None = None
+    tracks_inventory: bool | None = None
     is_active: bool | None = None
 
 

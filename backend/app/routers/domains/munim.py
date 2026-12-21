@@ -301,6 +301,7 @@ async def patch_vendor_in_directory(
         specialty=body.specialty,
         aliases=body.aliases,
         notes=body.notes,
+        tracks_inventory=body.tracks_inventory,
         is_active=body.is_active,
         replace_lists_and_notes=True,
     )

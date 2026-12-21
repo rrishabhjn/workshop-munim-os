@@ -329,3 +329,67 @@ def apply_order_material_fulfillment(
         "material_label": material_label,
         "undo_meta": undo_meta,
     }
+
+
+def _norm_vendor_company_name(raw: str | None) -> str:
+    txt = re.sub(r"\b(private\s+limited|pvt\.?\s*ltd\.?)\b", "pvt ltd", str(raw or "").lower())
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", txt)).strip()
+
+
+def mark_vendor_tracks_inventory(
+    sb: Any, *, vendor_id: str | None = None, supplier_name: str | None = None
+) -> str | None:
+    """Flip vendors.tracks_inventory=True for a supplier with a recorded inventory load (best-effort)."""
+    if sb is None:
+        return None
+    try:
+        if vendor_id:
+            rows = (
+                sb.table("vendors")
+                .select("id,tracks_inventory")
+                .eq("id", vendor_id)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if rows:
+                if not rows[0].get("tracks_inventory"):
+                    sb.table("vendors").update({"tracks_inventory": True}).eq("id", vendor_id).execute()
+                return str(vendor_id)
+            return None
+
+        target_norm = _norm_vendor_company_name(supplier_name)
+        if not target_norm:
+            return None
+        vendors = (
+            sb.table("vendors")
+            .select("id,canonical_name,aliases,tracks_inventory,is_active")
+            .eq("is_active", True)
+            .execute()
+            .data
+            or []
+        )
+        matched_id: str | None = None
+        for v in vendors:
+            vid = str(v.get("id") or "")
+            if not vid:
+                continue
+            c_norm = _norm_vendor_company_name(v.get("canonical_name"))
+            if c_norm and (c_norm == target_norm or c_norm in target_norm or target_norm in c_norm):
+                matched_id = vid
+                if not v.get("tracks_inventory"):
+                    sb.table("vendors").update({"tracks_inventory": True}).eq("id", vid).execute()
+                break
+            for al in v.get("aliases") or []:
+                al_norm = _norm_vendor_company_name(al)
+                if len(al_norm) >= 4 and (al_norm == target_norm or al_norm in target_norm):
+                    matched_id = vid
+                    if not v.get("tracks_inventory"):
+                        sb.table("vendors").update({"tracks_inventory": True}).eq("id", vid).execute()
+                    break
+            if matched_id:
+                break
+        return matched_id
+    except Exception:
+        return None

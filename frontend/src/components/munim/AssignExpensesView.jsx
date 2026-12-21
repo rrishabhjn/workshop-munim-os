@@ -14,8 +14,10 @@ export default function AssignExpensesView({
 }) {
   const [expandedVendorKey, setExpandedVendorKey] = useState(null);
   const [showSettledVendors, setShowSettledVendors] = useState(false);
+  const [showExcludedVendors, setShowExcludedVendors] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [dismissingId, setDismissingId] = useState("");
+  const [togglingVendorId, setTogglingVendorId] = useState("");
   const [confirmVoidBatchId, setConfirmVoidBatchId] = useState("");
   const [voidingBatchId, setVoidingBatchId] = useState("");
 
@@ -23,8 +25,30 @@ export default function AssignExpensesView({
   const openVendors = allVendors.filter((v) => Number(v.unallocated_inr || 0) > 0.01);
   const settledVendors = allVendors.filter((v) => Number(v.unallocated_inr || 0) <= 0.01);
   const visibleVendors = showSettledVendors ? allVendors : openVendors;
+  const excludedInventoryVendors = assignData?.excluded_inventory_vendors || [];
   const otherUnassigned = assignData?.other_unassigned || [];
   const recentAssignments = assignData?.recent_assignments || [];
+
+  async function handleToggleTracksInventory(vendorId, vendorName, tracksInventory) {
+    if (!vendorId) return;
+    setTogglingVendorId(vendorId);
+    try {
+      await apiFetch(`/api/munim/vendors/${encodeURIComponent(vendorId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ tracks_inventory: Boolean(tracksInventory) }),
+      });
+      toast.success(
+        tracksInventory
+          ? `Moved ${vendorName} to Inventory Suppliers`
+          : `Included ${vendorName} in Assign Expenses`
+      );
+      await onMutated?.();
+    } catch (err) {
+      toast.error(parseErrorMessage(err, "Failed updating vendor flag."));
+    } finally {
+      setTogglingVendorId("");
+    }
+  }
 
   async function handleMarkOverhead(doc) {
     setDismissingId(doc.id);
@@ -83,18 +107,68 @@ export default function AssignExpensesView({
           <h3 className="text-xs font-bold uppercase tracking-wide text-stone-600 tabular-nums">
             Running Vendors ({openVendors.length})
           </h3>
-          {settledVendors.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowSettledVendors((v) => !v)}
-              className="text-xs font-semibold text-tfc-oxblood hover:underline min-h-[36px] px-2"
-            >
-              {showSettledVendors
-                ? "Hide settled vendors"
-                : `Show settled (${settledVendors.length})`}
-            </button>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {excludedInventoryVendors.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={showExcludedVendors}
+                onClick={() => setShowExcludedVendors((v) => !v)}
+                className="min-h-[36px] px-2.5 rounded-full bg-stone-100 hover:bg-stone-200 border border-stone-200 text-[11px] font-semibold text-stone-700 cursor-pointer"
+              >
+                {showExcludedVendors
+                  ? "Hide inventory suppliers"
+                  : `📦 Excluded inventory suppliers (${excludedInventoryVendors.length})`}
+              </button>
+            )}
+            {settledVendors.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowSettledVendors((v) => !v)}
+                className="text-xs font-semibold text-tfc-oxblood hover:underline min-h-[36px] px-2 cursor-pointer"
+              >
+                {showSettledVendors
+                  ? "Hide settled vendors"
+                  : `Show settled (${settledVendors.length})`}
+              </button>
+            )}
+          </div>
         </div>
+
+        {showExcludedVendors && excludedInventoryVendors.length > 0 && (
+          <div className="bg-stone-50 rounded-lg border border-stone-200 divide-y divide-stone-200/80 overflow-hidden">
+            {excludedInventoryVendors.map((ev) => {
+              const isBusy = togglingVendorId === ev.vendor_id;
+              return (
+                <div
+                  key={ev.vendor_id || ev.vendor_name}
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-stone-800 truncate">
+                      {ev.vendor_name}
+                    </div>
+                    <div className="text-[11px] text-stone-500 tabular-nums">
+                      {ev.doc_count} doc{ev.doc_count === 1 ? "" : "s"} · {formatINR(ev.total_fy_inr)} FY
+                    </div>
+                  </div>
+                  {ev.vendor_id && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        handleToggleTracksInventory(ev.vendor_id, ev.vendor_name, false)
+                      }
+                      className="min-h-[40px] px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-stone-700 font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                    >
+                      {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Include</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {visibleVendors.length === 0 ? (
           <div className="bg-white rounded-lg border border-stone-200 p-4 text-xs text-stone-500">
@@ -142,25 +216,42 @@ export default function AssignExpensesView({
                     </button>
 
                     {unalloc > 0.01 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenAssignModal?.({
-                            mode: "vendor_pool",
-                            vendor_key: v.vendor_key,
-                            vendor_id: v.vendor_id,
-                            vendor_name: v.vendor_name,
-                            available_inr: unalloc,
-                            default_bucket: v.default_bucket || "subcontractor",
-                            source_account_name: v.source_account_name || "",
-                            payouts: v.payouts || [],
-                          })
-                        }
-                        className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0"
-                      >
-                        <ArrowRight className="w-3.5 h-3.5" />
-                        <span>Assign to Site</span>
-                      </button>
+                      <div className="flex items-center gap-2 flex-wrap shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenAssignModal?.({
+                              mode: "vendor_pool",
+                              vendor_key: v.vendor_key,
+                              vendor_id: v.vendor_id,
+                              vendor_name: v.vendor_name,
+                              available_inr: unalloc,
+                              default_bucket: v.default_bucket || "subcontractor",
+                              source_account_name: v.source_account_name || "",
+                              payouts: v.payouts || [],
+                            })
+                          }
+                          className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0"
+                        >
+                          <ArrowRight className="w-3.5 h-3.5" />
+                          <span>Assign to Site</span>
+                        </button>
+                        {v.vendor_id && v.vendor_kind !== "contractor" && (
+                          <button
+                            type="button"
+                            disabled={togglingVendorId === v.vendor_id}
+                            onClick={() =>
+                              handleToggleTracksInventory(v.vendor_id, v.vendor_name, true)
+                            }
+                            className="min-h-[44px] px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                          >
+                            {togglingVendorId === v.vendor_id && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>📦 Inventory</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
 
@@ -225,7 +316,7 @@ export default function AssignExpensesView({
         </h3>
         {otherUnassigned.length === 0 ? (
           <div className="bg-white rounded-lg border border-stone-200 p-4 text-xs text-stone-500">
-            No unnamed transport or material expenses waiting for review.
+            No transport, courier, travel, or unnamed expenses waiting for review.
           </div>
         ) : (
           <div className="bg-white rounded-lg border border-stone-200 divide-y divide-stone-200 shadow-sm overflow-hidden">

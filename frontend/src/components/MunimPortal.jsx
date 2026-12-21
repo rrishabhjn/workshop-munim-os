@@ -406,6 +406,7 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
         gstin: row.gstin || "",
         aliases_csv: (row.aliases || []).join(", "),
         notes: row.notes || "",
+        tracks_inventory: Boolean(row.tracks_inventory),
       });
     } else {
       setEditingEntity({
@@ -455,6 +456,7 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
             gstin: editingEntity.gstin.trim().toUpperCase(),
             aliases: csvToArray(editingEntity.aliases_csv),
             notes: editingEntity.notes.trim(),
+            tracks_inventory: Boolean(editingEntity.tracks_inventory),
           }),
         });
       } else {
