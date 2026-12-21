@@ -671,6 +671,7 @@ export default function App() {
                 inventoryItems={inventoryData?.items || prodData.inventory_items || []}
                 selectedOrderId={selectedOrderId}
                 onSelectOrder={setSelectedOrderId}
+                canMunim={canMunim}
                 onMutated={(opts) =>
                   refreshActiveDomain("production", {
                     refreshInventory: Boolean(opts?.refreshInventory),

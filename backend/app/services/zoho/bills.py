@@ -185,6 +185,7 @@ async def create_draft_bill(
     project_id: str | None = None,
     expense_category: str | None = None,
     account_name: str | None = None,
+    site_splits: list[dict[str, Any]] | None = None,
     sb: Any = None,
 ) -> dict[str, Any]:
     """Create a confirmed supplier bill in OPEN Accounts Payable status in Zoho Books India."""
@@ -242,30 +243,60 @@ async def create_draft_bill(
                     }
                 vendor_id = contacts[0]["contact_id"]
 
-            resolved_coa = await _resolve_draft_bill_account(
-                sb,
-                client,
-                supplier_name=supplier_name,
-                expense_category=expense_category,
-                account_name=account_name,
-            )
-            default_account_id = resolved_coa.get("account_id") if resolved_coa else None
+            if site_splits:
+                accounts = await pkg._get_chart_of_accounts(client)
+                total_bill_amt = sum(
+                    float(li.get("amount") or (float(li.get("rate") or 0) * float(li.get("quantity") or 1)))
+                    for li in (line_items or [])
+                )
+                if total_bill_amt <= 0:
+                    total_bill_amt = sum(float(sp.get("amount_inr") or 0) for sp in site_splits)
+                built_items, split_has_tags = await pkg.build_upfront_split_line_items(
+                    sb,
+                    client,
+                    accounts,
+                    site_splits=site_splits,
+                    total_amount_inr=total_bill_amt,
+                    expense_category=expense_category or "raw_materials",
+                    notes=notes,
+                    is_bill=True,
+                )
+                resolved_coa = None
+                payload_tags = {}
+                has_bill_tags = split_has_tags
+            else:
+                if project_id and not account_name and expense_category in ("transport_freight", "food_tea_mess", "other_expense"):
+                    accounts = await pkg._get_chart_of_accounts(client)
+                    resolved_coa = await pkg.pick_or_create_site_cogs_account(
+                        client, accounts, cost_bucket=pkg.expense_category_to_cost_bucket(expense_category)
+                    )
+                else:
+                    resolved_coa = await _resolve_draft_bill_account(
+                        sb,
+                        client,
+                        supplier_name=supplier_name,
+                        expense_category=expense_category,
+                        account_name=account_name,
+                    )
+                default_account_id = resolved_coa.get("account_id") if resolved_coa else None
 
-            line_tags = {"tags": order_tags["tags"]} if order_tags.get("tags") else {}
+                line_tags = {"tags": order_tags["tags"]} if order_tags.get("tags") else {}
+                built_items = []
+                for li in (line_items or [{"description": "Workshop Material", "rate": 0, "quantity": 1}]):
+                    item_obj: dict[str, Any] = {
+                        "name": li.get("description", "Material"),
+                        "rate": li.get("rate", 0),
+                        "quantity": li.get("quantity", 1),
+                        **line_tags,
+                    }
+                    acc_id = li.get("account_id") or default_account_id
+                    if acc_id:
+                        item_obj["account_id"] = acc_id
+                    built_items.append(item_obj)
+                payload_tags = order_tags
+                has_bill_tags = bool(order_tags)
+
             proj_prefix = f"[{bridge['cf_project_code']}] " if bridge.get("cf_project_code") else ""
-            built_items: list[dict[str, Any]] = []
-            for li in (line_items or [{"description": "Workshop Material", "rate": 0, "quantity": 1}]):
-                item_obj: dict[str, Any] = {
-                    "name": li.get("description", "Material"),
-                    "rate": li.get("rate", 0),
-                    "quantity": li.get("quantity", 1),
-                    **line_tags,
-                }
-                acc_id = li.get("account_id") or default_account_id
-                if acc_id:
-                    item_obj["account_id"] = acc_id
-                built_items.append(item_obj)
-
             payload: dict[str, Any] = {
                 "vendor_id": vendor_id,
                 "status": "open",
@@ -273,7 +304,7 @@ async def create_draft_bill(
                 "is_inclusive_tax": False,
                 "notes": f"[Workshop Munim AP] {proj_prefix}{notes}".strip(),
                 "line_items": built_items,
-                **order_tags,
+                **payload_tags,
             }
             if reference_number:
                 payload["reference_number"] = reference_number
@@ -281,7 +312,7 @@ async def create_draft_bill(
                 payload["date"] = bill_date
 
             b_resp = await pkg._post_zoho_with_order_tag_fallback(
-                client, "/bills", payload, has_order_tags=bool(order_tags)
+                client, "/bills", payload, has_order_tags=has_bill_tags
             )
             if not b_resp.is_success:
                 return {

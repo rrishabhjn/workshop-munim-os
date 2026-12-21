@@ -7,7 +7,7 @@ import re
 from typing import Any
 import uuid
 
-from app.services import inventory_ai, labor_ai, step_executors
+from app.services import inventory_ai, labor_ai, site_expense_ai, step_executors
 from app.services.agent_core import smart_ap
 from app.services.agent_core.schemas import _NULL_STRINGS
 from app.services.goal_primitives import (
@@ -585,6 +585,7 @@ def _sanitize_and_resolve_slot_ids(
         user_text=user_text,
         heard_transcript=heard_transcript,
     )
+    site_expense_ai.resolve_site_splits_slot(sb, slots, _resolve_project_id_by_hint)
 
 
 def _backfill_material_slots_from_text(

@@ -106,6 +106,15 @@ async def sync_project_financial_caches(
             bt_ok, bank_txns = await pkg._list_all_zoho_docs(client, "/banktransactions", "banktransactions")
             cp_ok, cust_payments = await pkg._list_all_zoho_docs(client, "/customerpayments", "customerpayments")
             deposit_docs = await _collect_zoho_deposit_docs(client, pkg, bank_txns) if bt_ok else []
+            if exp_ok or bill_ok:
+                await pkg.backfill_zoho_tagged_expenses_to_supabase(
+                    sb,
+                    client,
+                    projects=projects,
+                    exp_docs=[d for d in expenses if d.get("status") != "void"] if exp_ok else [],
+                    bill_docs=[d for d in bills if d.get("status") != "void"] if bill_ok else [],
+                    cf_name=settings.zoho_project_custom_field,
+                )
     except httpx.HTTPError as exc:
         logger.warning("sync_project_financial_caches failed: %s", exc)
         return {"synced": 0, "stubbed": False, "error": str(exc)}

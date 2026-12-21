@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 _NULL_STRINGS = {"", "null", "none", "nil", "n/a", "na", "undefined", "unknown", "tbd"}
 _LIST_FIELDS = {"aliases", "payout_aliases", "role_tags", "estimator_ids", "choices", "repair_options", "goal_items"}
 _FLOAT_FIELDS = {"amount_inr", "quoted_total", "advance_amount_inr", "quantity", "actual_qty", "unit_rate_inr", "unit_price_inr"}
-_JSON_STRING_FIELDS = {"material_lines_json", "bill_line_items_json", "slot_patch_json", "initial_items_json", "inventory_lines_json", "labor_lines_json"}
+_JSON_STRING_FIELDS = {"material_lines_json", "bill_line_items_json", "slot_patch_json", "initial_items_json", "inventory_lines_json", "labor_lines_json", "site_splits_json"}
 
 
 def _strip_json_fences(raw_text: str) -> str:
@@ -325,6 +325,7 @@ class GoalIntentItem(BaseModel):
     unit_rate_inr: float | None = None
     inventory_lines_json: str | None = None
     labor_lines_json: str | None = None
+    site_splits_json: str | None = None
     notes: str | None = None
 
     @model_validator(mode="before")

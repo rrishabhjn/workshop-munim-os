@@ -80,6 +80,7 @@ export default function MunimLedgerTab({
   ledgerPending = [],
   ledgerError,
   onOpenNeedsInfo,
+  onAssignExpense,
 }) {
   const [pendingExpanded, setPendingExpanded] = useState(true);
   const [previewMedia, setPreviewMedia] = useState(null);
@@ -414,6 +415,23 @@ export default function MunimLedgerTab({
                           Customer: {tx.customer_name}
                         </span>
                       )}
+                      {tx.site_badge?.label && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold text-[11px] ${
+                            tx.site_badge.status === "direct_tagged" || tx.site_badge.status === "assigned"
+                              ? "bg-emerald-100 text-emerald-900"
+                              : tx.site_badge.status === "pool"
+                              ? "bg-sky-100 text-sky-900"
+                              : tx.site_badge.status === "unassigned"
+                              ? "bg-amber-100 text-amber-950"
+                              : tx.site_badge.status === "inventory_managed"
+                              ? "bg-stone-100 text-stone-700"
+                              : "bg-stone-100 text-stone-500"
+                          }`}
+                        >
+                          {tx.site_badge.label}
+                        </span>
+                      )}
                     </div>
                     <div className="text-sm font-bold text-stone-900 truncate">
                       {tx.party_name || tx.category_or_offset || "Workshop Entry"}
@@ -454,6 +472,15 @@ export default function MunimLedgerTab({
                       onPreview={setPreviewMedia}
                       compact
                     />
+                    {tx.site_badge?.can_assign && onAssignExpense && (
+                      <button
+                        type="button"
+                        onClick={() => onAssignExpense(tx)}
+                        className="min-h-[36px] px-2.5 rounded-lg border border-tfc-blush-border bg-tfc-blush/60 hover:bg-tfc-blush text-tfc-oxblood font-bold text-[11px] transition"
+                      >
+                        Assign
+                      </button>
+                    )}
                   </div>
                 </div>
               );

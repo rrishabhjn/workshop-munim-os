@@ -393,6 +393,7 @@ async def push_management_entry_to_zoho(
     expense_category: str | None = None,
     account_name: str | None = None,
     allow_vendor_create: bool = True,
+    site_splits: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Push a confirmed management ledger transaction to Zoho Books India (GST-off Standard Plan)
     with reference_number idempotency and 1:1 Project Reporting Tag linking.
@@ -761,8 +762,26 @@ async def push_management_entry_to_zoho(
                     "deduped": True,
                 }
             accounts = await pkg._get_chart_of_accounts(client)
-            matched_coa = _pick_zoho_expense_account(accounts, cat_code, account_name=account_name)
-            if not matched_coa:
+            cost_bucket = pkg.expense_category_to_cost_bucket(cat_code)
+            has_split_lines = bool(site_splits)
+            split_line_items: list[dict[str, Any]] = []
+            split_has_tags = False
+            if has_split_lines:
+                split_line_items, split_has_tags = await pkg.build_upfront_split_line_items(
+                    sb,
+                    client,
+                    accounts,
+                    site_splits=list(site_splits or []),
+                    total_amount_inr=float(amount_inr),
+                    expense_category=cat_code,
+                    notes=notes,
+                    is_bill=False,
+                )
+            if project_id and not account_name and not has_split_lines and cat_code in ("transport_freight", "food_tea_mess", "other_expense"):
+                matched_coa = await pkg.pick_or_create_site_cogs_account(client, accounts, cost_bucket=cost_bucket)
+            else:
+                matched_coa = _pick_zoho_expense_account(accounts, cat_code, account_name=account_name)
+            if not matched_coa and not split_line_items:
                 return {
                     "ok": False,
                     "status_code": 400,
@@ -783,22 +802,38 @@ async def push_management_entry_to_zoho(
                     f"(via {payee['via_alias']}) {notes}"
                 ).strip()[:250]
             vendor_zoho_id = payee.get("contact_id")
-            customer_zoho_id = None if cat_code == "loan_interest" else (bridge.get("zoho_contact_id") if project_id else None)
-            exp_payload = {
-                "account_id": matched_coa["account_id"],
-                "paid_through_account_id": from_zoho_acc,
-                "amount": round(float(amount_inr), 2),
-                "reference_number": reference_number,
-                "description": exp_desc,
-                "is_inclusive_tax": False,
-                **({"vendor_id": vendor_zoho_id} if vendor_zoho_id else {}),
-                **({"customer_id": customer_zoho_id} if customer_zoho_id else {}),
-                **({"date": txn_date} if txn_date else {}),
-                **({} if cat_code == "loan_interest" else order_tags),
-            }
-            resp = await _post_zoho_with_order_tag_fallback(
-                client, "/expenses", exp_payload, has_order_tags=(bool(order_tags) and cat_code != "loan_interest")
-            )
+            customer_zoho_id = None if (cat_code == "loan_interest" or has_split_lines) else (bridge.get("zoho_contact_id") if project_id else None)
+            if split_line_items:
+                exp_payload: dict[str, Any] = {
+                    **({"account_id": split_line_items[0]["account_id"]} if len(split_line_items) == 1 else {}),
+                    "paid_through_account_id": from_zoho_acc,
+                    "amount": round(float(amount_inr), 2),
+                    "reference_number": reference_number,
+                    "description": exp_desc,
+                    "is_inclusive_tax": False,
+                    "line_items": split_line_items,
+                    **({"vendor_id": vendor_zoho_id} if vendor_zoho_id else {}),
+                    **({"date": txn_date} if txn_date else {}),
+                }
+                resp = await _post_zoho_with_order_tag_fallback(
+                    client, "/expenses", exp_payload, has_order_tags=split_has_tags
+                )
+            else:
+                exp_payload = {
+                    "account_id": matched_coa["account_id"],
+                    "paid_through_account_id": from_zoho_acc,
+                    "amount": round(float(amount_inr), 2),
+                    "reference_number": reference_number,
+                    "description": exp_desc,
+                    "is_inclusive_tax": False,
+                    **({"vendor_id": vendor_zoho_id} if vendor_zoho_id else {}),
+                    **({"customer_id": customer_zoho_id} if customer_zoho_id else {}),
+                    **({"date": txn_date} if txn_date else {}),
+                    **({} if cat_code == "loan_interest" else order_tags),
+                }
+                resp = await _post_zoho_with_order_tag_fallback(
+                    client, "/expenses", exp_payload, has_order_tags=(bool(order_tags) and cat_code != "loan_interest")
+                )
             if resp.is_success:
                 eid = (resp.json().get("expense") or {}).get("expense_id")
                 return {
@@ -808,7 +843,8 @@ async def push_management_entry_to_zoho(
                     "zoho_type": "expense",
                     "zoho_id": eid,
                     "expense_category": cat_code,
-                    "expense_account_name": matched_coa.get("account_name"),
+                    "cost_bucket": cost_bucket,
+                    "expense_account_name": matched_coa.get("account_name") if matched_coa else None,
                 }
             return {
                 "ok": False,

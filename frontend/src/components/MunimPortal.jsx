@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, BookOpen, HardHat, RefreshCw, Users } from "lucide-react";
+import { Activity, BookOpen, HardHat, PieChart, RefreshCw, Users } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { matchesSearchQuery } from "../lib/search";
 import { toast } from "../lib/toast";
 import SiteLaborTab from "./SiteLaborTab";
 import SubNavTabs from "./ui/SubNavTabs";
+import AssignExpenseModal from "./munim/AssignExpenseModal";
 import DirectoryEditModal from "./munim/DirectoryEditModal";
 import MasterDirectoryTab from "./munim/MasterDirectoryTab";
 import MunimLedgerTab from "./munim/MunimLedgerTab";
 import OwnerPulseTab from "./munim/OwnerPulseTab";
+import SitePnlTab from "./munim/SitePnlTab";
 import { resolvePresetRange } from "./munim/ledgerDatePresets";
 
 function csvToArray(val) {
@@ -68,6 +70,8 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
     total_out_inr: null,
   });
   const [ledgerPending, setLedgerPending] = useState([]);
+  const [ledgerAssignTarget, setLedgerAssignTarget] = useState(null);
+  const [ledgerAssignOrders, setLedgerAssignOrders] = useState([]);
   const ledgerSeqRef = useRef(0);
   const skipNextLedgerEffectRef = useRef(false);
 
@@ -226,6 +230,51 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
       offset: ledgerRows.length,
       append: true,
     });
+  }
+
+  async function handleAssignFromLedger(tx) {
+    const badge = tx?.site_badge;
+    if (!badge?.can_assign) return;
+    try {
+      const q = await apiFetch("/api/munim/site-expenses/assign-queue");
+      setLedgerAssignOrders(q?.orders || []);
+      if (badge.mode === "vendor_pool") {
+        const pool = (q?.running_vendors || []).find(
+          (v) =>
+            (badge.vendor_key && v.vendor_key === badge.vendor_key) ||
+            (badge.vendor_id && v.vendor_id === badge.vendor_id) ||
+            (badge.vendor_name &&
+              String(v.vendor_name || "").toLowerCase() ===
+                String(badge.vendor_name).toLowerCase())
+        );
+        if (!pool || Number(pool.unallocated_inr || 0) <= 0.01) {
+          toast.info("This vendor pool has no unassigned balance left.");
+          return;
+        }
+        setLedgerAssignTarget({
+          mode: "vendor_pool",
+          vendor_key: pool.vendor_key,
+          vendor_id: pool.vendor_id,
+          vendor_name: pool.vendor_name,
+          available_inr: Number(pool.unallocated_inr || 0),
+          default_bucket: pool.default_bucket || badge.default_bucket || "subcontractor",
+          source_account_name: pool.source_account_name || tx.category_or_offset || "",
+          payouts: pool.payouts || [],
+        });
+      } else {
+        setLedgerAssignTarget({
+          mode: "single_expense",
+          zoho_source_type: tx.entry_type === "bill" ? "bill" : "expense",
+          zoho_source_id: tx.id,
+          party_name: tx.party_name || tx.category_or_offset || "Expense",
+          available_inr: Number(badge.remaining_inr ?? tx.amount_inr ?? 0),
+          default_bucket: badge.default_bucket || "transport",
+          source_account_name: tx.category_or_offset || "",
+        });
+      }
+    } catch (err) {
+      toast.error(parseErrorMessage(err, "Failed loading assignment pool."));
+    }
   }
 
   const accounts = munimData?.payment_accounts || [];
@@ -488,6 +537,7 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
         onChange={setSubTab}
         tabs={[
           { id: "pulse", label: "Owner Pulse", icon: Activity },
+          { id: "pnl", label: "Site P&L", icon: PieChart },
           { id: "ledger", label: "Ledger / Passbook", icon: BookOpen },
           { id: "directory", label: "Master Directory & Archive", icon: Users },
           { id: "labor", label: "Site Labor", icon: HardHat },
@@ -515,6 +565,8 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
           accountsReceivable={munimData?.accounts_receivable || null}
           accountsPayable={munimData?.accounts_payable || null}
         />
+      ) : subTab === "pnl" ? (
+        <SitePnlTab onMutated={onRefresh} />
       ) : subTab === "ledger" ? (
         <MunimLedgerTab
           ledgerSearch={ledgerSearch}
@@ -541,6 +593,7 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
           ledgerPending={ledgerPending}
           ledgerError={ledgerError}
           onOpenNeedsInfo={onOpenNeedsInfo}
+          onAssignExpense={handleAssignFromLedger}
         />
       ) : subTab === "labor" ? (
         <SiteLaborTab people={people} onMutated={onRefresh} />
@@ -590,6 +643,16 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
         savingEdit={savingEdit}
         handleSaveEntityEdit={handleSaveEntityEdit}
         handleArchiveEntity={handleArchiveEntity}
+      />
+
+      <AssignExpenseModal
+        target={ledgerAssignTarget}
+        orders={ledgerAssignOrders}
+        onClose={() => setLedgerAssignTarget(null)}
+        onSaved={() => {
+          loadLedger({ force: true });
+          onRefresh?.();
+        }}
       />
     </div>
   );

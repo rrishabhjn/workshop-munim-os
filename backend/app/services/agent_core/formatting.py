@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from app.services import goal_intelligence, inventory_ai, labor_ai
+from app.services import goal_intelligence, inventory_ai, labor_ai, site_expense_ai
 from app.services.goal_primitives import (
     CheckpointedStep,
     MATERIAL_TRACK_STAGES,
@@ -200,7 +200,9 @@ def _format_confirmation_summary(
             else:
                 cat_line = "\n• Type: *AP Settlement (Against Bill)*"
         order_line = ""
-        if slots.get("project_id"):
+        if slots.get("site_splits_json") or slots.get("site_splits"):
+            order_line = site_expense_ai.format_site_splits_confirm_block(sb, slots)
+        elif slots.get("project_id"):
             if row.get("project_code"):
                 adv_hint = (
                     " _(→ Site Sizing / BOQ)_"
@@ -228,12 +230,16 @@ def _format_confirmation_summary(
             else ""
         )
         site_line = (
-            f"\n• Order: *#{row['project_code']} — {row.get('customer_name') or ''}*"
-            if slots.get("project_id") and row.get("project_code")
+            site_expense_ai.format_site_splits_confirm_block(sb, slots)
+            if (slots.get("site_splits_json") or slots.get("site_splits"))
             else (
-                f"\n• Order: *➕ Auto-create new Order for {slots.get('site_customer_name')}*"
-                if slots.get("auto_create_site_order") and slots.get("site_customer_name")
-                else ""
+                f"\n• Order: *#{row['project_code']} — {row.get('customer_name') or ''}*"
+                if slots.get("project_id") and row.get("project_code")
+                else (
+                    f"\n• Order: *➕ Auto-create new Order for {slots.get('site_customer_name')}*"
+                    if slots.get("auto_create_site_order") and slots.get("site_customer_name")
+                    else ""
+                )
             )
         )
         lump_hint = (

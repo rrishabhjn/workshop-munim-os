@@ -11,6 +11,7 @@ import {
   Layers,
   Loader2,
   Pencil,
+  PieChart,
   Plus,
   X,
 } from "lucide-react";
@@ -50,6 +51,7 @@ export default function OrderPipelineHeader({
   itemsCount,
   allMaterialsCount,
   toOrderTotal,
+  canMunim = false,
   onClose,
 }) {
   const [confirmLost, setConfirmLost] = useState(false);
@@ -556,8 +558,8 @@ export default function OrderPipelineHeader({
         </div>
       )}
 
-      {/* Segmented Tab Switcher: Furniture Items vs Customer Material Rollup */}
-      <div className="grid grid-cols-2 gap-1.5 bg-stone-100 p-1 rounded-lg">
+      {/* Segmented Tab Switcher: Furniture Items vs Customer Material Rollup (+ Munim-only P&L) */}
+      <div className={`grid ${canMunim ? "grid-cols-3" : "grid-cols-2"} gap-1.5 bg-stone-100 p-1 rounded-lg`}>
         <button
           type="button"
           onClick={() => setActiveTab("items")}
@@ -587,6 +589,20 @@ export default function OrderPipelineHeader({
             </span>
           )}
         </button>
+        {canMunim && (
+          <button
+            type="button"
+            onClick={() => setActiveTab("pnl")}
+            className={`min-h-[40px] px-3 rounded-md text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+              activeTab === "pnl"
+                ? "bg-white text-tfc-oxblood shadow-sm"
+                : "text-stone-600 hover:text-stone-900"
+            }`}
+          >
+            <PieChart className="w-3.5 h-3.5 shrink-0" />
+            <span>P&amp;L</span>
+          </button>
+        )}
       </div>
     </div>
   );

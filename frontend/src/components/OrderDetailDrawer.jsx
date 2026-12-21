@@ -6,6 +6,7 @@ import DrawerShell from "./ui/DrawerShell";
 import OrderItemsTab from "./production/OrderItemsTab";
 import OrderMaterialRollupTab from "./production/OrderMaterialRollupTab";
 import OrderPipelineHeader from "./production/OrderPipelineHeader";
+import OrderPnlTab from "./production/OrderPnlTab";
 import {
   buildGroupedOrderMaterials,
   computeOrderPricingSummary,
@@ -17,6 +18,7 @@ export default function OrderDetailDrawer({
   lookups,
   people,
   inventoryItems = [],
+  canMunim = false,
   onClose,
   onMutated,
   onOptimisticPatchOrder,
@@ -60,6 +62,10 @@ export default function OrderDetailDrawer({
     setNewItemUnitPrice("");
     pullIdemKeysRef.current = {};
   }, [order?.id]);
+
+  useEffect(() => {
+    if (!canMunim && activeTab === "pnl") setActiveTab("items");
+  }, [canMunim, activeTab]);
 
   const peopleById = useMemo(
     () => Object.fromEntries((people || []).map((p) => [p.id, p])),
@@ -743,6 +749,7 @@ export default function OrderDetailDrawer({
           itemsCount={items.length}
           allMaterialsCount={allMaterials.length}
           toOrderTotal={toOrderTotal}
+          canMunim={canMunim}
           onClose={onClose}
         />
 
@@ -785,6 +792,8 @@ export default function OrderDetailDrawer({
               handleOpenAttachment={handleOpenAttachment}
               handleAddItem={handleAddItem}
             />
+          ) : canMunim && activeTab === "pnl" ? (
+            <OrderPnlTab projectId={order.id} />
           ) : (
             <OrderMaterialRollupTab
               order={order}

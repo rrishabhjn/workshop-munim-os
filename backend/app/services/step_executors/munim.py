@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from typing import Any
+import uuid
 
 from app.services import db_atomic, goal_intelligence, zoho
 from app.services.goal_primitives import (
@@ -15,6 +16,69 @@ from app.services.goal_primitives import (
 )
 from app.services.step_executors.common import sanitize_iso_date
 from app.services.step_executors.order_pricing import summarize_order_pricing
+
+
+def _record_direct_expense_allocations(
+    sb: Any,
+    *,
+    batch_id: str,
+    alloc_specs: list[dict[str, Any]],
+    cost_bucket: str,
+    vendor_id: str | None,
+    party_name: str,
+    alloc_date: str,
+    zoho_source_type: str,
+    zoho_source_id: str | None,
+    ref_no: str,
+    stubbed: bool,
+    actor_person_id: str | None,
+    source_channel: str,
+    notes: str,
+) -> bool:
+    """Persist direct_site expense_allocations rows for upfront tagged expenses/bills."""
+    if sb is None or not alloc_specs:
+        return False
+    now_iso = datetime.now(timezone.utc).isoformat()
+    z_status = "stubbed" if stubbed else "synced"
+    src_ch = "telegram" if source_channel == "telegram" else ("web" if source_channel == "web" else "system")
+    inserted_any = False
+    for idx, sp in enumerate(alloc_specs):
+        pid = str(sp.get("project_id") or "").strip()
+        amt = round(float(sp.get("amount_inr") or 0), 2)
+        if not pid or amt <= 0:
+            continue
+        bucket = str(sp.get("cost_bucket") or cost_bucket or "site_other").strip().lower()
+        if bucket not in ("materials", "subcontractor", "transport", "site_other"):
+            bucket = "site_other"
+        try:
+            sb.table("expense_allocations").insert(
+                {
+                    "id": str(uuid.uuid4()),
+                    "batch_id": batch_id,
+                    "allocation_kind": "direct_site",
+                    "project_id": pid,
+                    "vendor_id": vendor_id or None,
+                    "party_name": (party_name or "").strip() or None,
+                    "cost_bucket": bucket,
+                    "allocation_date": alloc_date,
+                    "amount_inr": amt,
+                    "zoho_source_type": zoho_source_type,
+                    "zoho_source_id": str(zoho_source_id) if zoho_source_id else None,
+                    "zoho_sync_status": z_status,
+                    "zoho_reference_number": f"{ref_no}-E{idx}",
+                    "actor_person_id": actor_person_id,
+                    "source_channel": src_ch,
+                    "notes": str(sp.get("notes") or notes or "").strip()[:240] or None,
+                    "is_undone": False,
+                    "metadata": {},
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                }
+            ).execute()
+            inserted_any = True
+        except Exception:
+            continue
+    return inserted_any
 
 
 async def execute_munim_financial_step(
@@ -36,10 +100,17 @@ async def execute_munim_financial_step(
     account_name: str | None = None,
     is_explicit_advance: bool = False,
     allow_vendor_create: bool = True,
+    site_splits: list[dict[str, Any]] | None = None,
+    vendor_id: str | None = None,
+    actor_person_id: str | None = None,
+    source_channel: str = "telegram",
 ) -> dict[str, Any]:
     """Idempotent Munim -> Zoho Books Standard push + Smart Auto-Bridge Payment Track sync."""
     ref_no = make_zoho_reference_number(goal_id, step_index)
     clean_txn_date = sanitize_iso_date(txn_date)
+    clean_splits = [
+        sp for sp in (site_splits or []) if sp.get("project_id") and float(sp.get("amount_inr") or 0) > 0
+    ]
 
     # 1. Push to Zoho Books (with reference_number idempotency + Reporting Tag bridge)
     z_res = await zoho.push_management_entry_to_zoho(
@@ -50,7 +121,7 @@ async def execute_munim_financial_step(
         to_payment_account_id=to_payment_account_id,
         party_name=party_name,
         zoho_contact_id=zoho_contact_id,
-        project_id=project_id,
+        project_id=None if clean_splits else project_id,
         reference_number=ref_no,
         txn_date=clean_txn_date,
         notes=notes,
@@ -58,6 +129,7 @@ async def execute_munim_financial_step(
         expense_category=expense_category,
         account_name=account_name,
         allow_vendor_create=allow_vendor_create,
+        site_splits=clean_splits or None,
     )
     if not z_res.get("ok"):
         return z_res
@@ -66,6 +138,8 @@ async def execute_munim_financial_step(
     pay_stage_note = ""
     project_undo_snapshot: dict[str, Any] | None = None
     is_deduped = bool(z_res.get("deduped"))
+    project_undo_snapshots: list[dict[str, Any]] = []
+    expense_alloc_batch_id: str | None = None
     if not is_deduped and entry_kind in ("customer_receipt", "customer_payment") and project_id:
         p_rows = (
             sb.table("projects")
@@ -111,21 +185,59 @@ async def execute_munim_financial_step(
                 }
     elif (
         not is_deduped
-        and entry_kind in ("expense", "vendor_payment")
-        and project_id
+        and entry_kind == "expense"
+        and (clean_splits or project_id)
         and float(amount_inr or 0) > 0
         and expense_category != "loan_principal"
     ):
-        adj = db_atomic.adjust_project_financial_caches(
-            sb, project_id, cost_delta=float(amount_inr)
+        alloc_specs = (
+            clean_splits
+            if clean_splits
+            else [{"project_id": project_id, "amount_inr": round(float(amount_inr), 2), "notes": notes}]
         )
-        if adj.get("ok"):
-            project_undo_snapshot = {
-                "project_id": project_id,
-                "deltas": adj.get("applied_deltas") or {"cost_cache_inr": round(float(amount_inr), 2)},
-                "before": adj.get("before") or {},
-            }
-            pay_stage_note = f" · Order Cost Updated (+{format_inr(amount_inr)})"
+        cost_bucket = str(
+            z_res.get("cost_bucket") or zoho.expense_category_to_cost_bucket(expense_category or notes or party_name)
+        )
+        alloc_date = clean_txn_date or datetime.now(timezone.utc).date().isoformat()
+        batch_id = str(uuid.uuid4())
+        if _record_direct_expense_allocations(
+            sb,
+            batch_id=batch_id,
+            alloc_specs=alloc_specs,
+            cost_bucket=cost_bucket,
+            vendor_id=vendor_id,
+            party_name=party_name,
+            alloc_date=alloc_date,
+            zoho_source_type="expense",
+            zoho_source_id=str(z_res.get("zoho_id") or "") or None,
+            ref_no=ref_no,
+            stubbed=bool(z_res.get("stubbed")),
+            actor_person_id=actor_person_id,
+            source_channel=source_channel,
+            notes=notes,
+        ):
+            expense_alloc_batch_id = batch_id
+        total_bumped = 0.0
+        for sp in alloc_specs:
+            sp_pid = str(sp["project_id"])
+            sp_amt = round(float(sp["amount_inr"]), 2)
+            adj = db_atomic.adjust_project_financial_caches(sb, sp_pid, cost_delta=sp_amt)
+            if adj.get("ok"):
+                total_bumped = round(total_bumped + sp_amt, 2)
+                project_undo_snapshots.append(
+                    {
+                        "project_id": sp_pid,
+                        "deltas": adj.get("applied_deltas") or {"cost_cache_inr": sp_amt},
+                        "before": adj.get("before") or {},
+                    }
+                )
+        if len(project_undo_snapshots) == 1:
+            project_undo_snapshot = project_undo_snapshots[0]
+        if total_bumped > 0:
+            if len(alloc_specs) > 1:
+                pay_stage_note = f" · Split across {len(alloc_specs)} sites (+{format_inr(total_bumped)})"
+            else:
+                pay_stage_note = f" · Order Cost Updated (+{format_inr(total_bumped)})"
 
     acc_row = sb.table("payment_accounts").select("display_name").eq("id", payment_account_id).limit(1).execute().data
     acc_label = acc_row[0]["display_name"] if acc_row else "Account"
@@ -151,6 +263,8 @@ async def execute_munim_financial_step(
         "zoho_type": z_res.get("zoho_type"),
         "reference_number": ref_no,
         **({"project_undo_snapshot": project_undo_snapshot} if project_undo_snapshot else {}),
+        **({"project_undo_snapshots": project_undo_snapshots} if project_undo_snapshots else {}),
+        **({"expense_allocation_batch_id": expense_alloc_batch_id} if expense_alloc_batch_id else {}),
         "receipt": f"{arrow} *{format_inr(amount_inr)}* ({acc_label}) — {party_name or entry_kind}{cat_note} [{z_badge}]{pay_stage_note}",
     }
 
@@ -282,6 +396,17 @@ async def execute_munim_draft_doc_step(
         str(payee.get("error") or "")
     ):
         return {"ok": False, "error_kind": "transient_5xx", "error": {"message": payee.get("error")}}
+    bill_splits_raw = slots.get("site_splits")
+    if not isinstance(bill_splits_raw, list) and slots.get("site_splits_json"):
+        try:
+            bill_splits_raw = json.loads(str(slots["site_splits_json"]))
+        except (TypeError, ValueError):
+            bill_splits_raw = []
+    clean_bill_splits = [
+        sp
+        for sp in (bill_splits_raw or [])
+        if isinstance(sp, dict) and sp.get("project_id") and float(sp.get("amount_inr") or 0) > 0
+    ]
     draft_res = await zoho.create_draft_bill(
         supplier_name=payee.get("canonical_name") or party_name,
         invoice_no=inv_no,
@@ -290,9 +415,10 @@ async def execute_munim_draft_doc_step(
         notes=str(slots.get("notes") or ""),
         vendor_id=payee.get("contact_id"),
         reference_number=ref_no,
-        project_id=slots.get("project_id"),
+        project_id=None if clean_bill_splits else slots.get("project_id"),
         expense_category=slots.get("expense_category"),
         account_name=slots.get("account_name"),
+        site_splits=clean_bill_splits or None,
         sb=sb,
     )
     if draft_res.get("error"):
@@ -314,13 +440,40 @@ async def execute_munim_draft_doc_step(
     bill_status = str(draft_res.get("status") or bill_obj.get("status") or "open")
     bill_id = str(bill_obj.get("bill_id") or "")
     is_deduped = bool(draft_res.get("deduped"))
-    bill_undo_snap = (
-        None
-        if is_deduped
-        else _bump_project_doc_caches(
-            sb, slots.get("project_id"), amount_inr=amt, cols=("cost_cache_inr", "zoho_bills_cache")
+    bill_undo_snaps: list[dict[str, Any]] = []
+    bill_alloc_batch_id: str | None = None
+    if not is_deduped and (clean_bill_splits or slots.get("project_id")):
+        bill_specs = (
+            clean_bill_splits
+            if clean_bill_splits
+            else [{"project_id": slots["project_id"], "amount_inr": amt, "notes": str(slots.get("notes") or "")}]
         )
-    )
+        b_batch = str(uuid.uuid4())
+        b_bucket = zoho.expense_category_to_cost_bucket(slots.get("expense_category") or "raw_materials")
+        if _record_direct_expense_allocations(
+            sb,
+            batch_id=b_batch,
+            alloc_specs=bill_specs,
+            cost_bucket=b_bucket,
+            vendor_id=slots.get("vendor_id"),
+            party_name=payee.get("canonical_name") or party_name,
+            alloc_date=clean_date or datetime.now(timezone.utc).date().isoformat(),
+            zoho_source_type="bill",
+            zoho_source_id=bill_id or None,
+            ref_no=ref_no,
+            stubbed=bool(draft_res.get("stubbed")),
+            actor_person_id=slots.get("actor_person_id"),
+            source_channel=str(slots.get("source_channel") or "telegram"),
+            notes=str(slots.get("notes") or ""),
+        ):
+            bill_alloc_batch_id = b_batch
+        for sp in bill_specs:
+            snap = _bump_project_doc_caches(
+                sb, str(sp["project_id"]), amount_inr=float(sp["amount_inr"]), cols=("cost_cache_inr", "zoho_bills_cache")
+            )
+            if snap:
+                bill_undo_snaps.append(snap)
+    bill_undo_snap = bill_undo_snaps[0] if len(bill_undo_snaps) == 1 else None
     acc_note = f" · _{draft_res['expense_account_name']}_" if draft_res.get("expense_account_name") else ""
     return {
         "ok": True,
@@ -331,5 +484,7 @@ async def execute_munim_draft_doc_step(
         "reference_number": ref_no,
         "expense_account_name": draft_res.get("expense_account_name"),
         **({"project_undo_snapshot": bill_undo_snap} if bill_undo_snap else {}),
+        **({"project_undo_snapshots": bill_undo_snaps} if bill_undo_snaps else {}),
+        **({"expense_allocation_batch_id": bill_alloc_batch_id} if bill_alloc_batch_id else {}),
         "receipt": f"🧾 Zoho *Open Bill (AP)* saved: *{party_name}* (`{inv_no or 'AP'}`) · *{format_inr(amt)}*{acc_note}",
     }

@@ -17,6 +17,7 @@ from app.services.inventory_ai import (
     build_inventory_candidates_from_tool,
     guard_opening_action_tool_call,
 )
+from app.services.site_expense_ai import SITE_SPLITS_TOOL_PROP
 from app.services.labor_ai import LABOR_ACTION_TOOLS_SCHEMA, build_labor_candidates_from_tool
 
 ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
@@ -185,6 +186,7 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 "force_direct_expense": {"type": "boolean", "description": "Force direct expense instead of wallet float transfer for a custodian"},
                 "auto_create_site_order": {"type": "boolean", "description": "Auto-create a new active site order for the matched customer"},
                 "invoice_no": {"type": "string", "description": "Supplier invoice number if bill"},
+                "site_splits": SITE_SPLITS_TOOL_PROP,
                 "bill_line_items": {
                     "type": "array",
                     "items": {
@@ -249,6 +251,7 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 "promised_delivery_date": {"type": "string"},
                 "boq_scope_changed": {"type": "boolean"},
                 "invoice_no": {"type": "string"},
+                "site_splits": SITE_SPLITS_TOOL_PROP,
                 "txn_date": {"type": "string"},
                 "notes": {"type": "string"},
                 "materials": {
@@ -637,6 +640,7 @@ def _build_candidates_from_tool(
             else None
         )
         line_items = args.get("bill_line_items") or []
+        site_splits = args.get("site_splits") or []
         return [
             GoalIntentItem(
                 operation_kind=op,  # type: ignore[arg-type]
@@ -653,6 +657,7 @@ def _build_candidates_from_tool(
                 auto_create_site_order=args.get("auto_create_site_order"),
                 invoice_no=args.get("invoice_no"),
                 bill_line_items_json=json.dumps(line_items, ensure_ascii=False) if line_items else None,
+                site_splits_json=json.dumps(site_splits, ensure_ascii=False) if site_splits else None,
                 txn_date=args.get("txn_date"),
                 notes=args.get("notes"),
                 clarification_question=args.get("clarification_question"),
@@ -671,7 +676,7 @@ def _build_candidates_from_tool(
             op_kind = normalize_financial_entry_kind(
                 str(args["entry_kind"]), args.get("notes"), args.get("party_name"), user_text, heard_transcript
             )
-        special_keys = {"entry_kind", "materials", "items", "production_mistri", "assembly_mistri", "sizing_mistri", "labor_lines", "inventory_lines"}
+        special_keys = {"entry_kind", "materials", "items", "production_mistri", "assembly_mistri", "sizing_mistri", "labor_lines", "inventory_lines", "site_splits"}
         patch_fields = {
             k: v
             for k, v in args.items()
@@ -690,6 +695,8 @@ def _build_candidates_from_tool(
             patch_fields["labor_lines_json"] = json.dumps(args["labor_lines"], ensure_ascii=False)
         if args.get("inventory_lines"):
             patch_fields["inventory_lines_json"] = json.dumps(args["inventory_lines"], ensure_ascii=False)
+        if args.get("site_splits"):
+            patch_fields["site_splits_json"] = json.dumps(args["site_splits"], ensure_ascii=False)
         if args.get("production_mistri"):
             patch_fields["production_mistri_id"] = args["production_mistri"]
         if args.get("assembly_mistri"):

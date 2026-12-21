@@ -720,6 +720,13 @@ async def query_ledger_passbook(
         2,
     )
     page_rows = filtered[safe_offset : safe_offset + clamped_limit]
+    if sb is not None and page_rows:
+        try:
+            from app.services.step_executors.site_pnl_queries import annotate_passbook_rows_with_site_badges
+
+            await asyncio.to_thread(annotate_passbook_rows_with_site_badges, sb, page_rows)
+        except Exception as exc:
+            logger.debug("Passbook site badge annotation skipped: %s", exc)
 
     pending_matches: list[dict[str, Any]] = []
     if include_pending and et_clean not in ("journal", "opening_balance"):

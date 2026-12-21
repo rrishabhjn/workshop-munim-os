@@ -84,6 +84,7 @@ export default function AllOrdersBoard({
   inventoryItems = [],
   selectedOrderId,
   onSelectOrder,
+  canMunim = false,
   onMutated,
   onOptimisticPatchOrder,
   onShowUndoToast,
@@ -617,6 +618,7 @@ export default function AllOrdersBoard({
           lookups={lookups}
           people={people}
           inventoryItems={inventoryItems}
+          canMunim={canMunim}
           onClose={() => onSelectOrder(null)}
           onMutated={onMutated}
           onOptimisticPatchOrder={onOptimisticPatchOrder}

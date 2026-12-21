@@ -264,8 +264,13 @@ async def undo_zoho_steps_and_project_snapshots(
             else:
                 reverted.append(f"Voided Zoho {z_type} (`{z_id}`)")
 
-        snap = res.get("project_undo_snapshot")
-        if isinstance(snap, dict) and snap.get("project_id"):
+        snaps = res.get("project_undo_snapshots")
+        if not isinstance(snaps, list) or not snaps:
+            single_snap = res.get("project_undo_snapshot")
+            snaps = [single_snap] if isinstance(single_snap, dict) else []
+        for snap in snaps:
+            if not isinstance(snap, dict) or not snap.get("project_id"):
+                continue
             pid = snap["project_id"]
             deltas = snap.get("deltas")
             before_patch = dict(snap.get("before") or {})
@@ -303,6 +308,17 @@ async def undo_zoho_steps_and_project_snapshots(
             elif before_patch:
                 sb.table("projects").update(before_patch).eq("id", pid).execute()
                 reverted.append("Restored Order financial/stage snapshot")
+
+        alloc_batch_id = res.get("expense_allocation_batch_id")
+        if alloc_batch_id:
+            try:
+                now_iso = datetime.now(timezone.utc).isoformat()
+                sb.table("expense_allocations").update(
+                    {"is_undone": True, "undone_at": now_iso, "updated_at": now_iso}
+                ).eq("batch_id", str(alloc_batch_id)).execute()
+                reverted.append("Marked site expense allocation undone")
+            except Exception:
+                pass
 
     return reverted, errors
 

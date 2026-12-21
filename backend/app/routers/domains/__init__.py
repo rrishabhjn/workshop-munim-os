@@ -95,6 +95,15 @@ from .site_labor import (
     toggle_attendance_month_lock,
     void_munim_site_labor,
 )
+from .site_pnl import (
+    allocate_munim_site_expenses,
+    dismiss_munim_expense_overhead,
+    get_munim_assign_expenses_queue,
+    get_munim_order_pnl,
+    get_munim_site_pnl,
+    router as site_pnl_router,
+    void_munim_site_expense_batch,
+)
 from .production import (
     add_item_raw_material,
     add_order_wide_raw_material,
@@ -119,6 +128,7 @@ router = APIRouter(prefix="/api", tags=["domains"])
 router.include_router(production_router)
 router.include_router(munim_router)
 router.include_router(site_labor_router)
+router.include_router(site_pnl_router)
 router.include_router(attendance_router)
 router.include_router(inventory_router)
 router.include_router(agent_router)
@@ -156,6 +166,7 @@ __all__ = [
     "add_vendor_to_directory",
     "adjust_inventory_count",
     "agent_core",
+    "allocate_munim_site_expenses",
     "attribute_stock_to_order",
     "bulk_update_order_materials_status",
     "choose_agent_goal_option",
@@ -167,6 +178,7 @@ __all__ = [
     "create_production_order",
     "delete_item_raw_material",
     "discard_agent_goal",
+    "dismiss_munim_expense_overhead",
     "edit_agent_goal",
     "enter_rate_on_pending_movement",
     "execute_web_agent_turn",
@@ -176,9 +188,12 @@ __all__ = [
     "get_inventory_overview",
     "get_media_content",
     "get_media_signed_url",
+    "get_munim_assign_expenses_queue",
     "get_munim_ledger",
+    "get_munim_order_pnl",
     "get_munim_overview",
     "get_munim_site_labor_overview",
+    "get_munim_site_pnl",
     "get_order_timeline",
     "get_production_overview",
     "get_supabase_admin",
@@ -209,6 +224,7 @@ __all__ = [
     "update_order_flat_item",
     "update_single_attendance_cell",
     "upload_register_photos",
+    "void_munim_site_expense_batch",
     "void_munim_site_labor",
     "zoho",
 ]

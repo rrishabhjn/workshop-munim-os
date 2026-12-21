@@ -10,7 +10,7 @@ import re
 import sys
 from typing import Any
 
-from app.services import goal_intelligence, inventory_ai, labor_ai, step_executors, zoho
+from app.services import goal_intelligence, inventory_ai, labor_ai, site_expense_ai, step_executors, zoho
 from app.services.agent_core import smart_ap
 from app.services.agent_core.financial_amendments import (
     apply_financial_slot_patch_adjustments,
@@ -565,10 +565,10 @@ async def _run_single_step(
             txn_date=slots.get("txn_date"),
             notes=str(slots.get("notes") or ""),
             actor_label=actor_label,
-            expense_category=slots.get("expense_category"),
-            account_name=slots.get("account_name"),
-            is_explicit_advance=is_explicit_advance,
-            allow_vendor_create=not bool(slots.get("matched_customer_as_site")),
+            expense_category=slots.get("expense_category"), account_name=slots.get("account_name"),
+            is_explicit_advance=is_explicit_advance, allow_vendor_create=not bool(slots.get("matched_customer_as_site")),
+            site_splits=site_expense_ai.parse_site_splits_slot(slots) or None,
+            vendor_id=slots.get("vendor_id"), actor_person_id=actor_person_id, source_channel=src,
         )
     if op == "void_prior_goal":
         return await execute_void_prior_goal_step(
