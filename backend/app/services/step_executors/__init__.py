@@ -39,6 +39,7 @@ from app.services.step_executors.inventory_opening import (
     post_opening_balance_to_zoho,
 )
 from app.services.step_executors.labor import (
+    build_unposted_site_groups_and_unlinked,
     compute_labor_line_preview,
     execute_site_labor_batch,
     is_person_eligible_for_site_labor,
@@ -106,6 +107,7 @@ __all__ = [
     "archive_master_or_order_record",
     "build_confirmed_receivables_summary",
     "build_order_inventory_summary",
+    "build_unposted_site_groups_and_unlinked",
     "check_duplicate_opening_invoice",
     "classify_zoho_doc_for_triage",
     "complete_rate_pending_movement",

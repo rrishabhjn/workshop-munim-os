@@ -437,8 +437,13 @@ async def _execute_gemini_turn_body(
                 or has_open_target
                 or any(cue in low_clean for cue in pushback_cues)
             )
-            if not media_files and all(
-                set(entry["missing_slots"]) <= {"payment_account_code", "to_payment_account_code"}
+            if all(
+                set(entry["missing_slots"])
+                <= (
+                    {"salary_month"}
+                    if media_files
+                    else {"payment_account_code", "to_payment_account_code", "salary_month"}
+                )
                 for entry in unconfirmed_missing
             ):
                 should_repair = False
@@ -753,9 +758,13 @@ async def _process_goal_intent_item(
     # Case A: Missing slots or Homonym Ambiguity -> status = 'gathering_info'
     if item.is_ambiguous or missing:
         if not choices_serialized and not item.is_ambiguous and len(missing) == 1:
-            choices_serialized = _build_default_missing_slot_choices(sb, missing[0], op)
+            choices_serialized = _build_default_missing_slot_choices(sb, missing[0], op, slots=slots)
         labor_q = labor_ai.get_labor_missing_question(slots, missing) if op in labor_ai.LABOR_OPS else None
-        prompt_q = labor_q or item.clarification_question or _default_missing_question(op, missing)
+        prompt_q = (
+            _default_missing_question(op, missing, slots=slots)
+            if missing == ["salary_month"]
+            else (labor_q or item.clarification_question or _default_missing_question(op, missing, slots=slots))
+        )
         goal_row = _upsert_goal_row(
             sb,
             goal_id=existing_goal_id,

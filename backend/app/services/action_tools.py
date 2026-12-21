@@ -201,6 +201,7 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                     },
                 },
                 "txn_date": {"type": "string", "description": "YYYY-MM-DD if specified"},
+                "salary_month": {"type": "string", "description": "YYYY-MM if user stated which salary month"},
                 "notes": {"type": "string", "description": "Preserve user details/context verbatim (e.g. 'Salary advance', 'Door and laminate sales', 'Painter work')"},
                 "confirm_separate_duplicate_entry": {
                     "type": "boolean",
@@ -253,6 +254,7 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 "invoice_no": {"type": "string"},
                 "site_splits": SITE_SPLITS_TOOL_PROP,
                 "txn_date": {"type": "string"},
+                "salary_month": {"type": "string"},
                 "notes": {"type": "string"},
                 "materials": {
                     "type": "array",
@@ -658,7 +660,7 @@ def _build_candidates_from_tool(
                 invoice_no=args.get("invoice_no"),
                 bill_line_items_json=json.dumps(line_items, ensure_ascii=False) if line_items else None,
                 site_splits_json=json.dumps(site_splits, ensure_ascii=False) if site_splits else None,
-                txn_date=args.get("txn_date"),
+                txn_date=args.get("txn_date"), salary_month=args.get("salary_month"),
                 notes=args.get("notes"),
                 clarification_question=args.get("clarification_question"),
             )

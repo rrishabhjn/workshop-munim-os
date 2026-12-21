@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import LocationSplitPicker from "../components/attendance/LocationSplitPicker";
-import SiteLaborAssignTab from "../components/munim/SiteLaborAssignTab";
+import UnlinkedCustomSitesBanner from "../components/munim/UnlinkedCustomSitesBanner";
 import { buildLocationPayload, findDuplicateSplitLabels } from "../components/attendance/attendanceUtils";
 
 afterEach(() => {
@@ -44,30 +44,17 @@ describe("Attendance Split Warning & Munim Custom Site Relink UI", () => {
     expect(findDuplicateSplitLabels(cleaned.location_splits)).toEqual(["Factory"]);
   });
 
-  it("renders Unlinked Custom Sites in SiteLaborAssignTab, supports Create New Site, and calls handleRelinkCustomSite", () => {
+  it("renders Unlinked Custom Sites in UnlinkedCustomSitesBanner, supports Create New Site, and calls handleRelinkCustomSite", () => {
     const handleRelink = vi.fn();
     render(
-      <SiteLaborAssignTab
-        month="2026-12"
+      <UnlinkedCustomSitesBanner
         isLocked={false}
-        unpostedGroups={[]}
         unlinkedCustomSites={[
           { raw_label: "Ambura ji Beawar", row_count: 13, hours: 104, worker_count: 4 },
         ]}
         relinkingLabel=""
         handleRelinkCustomSite={handleRelink}
         orders={[{ id: "ord-1", customer_name: "Abhijit Ji", project_code: "PRJ-OCT-001" }]}
-        salariedPeople={[]}
-        summaryByPid={new Map()}
-        tagWorkerId=""
-        setTagWorkerId={vi.fn()}
-        taggableAttendance={[]}
-        selectedAttIds={[]}
-        setSelectedAttIds={vi.fn()}
-        tagProjectId=""
-        setTagProjectId={vi.fn()}
-        tagging={false}
-        handleTagDays={vi.fn()}
       />
     );
 

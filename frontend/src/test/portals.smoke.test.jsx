@@ -294,8 +294,7 @@ describe("Portal Split Smoke Tests", () => {
     expect(screen.getByRole("button", { name: /^Save$/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^Close$/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Upload Register/i }));
-    expect(screen.getByRole("button", { name: /Scan & Check Entries/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Upload Register/i })).not.toBeInTheDocument();
   });
 
   it("renders OrderDetailDrawer tabs, accordion, and pipeline toggle", () => {

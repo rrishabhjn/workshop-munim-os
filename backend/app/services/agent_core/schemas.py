@@ -292,6 +292,7 @@ class GoalIntentItem(BaseModel):
     skip_order_link: bool | None = None
     is_explicit_advance: bool | None = None
     txn_date: str | None = None
+    salary_month: str | None = None
     invoice_no: str | None = None
     account_name: str | None = Field(
         default=None,

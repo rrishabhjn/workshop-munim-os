@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, Camera, Lock, RefreshCw, Zap } from "lucide-react";
+import { CalendarDays, Lock, RefreshCw, Zap } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { toast } from "../lib/toast";
 import SubNavTabs from "./ui/SubNavTabs";
 import AttendanceModals from "./attendance/AttendanceModals";
 import MarkTodayTab from "./attendance/MarkTodayTab";
 import MonthlyGridTab from "./attendance/MonthlyGridTab";
-import UploadRegisterTab from "./attendance/UploadRegisterTab";
 import {
   buildLocationPayload,
   currentDateIST,
@@ -15,7 +14,6 @@ import {
   formatHhmm,
   formatReadableDate,
   inferLocationState,
-  normalizeEditableCell,
   shiftYmd,
 } from "./attendance/attendanceUtils";
 
@@ -25,20 +23,6 @@ export default function AttendancePortal({ me }) {
   const [monthData, setMonthData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-
-  // Upload & OCR Diff State
-  const [selectedFiles, setSelectedFiles] = useState([]);
-  const [scanMode, setScanMode] = useState("recent_3d");
-  const [uploading, setUploading] = useState(false);
-  const [loadingUploadId, setLoadingUploadId] = useState(null);
-  const [draft, setDraft] = useState(null);
-  const [colMappings, setColMappings] = useState({});
-  const [editableCells, setEditableCells] = useState([]);
-  const [committing, setCommitting] = useState(false);
-  const [newWorkerCol, setNewWorkerCol] = useState(null);
-  const [newWorkerName, setNewWorkerName] = useState("");
-  const [newWorkerHindiName, setNewWorkerHindiName] = useState("");
-  const [addingWorker, setAddingWorker] = useState(false);
 
   // Mark Today State
   const [todayDate, setTodayDate] = useState(currentDateIST);
@@ -67,72 +51,17 @@ export default function AttendancePortal({ me }) {
     }
   }
 
-  function hydrateDraft(draftRes) {
-    setDraft(draftRes);
-    const cols = draftRes?.diff?.columns || [];
-    const mapInit = {};
-    for (const c of cols) {
-      mapInit[c.col_index] = {
-        person_id: c.person_id || "",
-        save_alias: c.header_raw || c.header_latin || "",
-      };
-    }
-    setColMappings(mapInit);
-
-    const diff = draftRes?.diff || {};
-    const combined = [
-      ...(diff.flagged_cells || []).map((c) => ({ ...c, _bucket: "flagged" })),
-      ...(diff.changed_cells || []).map((c) => ({ ...c, _bucket: "changed" })),
-      ...(diff.new_cells || []).map((c) => ({ ...c, _bucket: "new" })),
-    ].map(normalizeEditableCell);
-    setEditableCells(combined);
-  }
-
-  async function loadUploadDraft(uploadId) {
-    setUploading(true);
-    setLoadingUploadId(uploadId);
-    setError("");
-    try {
-      const res = await apiFetch(
-        `/api/attendance/uploads/${encodeURIComponent(uploadId)}`
-      );
-      hydrateDraft(res);
-      if (res?.month) setMonth(res.month);
-      setSubTab("upload");
-    } catch (err) {
-      const msg = parseErrorMessage(err, "Could not load register draft");
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setUploading(false);
-      setLoadingUploadId(null);
-    }
-  }
-
   useEffect(() => {
     loadMonthData(month);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month]);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const upId = params.get("upload");
-    if (upId) {
-      loadUploadDraft(upId);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const workers = useMemo(
-    () => monthData?.workers || draft?.workers || [],
-    [monthData?.workers, draft?.workers]
-  );
+  const workers = useMemo(() => monthData?.workers || [], [monthData?.workers]);
   const siteOptions = useMemo(
-    () => monthData?.site_options || draft?.site_options || [],
-    [monthData?.site_options, draft?.site_options]
+    () => monthData?.site_options || [],
+    [monthData?.site_options]
   );
-  const isLocked = Boolean(monthData?.is_locked || draft?.is_locked);
+  const isLocked = Boolean(monthData?.is_locked);
   const rows = useMemo(() => monthData?.rows || [], [monthData?.rows]);
   const summary = monthData?.summary || [];
 
@@ -189,133 +118,6 @@ export default function AttendancePortal({ me }) {
     const total = new Date(y, m, 0).getDate();
     return Array.from({ length: total }, (_, idx) => idx + 1);
   }, [month]);
-
-  async function handleUploadScan(e) {
-    e.preventDefault();
-    if (!selectedFiles.length) return;
-    setUploading(true);
-    setError("");
-    try {
-      const fd = new FormData();
-      fd.append("month", month);
-      fd.append("scan_mode", scanMode);
-      for (const f of selectedFiles) {
-        fd.append("files", f);
-      }
-      const res = await apiFetch("/api/attendance/upload", {
-        method: "POST",
-        body: fd,
-      });
-      hydrateDraft(res);
-      toast.success("Register scanned! Review highlighted changes below.");
-    } catch (err) {
-      const msg = parseErrorMessage(err, "Register photo scan failed");
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function handleCreateInlineWorker(e) {
-    e.preventDefault();
-    if (!newWorkerName.trim()) return;
-    setAddingWorker(true);
-    try {
-      const col = (draft?.diff?.columns || []).find(
-        (c) => c.col_index === newWorkerCol
-      );
-      const rawAlias = col?.header_raw || "";
-      const res = await apiFetch("/api/attendance/workers", {
-        method: "POST",
-        body: JSON.stringify({
-          full_name: newWorkerName.trim(),
-          hindi_name: newWorkerHindiName.trim() || null,
-          aliases: rawAlias ? [rawAlias] : [],
-          role_tags: ["karigar"],
-        }),
-      });
-      const created = res?.worker;
-      if (created?.id) {
-        setColMappings((prev) => ({
-          ...prev,
-          [newWorkerCol]: {
-            person_id: created.id,
-            save_alias: rawAlias,
-          },
-        }));
-        await loadMonthData(month);
-        if (draft?.upload_id) {
-          setDraft((d) =>
-            d
-              ? {
-                  ...d,
-                  workers: [...(d.workers || []), created],
-                }
-              : d
-          );
-        }
-        toast.success(`Added worker: ${created.full_name}`);
-      }
-      setNewWorkerCol(null);
-      setNewWorkerName("");
-      setNewWorkerHindiName("");
-    } catch (err) {
-      const msg = parseErrorMessage(err, "Failed adding worker");
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setAddingWorker(false);
-    }
-  }
-
-  async function handleCommitDraft() {
-    if (!draft?.upload_id || isLocked) return;
-    setCommitting(true);
-    setError("");
-    try {
-      const colList = Object.entries(colMappings)
-        .filter(([, v]) => v?.person_id)
-        .map(([colIdx, v]) => ({
-          col_index: Number(colIdx),
-          person_id: v.person_id,
-          save_alias: v.save_alias || "",
-        }));
-
-      const payloadCells = editableCells
-        .filter((c) => c.approved)
-        .map((c) => ({
-          ...c,
-          person_id:
-            colMappings[c.col_index]?.person_id || c.person_id || "",
-          lunch_minutes:
-            c.lunch_minutes === "" || c.lunch_minutes === null
-              ? null
-              : Number(c.lunch_minutes),
-        }))
-        .filter((c) => c.person_id);
-
-      const res = await apiFetch(
-        `/api/attendance/uploads/${encodeURIComponent(draft.upload_id)}/commit`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            column_mappings: colList,
-            cells: payloadCells,
-          }),
-        }
-      );
-      toast.success(`Saved ${res.saved_count} attendance entries!`);
-      await loadMonthData(month);
-      setDraft((d) => (d ? { ...d, status: "committed" } : d));
-    } catch (err) {
-      const msg = parseErrorMessage(err, "Failed committing attendance draft");
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setCommitting(false);
-    }
-  }
 
   function selectTodayDate(nextYmd) {
     if (!nextYmd) return;
@@ -488,10 +290,6 @@ export default function AttendancePortal({ me }) {
     }
   }
 
-  const diffCounts = draft?.diff?.counts || {};
-  const approvedCount = editableCells.filter(
-    (c) => c.approved && (colMappings[c.col_index]?.person_id || c.person_id)
-  ).length;
   const istToday = currentDateIST();
   const istYesterday = shiftYmd(istToday, -1);
   const dateBadge =
@@ -551,45 +349,17 @@ export default function AttendancePortal({ me }) {
         </div>
       )}
 
-      {/* 3 Sub-Tabs */}
+      {/* 2 Sub-Tabs */}
       <SubNavTabs
-        layout="grid-3"
+        layout="grid-2"
         ariaLabel="Attendance sections"
         activeId={subTab}
         onChange={setSubTab}
         tabs={[
           { id: "today", label: "Mark Today", icon: Zap },
           { id: "grid", label: "Grid & Summary", icon: CalendarDays },
-          { id: "upload", label: "Upload Register", icon: Camera },
         ]}
       />
-
-      {subTab === "upload" && (
-        <UploadRegisterTab
-          selectedFiles={selectedFiles}
-          setSelectedFiles={setSelectedFiles}
-          scanMode={scanMode}
-          setScanMode={setScanMode}
-          uploading={uploading}
-          loadingUploadId={loadingUploadId}
-          monthData={monthData}
-          loadUploadDraft={loadUploadDraft}
-          handleUploadScan={handleUploadScan}
-          draft={draft}
-          colMappings={colMappings}
-          setColMappings={setColMappings}
-          workers={workers}
-          setNewWorkerCol={setNewWorkerCol}
-          setNewWorkerName={setNewWorkerName}
-          editableCells={editableCells}
-          setEditableCells={setEditableCells}
-          diffCounts={diffCounts}
-          isLocked={isLocked}
-          committing={committing}
-          approvedCount={approvedCount}
-          handleCommitDraft={handleCommitDraft}
-        />
-      )}
 
       {subTab === "today" && (
         <MarkTodayTab
@@ -623,14 +393,6 @@ export default function AttendancePortal({ me }) {
       )}
 
       <AttendanceModals
-        newWorkerCol={newWorkerCol}
-        setNewWorkerCol={setNewWorkerCol}
-        newWorkerName={newWorkerName}
-        setNewWorkerName={setNewWorkerName}
-        newWorkerHindiName={newWorkerHindiName}
-        setNewWorkerHindiName={setNewWorkerHindiName}
-        addingWorker={addingWorker}
-        handleCreateInlineWorker={handleCreateInlineWorker}
         editingCell={editingCell}
         setEditingCell={setEditingCell}
         isLocked={isLocked}

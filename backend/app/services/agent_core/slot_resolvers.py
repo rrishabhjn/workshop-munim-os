@@ -7,7 +7,7 @@ import re
 from typing import Any
 import uuid
 
-from app.services import inventory_ai, labor_ai, site_expense_ai, step_executors
+from app.services import inventory_ai, labor_ai, salary_month, site_expense_ai, step_executors
 from app.services.agent_core import smart_ap
 from app.services.agent_core.schemas import _NULL_STRINGS
 from app.services.goal_primitives import (
@@ -341,11 +341,9 @@ def _backfill_financial_slots_from_text(
         if cat == "other_expense":
             cat = normalize_or_infer_expense_category(None, user_text, heard_transcript)
         if cat == "other_expense" and not slots.get("is_generic_expense_label"):
-            if matched_person_kind == "salaried_karigar":
-                cat = "salary_wages"
-            elif matched_person_kind == "contractor_mistri":
-                cat = "contractor_labor"
+            cat = "salary_wages" if matched_person_kind == "salaried_karigar" else ("contractor_labor" if matched_person_kind == "contractor_mistri" else cat)
         slots["expense_category"] = cat
+        salary_month.resolve_salary_month_slot(slots, user_text=user_text, heard_transcript=heard_transcript)
 
 
 def _is_valid_uuid(val: Any) -> bool:
@@ -378,14 +376,7 @@ def _resolve_person_id_by_name(sb: Any, raw: str) -> str | None:
     needle = (raw or "").strip().lower()
     if not needle or needle in _NULL_STRINGS:
         return None
-    rows = (
-        sb.table("people")
-        .select("id,full_name,aliases,is_active")
-        .eq("is_active", True)
-        .execute()
-        .data
-        or []
-    )
+    rows = sb.table("people").select("id,full_name,aliases,is_active").eq("is_active", True).execute().data or []
     exact: list[str] = []
     partial: list[str] = []
     for r in rows:
@@ -405,13 +396,7 @@ def _resolve_project_id_by_hint(sb: Any, raw: str | None) -> str | None:
     hint = (raw or "").strip().lstrip("#").strip()
     if not hint or hint.lower() in _NULL_STRINGS:
         return None
-    rows = (
-        sb.table("projects")
-        .select("id,project_code,customer_name,status")
-        .execute()
-        .data
-        or []
-    )
+    rows = sb.table("projects").select("id,project_code,customer_name,status").execute().data or []
     low = hint.lower()
     code_matches = [str(r["id"]) for r in rows if str(r.get("project_code") or "").strip().lower() == low]
     if len(code_matches) == 1:
@@ -801,23 +786,17 @@ def _backfill_onboarding_and_open_goal_slots(
                         slots["area_landmark"] = cand
                         break
 
+    if prior_missing_slots == ["salary_month"] and not slots.get("salary_month"):
+        salary_month.backfill_salary_month_reply(slots, user_text=user_text, heard_transcript=heard_transcript)
     if (
-        prior_missing_slots
-        and len(prior_missing_slots) == 1
-        and not is_ambiguous
+        prior_missing_slots and len(prior_missing_slots) == 1 and not is_ambiguous
         and prior_missing_slots[0] in ("area_landmark", "rough_scope", "full_name", "party_name", "item_name")
     ):
         only_slot = prior_missing_slots[0]
         if not str(slots.get(only_slot) or "").strip():
             raw_reply = (user_text or heard_transcript or "").strip()
             clean_reply = raw_reply.strip(" \t\r\n\"'.,!")
-            if (
-                clean_reply
-                and 1 <= len(clean_reply) <= 120
-                and not raw_reply.endswith("?")
-                and not clean_reply.startswith("/")
-                and clean_reply.lower() not in {"cancel", "discard", "stop", "nahi", "no", "wait", "later"}
-            ):
+            if clean_reply and 1 <= len(clean_reply) <= 120 and not raw_reply.endswith("?") and not clean_reply.startswith("/") and clean_reply.lower() not in {"cancel", "discard", "stop", "nahi", "no", "wait", "later"}:
                 slots[only_slot] = clean_reply
 
 
@@ -884,6 +863,8 @@ def _compute_missing_slots_for_op(op: str, slots: dict[str, Any]) -> list[str]:
             missing.append("to_payment_account_code")
         if op in ("customer_receipt", "customer_payment", "vendor_payment") and not slots.get("party_name") and not slots.get("project_id"):
             missing.append("party_name")
+        if op == "expense" and slots.get("expense_category") == "salary_wages" and not slots.get("salary_month"):
+            missing.append("salary_month")
     elif op in ("supplier_draft_bill", "customer_draft_invoice"):
         if not slots.get("party_name"):
             missing.append("party_name")

@@ -37,13 +37,25 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
     mockApiFetch.mockReset();
   });
 
-  it("renders 3 Site Labor sub-tabs, monthly payroll KPIs, expandable Zoho advances, and 2-step Void", async () => {
+  it("renders unified 2-tab Site Labor UI, WorkerLaborDrawer, cross-month badge, Approve & Post modal, and 2-step Void", async () => {
     const ym = currentMonthIST();
+    const prevYm = ym.endsWith("-01")
+      ? `${Number(ym.slice(0, 4)) - 1}-12`
+      : `${ym.slice(0, 4)}-${String(Number(ym.slice(5, 7)) - 1).padStart(2, "0")}`;
     mockApiFetch.mockImplementation((path) => {
+      if (String(path).startsWith("/api/munim/site-labor/post-worker-pending")) {
+        return Promise.resolve({
+          ok: true,
+          posted_count: 1,
+          total_inr: 1700,
+          allocations: [],
+          warnings: [],
+        });
+      }
       if (String(path).startsWith("/api/munim/site-labor")) {
         return Promise.resolve({
           month: ym,
-          locked: false,
+          is_locked: false,
           lock_info: null,
           orders: [
             {
@@ -53,14 +65,28 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
               status: "active",
             },
           ],
-          salaried_people: [
-            { id: "p-prakash", full_name: "Prakash Ji", monthly_salary_inr: 24000 },
-          ],
           workers_summary: [
             {
               person_id: "p-prakash",
               full_name: "Prakash Ji",
               attributed_site_days: 2,
+            },
+          ],
+          attendance_rows: [
+            {
+              id: "att-1",
+              person_id: "p-prakash",
+              work_date: `${ym}-10`,
+              attendance_status: "present",
+              start_time_local: "09:00:00",
+              end_time_local: "19:00:00",
+              lunch_minutes: 60,
+              worked_minutes: 540,
+              extra_minutes: 60,
+              site_project_id: "ord-1",
+              site_location: "Ambure Ji (PRJ-41)",
+              location_splits: [],
+              is_attributed: false,
             },
           ],
           payroll_rows: [
@@ -83,7 +109,9 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
               advance_entries: [
                 {
                   id: "exp-1",
-                  date: `${ym}-12`,
+                  date: `${prevYm}-28`,
+                  salary_month: ym,
+                  month_source: "tagged",
                   amount_inr: 5000,
                   account_name: "RGB",
                   category_or_offset: "Staff Advance",
@@ -95,6 +123,10 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
               net_payable_inr: 18600,
               attributed_site_cogs_inr: 1600,
               attributed_site_days: 2,
+              pending_cogs_inr: 1700,
+              pending_site_count: 1,
+              unlinked_site_count: 0,
+              incomplete_days: 0,
               whatsapp_fnf_text: "*Prakash Ji*\n• Net Payable Due: *₹18,600*",
             },
             {
@@ -116,6 +148,9 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
               net_payable_inr: 17000,
               attributed_site_cogs_inr: 0,
               attributed_site_days: 0,
+              pending_cogs_inr: 0,
+              pending_site_count: 0,
+              unlinked_site_count: 0,
               whatsapp_fnf_text: "*Ansh*\n• Net Payable Due: *₹17,000*",
             },
           ],
@@ -125,11 +160,12 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
             total_advances_paid_inr: 8000,
             total_net_payable_inr: 35600,
             total_site_cogs_inr: 1600,
+            total_pending_cogs_inr: 1700,
           },
           advances_meta: { zoho_enabled: true, error: null },
           unposted_site_groups: [
             {
-              group_key: "p-prakash::ord-1",
+              group_key: "p-prakash:ord-1",
               person_id: "p-prakash",
               person_name: "Prakash Ji",
               project_id: "ord-1",
@@ -139,11 +175,17 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
               extra_hours: 1,
               worked_minutes: 1020,
               hourly_rate_inr: 100,
+              monthly_salary_inr: 24000,
               estimated_cogs_inr: 1700,
-              attendance_ids: ["att-1"],
+              attendance_row_ids: ["att-1"],
+              split_attendance_row_ids: [],
+              dates: [`${ym}-10`],
+              day_details: [
+                { work_date: `${ym}-10`, hours: 9, is_split: false, attendance_id: "att-1" },
+              ],
             },
           ],
-          taggable_attendance: [],
+          unlinked_custom_sites: [],
           allocations: [
             {
               id: "alloc-1",
@@ -167,16 +209,7 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
 
     render(<SiteLaborTab people={[]} onMutated={vi.fn()} />);
 
-    // Default Assign & Post shows ready-to-post group
-    await waitFor(() => {
-      expect(
-        screen.getByText(/Ready to Post from Attendance Register \(1\)/i)
-      ).toBeInTheDocument();
-    });
-    expect(screen.getByRole("button", { name: /Post Zoho COGS/i })).toBeInTheDocument();
-
-    // Switch to Salary & Advances sub-tab
-    fireEvent.click(screen.getByRole("button", { name: /Salary & Advances \(2\)/i }));
+    // Default unified Workers & Site Labor tab shows KPIs and team summary
     await waitFor(() => {
       expect(screen.getByText(`Gross Payable (${ym})`)).toBeInTheDocument();
     });
@@ -185,19 +218,38 @@ describe("Phase 4 UX Cleanup & Site Labor Monthly Payroll", () => {
     expect(screen.getByText(/₹35,600/)).toBeInTheDocument();
     expect(screen.getByText("Office")).toBeInTheDocument();
 
-    // Shortcut banner reminds user of unposted groups while on Salary & Advances
-    expect(
-      screen.getByText(/1 tagged site group\(s\) ready to post to Zoho COGS/i)
-    ).toBeInTheDocument();
+    // Filter chip narrows to Pending COGS
+    fireEvent.click(screen.getByRole("button", { name: /Pending COGS \(1\)/i }));
+    expect(screen.queryByText("Ansh")).not.toBeInTheDocument();
 
-    // Expand Prakash Ji advances row
-    fireEvent.click(screen.getByRole("button", { name: /₹5,000 \(1\)/i }));
+    // Open Prakash Ji WorkerLaborDrawer
+    fireEvent.click(screen.getByRole("button", { name: /Open/i }));
     await waitFor(() => {
+      expect(screen.getByText(/Sites Worked This Month/i)).toBeInTheDocument();
       expect(screen.getByText(/Prakash advance payout/i)).toBeInTheDocument();
       expect(screen.getByText(/Payee: Ruksar Proxy/i)).toBeInTheDocument();
+      expect(screen.getByText(/^for /i)).toBeInTheDocument();
     });
 
-    // Switch to Manual & History sub-tab & verify 2-step Void
+    // Open Approve & Post confirmation modal and submit
+    fireEvent.click(
+      screen.getByRole("button", { name: /Approve & Post All Pending COGS/i })
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Confirm & Post to Zoho/i })
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Post to Zoho/i }));
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/munim/site-labor/post-worker-pending",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+
+    // Close drawer, switch to Manual & History sub-tab & verify 2-step Void
+    fireEvent.click(screen.getByRole("button", { name: /Close panel/i }));
     fireEvent.click(screen.getByRole("button", { name: /Manual & History \(1\)/i }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /^Void$/i })).toBeInTheDocument();

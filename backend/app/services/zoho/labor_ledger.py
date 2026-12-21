@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import calendar
 from datetime import datetime
 import logging
 import re
@@ -12,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from app.services import salary_month
 from app.services.goal_primitives import IST, build_zoho_standard_order_tags, classify_external_error
 from app.services.zoho.bridge import zoho_http_error_result
 from app.services.zoho.inventory_ledger import _clean_zoho_text, _extract_zoho_error
@@ -267,8 +267,7 @@ def match_salary_advances_to_people(
     *,
     month: str,
 ) -> dict[str, list[dict[str, Any]]]:
-    """Deterministically assign month's outgoing salary/advance payouts to matching people."""
-    prefix = f"{month}-"
+    """Deterministically assign month's outgoing salary/advance payouts (tag-first, date fallback)."""
     candidates: list[tuple[str, list[str]]] = []
     for p in people or []:
         if not p.get("is_active", True):
@@ -297,9 +296,12 @@ def match_salary_advances_to_people(
     by_pid: dict[str, list[dict[str, Any]]] = {}
     for row in ledger_rows or []:
         dt = str(row.get("date") or "")
-        if not dt.startswith(prefix):
-            continue
         if not _is_salary_advance_ledger_row(row):
+            continue
+        tag_blob = f"{row.get('description') or ''} {row.get('reference_number') or ''}".strip()
+        tagged_ym = salary_month.parse_salary_month_tag(tag_blob, reference_date=dt)
+        effective_ym = tagged_ym or (dt[:7] if len(dt) >= 7 else "")
+        if effective_ym != month:
             continue
         party_norm = _norm_space(row.get("party_name"))
         desc_norm = _norm_space(row.get("description"))
@@ -326,6 +328,8 @@ def match_salary_advances_to_people(
                 {
                     "id": str(row.get("id") or ""),
                     "date": dt,
+                    "salary_month": effective_ym,
+                    "month_source": "tagged" if tagged_ym else "date",
                     "amount_inr": round(float(row.get("amount_inr") or 0), 2),
                     "account_name": str(row.get("account_name") or ""),
                     "category_or_offset": str(row.get("category_or_offset") or ""),
@@ -348,13 +352,10 @@ async def fetch_monthly_salary_advances(
     *,
     month: str,
 ) -> dict[str, Any]:
-    """Fetch Zoho outgoing expense/vendor_payment entries for `month` and match salary advances."""
+    """Fetch Zoho outgoing expense/vendor_payment entries around `month` and match salary advances."""
     pkg = _pkg()
     settings = pkg.get_settings()
-    year, mon = int(month[:4]), int(month[5:7])
-    last_day = calendar.monthrange(year, mon)[1]
-    date_from = f"{year:04d}-{mon:02d}-01"
-    date_to = f"{year:04d}-{mon:02d}-{last_day:02d}"
+    date_from, date_to = salary_month.salary_month_fetch_window(month)
 
     try:
         res_exp, res_vp = await asyncio.gather(

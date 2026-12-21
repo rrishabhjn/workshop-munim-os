@@ -339,7 +339,7 @@ def upsert_worker_attendance_cell(
             or []
         )
         existing = existing_rows[0] if existing_rows else None
-    if existing and existing.get("attributed_allocation_id"):
+    if attendance_parser.is_attendance_row_attributed(existing):
         return {
             "ok": False,
             "skipped_locked_attributed": True,

@@ -382,6 +382,11 @@ def _fmt_hhmm(val: Any) -> str | None:
 def _sanitize_attendance_row(row: dict[str, Any]) -> dict[str, Any]:
     """Strip allocation UUIDs while keeping non-financial site label, active site ID & splits."""
     meta = row.get("metadata") or {}
+    clean_splits = [
+        {k: v for k, v in leg.items() if k != "allocation_id"}
+        for leg in (row.get("location_splits") or [])
+        if isinstance(leg, dict)
+    ]
     return {
         "id": str(row.get("id") or ""),
         "person_id": str(row.get("person_id") or ""),
@@ -397,8 +402,8 @@ def _sanitize_attendance_row(row: dict[str, Any]) -> dict[str, Any]:
         "notes": row.get("notes"),
         "site_location": str(row.get("site_location") or "factory"),
         "site_project_id": str(row["site_project_id"]) if row.get("site_project_id") else None,
-        "location_splits": list(row.get("location_splits") or []),
-        "is_attributed": bool(row.get("attributed_allocation_id")),
+        "location_splits": clean_splits,
+        "is_attributed": attendance_parser.is_attendance_row_attributed(row),
         "needs_review": bool(meta.get("needs_review")),
         "raw_site_note": meta.get("raw_site_note"),
     }

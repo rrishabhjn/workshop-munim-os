@@ -395,6 +395,18 @@ def _short_time(val: Any) -> str | None:
     return s[:5] if len(s) >= 5 else s
 
 
+def is_attendance_row_attributed(row: dict[str, Any] | None) -> bool:
+    """True if row itself OR any leg in location_splits has been posted to Site Labor COGS."""
+    if not row:
+        return False
+    if row.get("attributed_allocation_id"):
+        return True
+    for leg in row.get("location_splits") or []:
+        if isinstance(leg, dict) and leg.get("allocation_id"):
+            return True
+    return False
+
+
 def build_attendance_diff(
     *,
     month: str,
@@ -486,7 +498,7 @@ def build_attendance_diff(
             skipped_outside_window += 1
             continue
 
-        if existing and existing.get("attributed_allocation_id"):
+        if is_attendance_row_attributed(existing):
             skipped_locked_attributed += 1
             continue
 

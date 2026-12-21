@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { ClipboardList, Loader2, Lock, MapPin, Unlock, Wallet } from "lucide-react";
+import { ClipboardList, Loader2, Lock, Unlock, Users } from "lucide-react";
 import { apiFetch, parseErrorMessage } from "../lib/api";
 import { formatINR } from "../lib/format";
 import { toast } from "../lib/toast";
-import SiteLaborAssignTab from "./munim/SiteLaborAssignTab";
 import SiteLaborManualHistoryTab from "./munim/SiteLaborManualHistoryTab";
-import SiteLaborPayrollTab from "./munim/SiteLaborPayrollTab";
+import SiteLaborWorkersTab from "./munim/SiteLaborWorkersTab";
+import WorkerLaborDrawer from "./munim/WorkerLaborDrawer";
 import SubNavTabs from "./ui/SubNavTabs";
 
 function currentMonthYearIST() {
@@ -28,19 +28,21 @@ function currentDateIST() {
 }
 
 export default function SiteLaborTab({ people, onMutated }) {
-  const [subView, setSubView] = useState("assign");
+  const [subView, setSubView] = useState("workers");
   const [month, setMonth] = useState(currentMonthYearIST);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [togglingLock, setTogglingLock] = useState(false);
 
-  // Attendance -> Site Tagging State
-  const [tagWorkerId, setTagWorkerId] = useState("");
+  // Worker Detail Drawer & Site Tagging State
+  const [selectedWorkerId, setSelectedWorkerId] = useState(null);
   const [selectedAttIds, setSelectedAttIds] = useState([]);
   const [tagProjectId, setTagProjectId] = useState("");
   const [tagging, setTagging] = useState(false);
+  const [quickTagBusyId, setQuickTagBusyId] = useState("");
   const [postingGroupKey, setPostingGroupKey] = useState("");
+  const [approvingPending, setApprovingPending] = useState(false);
   const [relinkingLabel, setRelinkingLabel] = useState("");
 
   // Quick Manual Crew Log State
@@ -78,7 +80,7 @@ export default function SiteLaborTab({ people, onMutated }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month]);
 
-  const orders = data?.orders || [];
+  const orders = useMemo(() => data?.orders || [], [data]);
   const summaryRows = useMemo(() => data?.workers_summary || [], [data]);
   const payrollRows = useMemo(
     () => data?.payroll_rows || summaryRows,
@@ -89,6 +91,15 @@ export default function SiteLaborTab({ people, onMutated }) {
   const unlinkedCustomSites = data?.unlinked_custom_sites || [];
   const allocations = data?.allocations || [];
   const isLocked = Boolean(data?.is_locked);
+
+  const siteOptions = useMemo(
+    () =>
+      orders.map((o) => ({
+        id: o.id,
+        label: `${o.customer_name} (${o.project_code})`,
+      })),
+    [orders]
+  );
 
   const salariedPeople = useMemo(
     () =>
@@ -109,13 +120,17 @@ export default function SiteLaborTab({ people, onMutated }) {
     return m;
   }, [summaryRows]);
 
-  const taggableAttendance = useMemo(() => {
-    return attendanceRows.filter(
-      (r) =>
-        r.attendance_status in { present: 1, paid_holiday: 1 } &&
-        (!tagWorkerId || r.person_id === tagWorkerId)
-    );
-  }, [attendanceRows, tagWorkerId]);
+  const selectedWorkerIndex = useMemo(
+    () => payrollRows.findIndex((r) => r.person_id === selectedWorkerId),
+    [payrollRows, selectedWorkerId]
+  );
+  const selectedWorker =
+    selectedWorkerIndex >= 0 ? payrollRows[selectedWorkerIndex] : null;
+
+  function openWorkerDrawer(pid) {
+    setSelectedAttIds([]);
+    setSelectedWorkerId(pid);
+  }
 
   async function handleToggleLock() {
     setTogglingLock(true);
@@ -163,6 +178,63 @@ export default function SiteLaborTab({ people, onMutated }) {
     }
   }
 
+  async function handleQuickTagDay(attId, nextProjectId) {
+    if (!attId) return;
+    setQuickTagBusyId(attId);
+    setError("");
+    try {
+      await apiFetch("/api/munim/site-labor/tag-days", {
+        method: "POST",
+        body: JSON.stringify({
+          attendance_ids: [attId],
+          site_project_id: nextProjectId || null,
+        }),
+      });
+      toast.success(nextProjectId ? "Updated day site" : "Reset day to Factory");
+      await loadSiteLabor(month);
+    } catch (err) {
+      const msg = parseErrorMessage(err, "Failed updating day site");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setQuickTagBusyId("");
+    }
+  }
+
+  async function handleSaveAttendanceCell(payload) {
+    setError("");
+    try {
+      await apiFetch("/api/attendance/cell", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      toast.success(`Saved ${payload.work_date}`);
+      await loadSiteLabor(month);
+    } catch (err) {
+      const msg = parseErrorMessage(err, "Failed saving attendance day");
+      setError(msg);
+      toast.error(msg);
+      throw err;
+    }
+  }
+
+  async function handleSetWorkerSalary(personId, monthlySalaryInr) {
+    setError("");
+    try {
+      await apiFetch(`/api/munim/people/${encodeURIComponent(personId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ monthly_salary_inr: monthlySalaryInr }),
+      });
+      toast.success(`Saved monthly salary ${formatINR(monthlySalaryInr)}`);
+      await loadSiteLabor(month);
+      if (onMutated) await onMutated();
+    } catch (err) {
+      const msg = parseErrorMessage(err, "Failed saving salary");
+      setError(msg);
+      toast.error(msg);
+    }
+  }
+
   async function handleRelinkCustomSite({ raw_label, target_project_id, new_site_name }) {
     if (!raw_label) return;
     setRelinkingLabel(raw_label);
@@ -195,7 +267,7 @@ export default function SiteLaborTab({ people, onMutated }) {
 
   async function handlePostGroup(grp) {
     if (!grp.monthly_salary_inr || grp.monthly_salary_inr <= 0) {
-      const msg = `${grp.person_name} has ₹0 monthly salary. Set it in Directory or use Manual & History.`;
+      const msg = `${grp.person_name} has ₹0 monthly salary. Set it first.`;
       setError(msg);
       toast.error(msg);
       return;
@@ -203,17 +275,23 @@ export default function SiteLaborTab({ people, onMutated }) {
     setPostingGroupKey(grp.group_key);
     setError("");
     try {
+      const dates = grp.dates || [];
       await apiFetch("/api/munim/site-labor/post", {
         method: "POST",
         body: JSON.stringify({
           project_id: grp.project_id,
-          allocation_date: grp.dates[grp.dates.length - 1] || currentDateIST(),
-          notes: `Attendance ${grp.dates.length}d (${grp.dates[0]}..${grp.dates[grp.dates.length - 1]})`,
+          allocation_date: dates[dates.length - 1] || currentDateIST(),
+          notes: dates.length
+            ? `Attendance ${grp.days}d (${dates[0]}..${dates[dates.length - 1]})`
+            : `Attendance ${grp.days}d`,
           lines: [
             {
               person_id: grp.person_id,
               person_name: grp.person_name,
-              attendance_row_ids: grp.attendance_row_ids,
+              attendance_row_ids: grp.attendance_row_ids?.length ? grp.attendance_row_ids : null,
+              split_attendance_row_ids: grp.split_attendance_row_ids?.length
+                ? grp.split_attendance_row_ids
+                : null,
             },
           ],
         }),
@@ -227,6 +305,28 @@ export default function SiteLaborTab({ people, onMutated }) {
       toast.error(msg);
     } finally {
       setPostingGroupKey("");
+    }
+  }
+
+  async function handleApproveWorkerPending(personId) {
+    setApprovingPending(true);
+    setError("");
+    try {
+      const res = await apiFetch("/api/munim/site-labor/post-worker-pending", {
+        method: "POST",
+        body: JSON.stringify({ person_id: personId, month }),
+      });
+      toast.success(
+        `Approved & posted ${res.posted_count} site journal(s) (${formatINR(res.total_inr)})`
+      );
+      await loadSiteLabor(month);
+      if (onMutated) await onMutated();
+    } catch (err) {
+      const msg = parseErrorMessage(err, "Failed posting pending worker COGS");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setApprovingPending(false);
     }
   }
 
@@ -319,7 +419,7 @@ export default function SiteLaborTab({ people, onMutated }) {
             Site Labor &amp; Monthly Payroll
           </div>
           <div className="text-xs text-stone-500">
-            Assign labor to orders, post Zoho COGS, and track month-wise advances &amp; net payable.
+            Review each worker&apos;s sites, salary, paid &amp; net due, and approve Zoho COGS in one place.
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -365,23 +465,18 @@ export default function SiteLaborTab({ people, onMutated }) {
       )}
 
       <SubNavTabs
-        layout="grid-3"
+        layout="grid-2"
         ariaLabel="Site Labor views"
         activeId={subView}
         onChange={setSubView}
         tabs={[
           {
-            id: "assign",
+            id: "workers",
             label:
               unpostedGroups.length > 0
-                ? `Assign & Post (${unpostedGroups.length})`
-                : "Assign & Post",
-            icon: MapPin,
-          },
-          {
-            id: "payroll",
-            label: `Salary & Advances (${payrollRows.length})`,
-            icon: Wallet,
+                ? `Workers & Site Labor (${payrollRows.length} · ${unpostedGroups.length} pending)`
+                : `Workers & Site Labor (${payrollRows.length})`,
+            icon: Users,
           },
           {
             id: "manual",
@@ -391,52 +486,18 @@ export default function SiteLaborTab({ people, onMutated }) {
         ]}
       />
 
-      {subView !== "assign" && unpostedGroups.length > 0 && (
-        <div className="rounded-lg border border-tfc-blush-border bg-tfc-blush/70 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-xs">
-          <span className="font-semibold text-tfc-oxblood tabular-nums">
-            {unpostedGroups.length} tagged site group(s) ready to post to Zoho COGS
-          </span>
-          <button
-            type="button"
-            onClick={() => setSubView("assign")}
-            className="min-h-[36px] px-3 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen font-bold transition"
-          >
-            Review &amp; Post
-          </button>
-        </div>
-      )}
-
-      {subView === "assign" && (
-        <SiteLaborAssignTab
+      {subView === "workers" && (
+        <SiteLaborWorkersTab
           month={month}
           isLocked={isLocked}
-          unpostedGroups={unpostedGroups}
-          unlinkedCustomSites={unlinkedCustomSites}
-          relinkingLabel={relinkingLabel}
-          handleRelinkCustomSite={handleRelinkCustomSite}
-          postingGroupKey={postingGroupKey}
-          handlePostGroup={handlePostGroup}
-          orders={orders}
-          salariedPeople={salariedPeople}
-          summaryByPid={summaryByPid}
-          tagWorkerId={tagWorkerId}
-          setTagWorkerId={setTagWorkerId}
-          taggableAttendance={taggableAttendance}
-          selectedAttIds={selectedAttIds}
-          setSelectedAttIds={setSelectedAttIds}
-          tagProjectId={tagProjectId}
-          setTagProjectId={setTagProjectId}
-          tagging={tagging}
-          handleTagDays={handleTagDays}
-        />
-      )}
-
-      {subView === "payroll" && (
-        <SiteLaborPayrollTab
-          month={month}
           payrollRows={payrollRows}
           payrollTotals={data?.payroll_totals || null}
           advancesMeta={data?.advances_meta || null}
+          orders={orders}
+          unlinkedCustomSites={unlinkedCustomSites}
+          relinkingLabel={relinkingLabel}
+          handleRelinkCustomSite={handleRelinkCustomSite}
+          onSelectWorker={openWorkerDrawer}
           copySlip={copySlip}
         />
       )}
@@ -465,6 +526,52 @@ export default function SiteLaborTab({ people, onMutated }) {
           handleVoidAllocation={handleVoidAllocation}
         />
       )}
+
+      <WorkerLaborDrawer
+        open={Boolean(selectedWorker)}
+        onClose={() => setSelectedWorkerId(null)}
+        worker={selectedWorker}
+        month={month}
+        nowYm={nowYm}
+        isLocked={isLocked}
+        orders={orders}
+        siteOptions={siteOptions}
+        attendanceRows={attendanceRows}
+        pendingGroups={unpostedGroups}
+        unlinkedCustomSites={unlinkedCustomSites}
+        allocations={allocations}
+        hasPrevWorker={selectedWorkerIndex > 0}
+        hasNextWorker={selectedWorkerIndex >= 0 && selectedWorkerIndex < payrollRows.length - 1}
+        onPrevWorker={() => {
+          if (selectedWorkerIndex > 0) {
+            openWorkerDrawer(payrollRows[selectedWorkerIndex - 1].person_id);
+          }
+        }}
+        onNextWorker={() => {
+          if (selectedWorkerIndex >= 0 && selectedWorkerIndex < payrollRows.length - 1) {
+            openWorkerDrawer(payrollRows[selectedWorkerIndex + 1].person_id);
+          }
+        }}
+        copySlip={copySlip}
+        onApproveWorkerPending={handleApproveWorkerPending}
+        approvingPending={approvingPending}
+        onPostSingleGroup={handlePostGroup}
+        postingGroupKey={postingGroupKey}
+        onRelinkCustomSite={handleRelinkCustomSite}
+        relinkingLabel={relinkingLabel}
+        onVoidAllocation={handleVoidAllocation}
+        voidingId={voidingId}
+        onQuickTagDay={handleQuickTagDay}
+        quickTagBusyId={quickTagBusyId}
+        selectedAttIds={selectedAttIds}
+        setSelectedAttIds={setSelectedAttIds}
+        tagProjectId={tagProjectId}
+        setTagProjectId={setTagProjectId}
+        tagging={tagging}
+        onBulkTag={handleTagDays}
+        onSaveAttendanceCell={handleSaveAttendanceCell}
+        onSetWorkerSalary={handleSetWorkerSalary}
+      />
     </div>
   );
 }

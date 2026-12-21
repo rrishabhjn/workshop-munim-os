@@ -733,12 +733,13 @@ async def test_hindi_names_site_location_picker_and_split_days():
                     {"site_location": "Ambure Ji (Jaipur)", "site_project_id": "prj-ambure", "hours": 5.0},
                 ]
 
-                # Munim Site Labor: auto-groups p-prakash ONLY (skips split p-devilal) & blocks tag-days on split row (409)
+                # Munim Site Labor: auto-groups BOTH p-prakash full day AND p-devilal 5h split leg
+                # while still blocking single-site tag-days on split row (409)
                 _as("munim@workshop.test", "Shreyansh")
                 sl_r = await client.get("/api/munim/site-labor?month=2026-12")
                 assert sl_r.status_code == 200
-                grp_pids = [g["person_id"] for g in sl_r.json()["unposted_site_groups"]]
-                assert grp_pids == ["p-prakash"]
+                grp_pids = sorted(g["person_id"] for g in sl_r.json()["unposted_site_groups"])
+                assert grp_pids == ["p-devilal", "p-prakash"]
 
                 tag_split = await client.post(
                     "/api/munim/site-labor/tag-days",

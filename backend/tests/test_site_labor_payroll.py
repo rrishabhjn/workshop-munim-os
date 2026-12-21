@@ -122,6 +122,45 @@ def test_match_salary_advances_to_people_rules():
             "description": "Dec advance",
             "attachment_paths": [],
         },
+        # Cross-month tagged payout: paid in Dec, explicitly tagged for Nov -> counts in 2026-11!
+        {
+            "id": "exp-nov-in-dec",
+            "date": "2026-12-05",
+            "direction": "out",
+            "entry_type": "expense",
+            "amount_inr": 6000,
+            "account_name": "RGB",
+            "category_or_offset": "Salaries and Employee Wages",
+            "party_name": "Jitendra",
+            "description": "Nov salary [Salary: Nov 2026]",
+            "attachment_paths": [],
+        },
+        # Cross-month tagged payout: paid in Nov, explicitly tagged for Oct -> EXCLUDED from 2026-11!
+        {
+            "id": "exp-oct-in-nov",
+            "date": "2026-11-03",
+            "direction": "out",
+            "entry_type": "expense",
+            "amount_inr": 7000,
+            "account_name": "RGB",
+            "category_or_offset": "Salaries and Employee Wages",
+            "party_name": "Jitendra",
+            "description": "Oct salary final",
+            "attachment_paths": [],
+        },
+        # Bare English "may" must NOT misclassify a Nov payout as May
+        {
+            "id": "exp-bare-may",
+            "date": "2026-11-22",
+            "direction": "out",
+            "entry_type": "expense",
+            "amount_inr": 500,
+            "account_name": "Cash Galla",
+            "category_or_offset": "Salaries and Employee Wages",
+            "party_name": "Jitendra",
+            "description": "He may need extra cash",
+            "attachment_paths": [],
+        },
         # Contractor mistri -> excluded from salaried/staff matching
         {
             "id": "exp-contr",
@@ -139,12 +178,50 @@ def test_match_salary_advances_to_people_rules():
 
     matched = zoho.match_salary_advances_to_people(ledger_rows, people, month="2026-11")
 
-    assert [r["id"] for r in matched["p-jitendra"]] == ["exp-1"]
+    assert [r["id"] for r in matched["p-jitendra"]] == ["exp-nov-in-dec", "exp-bare-may", "exp-1"]
+    assert matched["p-jitendra"][0]["month_source"] == "tagged"
+    assert matched["p-jitendra"][0]["salary_month"] == "2026-11"
+    assert matched["p-jitendra"][1]["month_source"] == "date"
+    assert matched["p-jitendra"][2]["month_source"] == "tagged"
     assert [r["id"] for r in matched["p-prakash"]] == ["exp-2", "vp-1"]
     assert matched["p-prakash"][1]["attachment_paths"] == ["vp/ruksar-1.jpg"]
     assert "p-contr" not in matched
-    total_matched_rows = sum(len(v) for v in matched.values())
-    assert total_matched_rows == 3
+    assert sum(len(v) for v in matched.values()) == 5
+
+    # Confirm Oct salary paid on Nov 3 lands strictly in 2026-10
+    matched_oct = zoho.match_salary_advances_to_people(ledger_rows, people, month="2026-10")
+    assert [r["id"] for r in matched_oct["p-jitendra"]] == ["exp-oct-in-nov", "exp-oct"]
+
+    # Confirm Dec↔Jan year rollover: "Dec salary" paid on 2027-01-05 -> 2026-12, NOT 2027-01
+    jan_rows = [
+        {
+            "id": "exp-dec-in-jan",
+            "date": "2027-01-05",
+            "direction": "out",
+            "entry_type": "expense",
+            "amount_inr": 12000,
+            "account_name": "RGB",
+            "category_or_offset": "Salaries and Employee Wages",
+            "party_name": "Jitendra",
+            "description": "Dec salary",
+            "attachment_paths": [],
+        },
+        {
+            "id": "exp-may-salary",
+            "date": "2026-06-02",
+            "direction": "out",
+            "entry_type": "expense",
+            "amount_inr": 9000,
+            "account_name": "RGB",
+            "category_or_offset": "Salaries and Employee Wages",
+            "party_name": "Jitendra",
+            "description": "May salary",
+            "attachment_paths": [],
+        },
+    ]
+    assert [r["id"] for r in zoho.match_salary_advances_to_people(jan_rows, people, month="2026-12")["p-jitendra"]] == ["exp-dec-in-jan"]
+    assert "p-jitendra" not in zoho.match_salary_advances_to_people(jan_rows, people, month="2027-01")
+    assert [r["id"] for r in zoho.match_salary_advances_to_people(jan_rows, people, month="2026-05")["p-jitendra"]] == ["exp-may-salary"]
 
 
 @pytest.mark.asyncio

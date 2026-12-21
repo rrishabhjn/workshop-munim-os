@@ -1,6 +1,7 @@
 const LAYOUT_CLASS = {
   "grid-4": "grid grid-cols-2 sm:grid-cols-4 gap-1",
   "grid-3": "grid grid-cols-3 gap-1",
+  "grid-2": "grid grid-cols-2 gap-1",
   wrap: "flex items-center gap-1 flex-wrap",
 };
 

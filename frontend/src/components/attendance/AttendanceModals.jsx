@@ -4,14 +4,6 @@ import LocationSplitPicker from "./LocationSplitPicker";
 import { formatHhmm, formatReadableDate, previewCellMath } from "./attendanceUtils";
 
 export default function AttendanceModals({
-  newWorkerCol,
-  setNewWorkerCol,
-  newWorkerName,
-  setNewWorkerName,
-  newWorkerHindiName,
-  setNewWorkerHindiName,
-  addingWorker,
-  handleCreateInlineWorker,
   editingCell,
   setEditingCell,
   isLocked,
@@ -21,51 +13,6 @@ export default function AttendanceModals({
 }) {
   return (
     <>
-      {/* Inline Add New Worker Modal */}
-      {newWorkerCol !== null && (
-        <ModalShell
-          open
-          onClose={() => setNewWorkerCol(null)}
-          title="Add New Workshop Worker"
-          maxWidth="max-w-sm"
-          align="center"
-          onSubmit={handleCreateInlineWorker}
-          footer={
-            <>
-              <button
-                type="button"
-                onClick={() => setNewWorkerCol(null)}
-                className="min-h-[44px] px-4 rounded-lg border border-stone-300 bg-white text-xs font-bold"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={addingWorker}
-                className="min-h-[44px] px-4 rounded-lg bg-tfc-oxblood hover:bg-tfc-espresso text-tfc-linen text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 transition"
-              >
-                {addingWorker && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{addingWorker ? "Adding..." : "Save Worker"}</span>
-              </button>
-            </>
-          }
-        >
-          <input
-            value={newWorkerName}
-            onChange={(e) => setNewWorkerName(e.target.value)}
-            placeholder="Full Name (e.g. Suresh Ji) *"
-            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-            required
-          />
-          <input
-            value={newWorkerHindiName}
-            onChange={(e) => setNewWorkerHindiName(e.target.value)}
-            placeholder="Hindi Name (हिन्दी नाम, e.g. सुरेश जी)"
-            className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm"
-          />
-        </ModalShell>
-      )}
-
       {/* Single Cell Bottom-Sheet / Modal Editor */}
       {editingCell && (
         <ModalShell

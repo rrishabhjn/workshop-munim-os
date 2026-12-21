@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from app.services import goal_intelligence, inventory_ai, labor_ai, site_expense_ai
+from app.services import goal_intelligence, inventory_ai, labor_ai, salary_month, site_expense_ai
 from app.services.goal_primitives import (
     CheckpointedStep,
     MATERIAL_TRACK_STAGES,
@@ -17,7 +17,13 @@ from app.services.goal_primitives import (
 from app.services.step_executors.common import normalize_stage_code_for_op
 
 
-def _default_missing_question(op: str, missing: list[str]) -> str:
+def _default_missing_question(op: str, missing: list[str], slots: dict[str, Any] | None = None) -> str:
+    if missing == ["salary_month"]:
+        s = slots or {}
+        party = str(s.get("party_name") or "Staff").strip()
+        amt_val = float(s.get("amount_inr") or 0)
+        amt_part = f" ({format_inr(amt_val)})" if amt_val > 0 else ""
+        return f"📅 *{party}*{amt_part} — yeh salary/advance kis mahine ke liye hai?"
     labels = {
         "full_name": "Full Name",
         "area_landmark": "Site Area / Landmark (e.g. Civil Lines, Jaipur)",
@@ -43,6 +49,7 @@ def _default_missing_question(op: str, missing: list[str]) -> str:
         "days": "Number of Site Days",
         "worker_salary_or_rate": "Worker Monthly Salary or Daily Rate (₹)",
         "eligible_salaried_worker": "Salaried Worker Name (not piece-rate contractor)",
+        "salary_month": "Salary Month (Current / Previous month)",
     }
     nice = ", ".join(labels.get(m, m) for m in missing)
     return f"Kripya yeh details batayein ({op.replace('_', ' ')}): *{nice}*"
@@ -179,7 +186,12 @@ def _format_confirmation_summary(
         if op == "expense":
             cat_lbl = "Loan Principal (Reduces Zoho Loan Liability)" if is_loan_prin else get_expense_category_label(slots.get("expense_category"))
             acct_ovr = f"\n• Loan Account: *{slots['account_name']}*" if slots.get("account_name") else ""
-            cat_line = f"\n• Category: *{cat_lbl}*{acct_ovr}"
+            sal_mo_line = (
+                f"\n• Salary Month: *{salary_month.format_salary_month_label(slots['salary_month'])}*"
+                if slots.get("expense_category") == "salary_wages" and slots.get("salary_month")
+                else ""
+            )
+            cat_line = f"\n• Category: *{cat_lbl}*{sal_mo_line}{acct_ovr}"
         elif op == "float_transfer":
             cat_line = "\n• Type: *Wallet / Float Transfer (Custodian)*"
         elif op == "customer_receipt":
@@ -450,9 +462,11 @@ def _format_quick_account_label(code: str, display_name: str, account_kind: str)
 
 
 def _build_default_missing_slot_choices(
-    sb: Any, missing_slot: str, op: str
+    sb: Any, missing_slot: str, op: str, slots: dict[str, Any] | None = None
 ) -> list[dict[str, Any]]:
     """Build 1-tap quick-pick choices for single-slot prompts with predictable workshop defaults."""
+    if missing_slot == "salary_month":
+        return salary_month.build_salary_month_choices((slots or {}).get("txn_date"))
     if missing_slot == "area_landmark":
         return [
             {"choice_id": f"area_{city.lower()}", "label": f"📍 {city}", "slot_patch_json": json.dumps({"area_landmark": city})}

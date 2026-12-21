@@ -328,6 +328,7 @@ def _build_system_instruction(grounding_json: str) -> str:
         "`loan_interest` for loan or OD/CC interest/byaaj, `salary_wages` for staff/salary advance, "
         "`contractor_labor` for mistri/painter/contractor, `raw_materials` for ply/laminate/hardware, `transport_freight`, `food_tea_mess`, `rent`, "
         "`utilities_office`, `repairs_maintenance`, `other_expense`), and preserve the user's info verbatim in `notes` (e.g. 'Salary advance'). "
+        "For `salary_wages`, pass `salary_month` (`YYYY-MM`) ONLY when the user explicitly mentioned a month; otherwise omit it so the bot asks Current vs Previous month. "
         "When BOTH loan principal and interest are given in one message, call `stage_financial_entry` twice (once with `loan_principal`, once with `loan_interest`); "
         "if the user only says 'EMI'/'kisht' without splitting Principal vs Interest, call `stage_financial_entry` once without guessing.\n"
         "   - ALL Money IN (`received`, `mila`, customer advance OR walk-in/counter material sale like '1,05,000 cash sales to Chiranji Lal for door and laminate sales') -> "

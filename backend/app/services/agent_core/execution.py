@@ -10,7 +10,7 @@ import re
 import sys
 from typing import Any
 
-from app.services import goal_intelligence, inventory_ai, labor_ai, site_expense_ai, step_executors, zoho
+from app.services import goal_intelligence, inventory_ai, labor_ai, salary_month, site_expense_ai, step_executors, zoho
 from app.services.agent_core import smart_ap
 from app.services.agent_core.financial_amendments import (
     apply_financial_slot_patch_adjustments,
@@ -563,7 +563,7 @@ async def _run_single_step(
             project_id=slots.get("project_id"),
             zoho_contact_id=slots.get("zoho_contact_id"),
             txn_date=slots.get("txn_date"),
-            notes=str(slots.get("notes") or ""),
+            notes=salary_month.ensure_salary_month_note_tag(slots.get("notes"), slots.get("salary_month") if op == "expense" and slots.get("expense_category") == "salary_wages" else None, slots.get("txn_date")),
             actor_label=actor_label,
             expense_category=slots.get("expense_category"), account_name=slots.get("account_name"),
             is_explicit_advance=is_explicit_advance, allow_vendor_create=not bool(slots.get("matched_customer_as_site")),
@@ -689,12 +689,8 @@ async def apply_slot_patch_and_resume(
     still_missing = _compute_missing_slots_for_op(op, merged_slots)
     if g.get("status") == "gathering_info" and still_missing:
         labor_q = labor_ai.get_labor_missing_question(merged_slots, still_missing) if op in labor_ai.LABOR_OPS else None
-        next_prompt = labor_q or _default_missing_question(op, still_missing)
-        next_choices = (
-            _build_default_missing_slot_choices(sb, still_missing[0], op)
-            if len(still_missing) == 1
-            else []
-        )
+        next_prompt = labor_q or _default_missing_question(op, still_missing, slots=merged_slots)
+        next_choices = _build_default_missing_slot_choices(sb, still_missing[0], op, slots=merged_slots) if len(still_missing) == 1 else []
         updated = transition_goal_status(
             sb,
             goal_id,
