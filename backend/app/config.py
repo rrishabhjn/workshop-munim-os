@@ -37,10 +37,10 @@ class Settings(BaseSettings):
     supabase_secret_key: str = ""
     database_url: str = ""
 
-    # Gemini API (Decisions API + Hydrogen Interactions API + Lite Batch)
+    # Gemini API (Decisions API + Helium Interactions API + Lite Batch)
     gemini_api_key: str = ""
     gemini_decision_model: str = "gemini-decision-1"
-    gemini_live_model: str = "gemini-4-hydrogen"
+    gemini_live_model: str = "gemini-helium"
     gemini_lite_model: str = "gemini-3.5-flash-lite"
 
     # Zoho Books India (Standard Plan ~₹749/mo, GST-Off Management Ledger)

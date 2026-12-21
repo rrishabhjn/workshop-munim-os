@@ -1,4 +1,4 @@
-"""Dry-run Golden Turn Replay Evaluator against live `gemini-4-hydrogen` (zero DB/Zoho writes)."""
+"""Dry-run Golden Turn Replay Evaluator against live `gemini-helium` (zero DB/Zoho writes)."""
 
 from __future__ import annotations
 

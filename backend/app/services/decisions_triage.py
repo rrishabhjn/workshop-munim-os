@@ -3,7 +3,7 @@
 Evaluates closed-set yes/no ('noul'), 'choice', and 'score' rubric questions in a
 single forward pass with 0 output tokens ($0.10/1M input, $0.00 output).
 
-Called ONLY where it avoids waking gemini-4-hydrogen altogether or classifies media:
+Called ONLY where it avoids waking gemini-helium altogether or classifies media:
   1. Unaddressed group-chat relevance filter
   2. Single-pass Photo/PDF classification + OCR legibility rubric (0..2)
   3. Async post-confirm workshop_memory edit worthiness gate

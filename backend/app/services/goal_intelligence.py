@@ -11,7 +11,7 @@
    Zoho `429 / 5xx` errors, capped at `MAX_AUTO_ZOHO_RETRIES = 3`.
 4. Feature #6 (`maybe_distill_procedural_memory`):
    Fast deterministic pre-gate + `gemini-decision-1` worthiness check + low-thinking
-   `gemini-4-hydrogen` distillation into `workshop_memory` and master aliases.
+   `gemini-helium` distillation into `workshop_memory` and master aliases.
 """
 
 from __future__ import annotations

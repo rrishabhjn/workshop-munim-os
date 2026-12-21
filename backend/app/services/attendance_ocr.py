@@ -1,4 +1,4 @@
-"""Handwritten Attendance Register OCR (`gemini-4-hydrogen`, high thinking) & Draft Commit."""
+"""Handwritten Attendance Register OCR (`gemini-helium`, high thinking) & Draft Commit."""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ def extract_single_register_page(
     worker_hints: list[dict[str, Any]],
     month: str,
 ) -> RegisterPageExtraction:
-    """Transcribe one handwritten monthly register page using Gemini 4 Hydrogen (high thinking)."""
+    """Transcribe one handwritten monthly register page using Gemini Helium (high thinking)."""
     settings = get_settings()
     client = _get_genai_client()
 

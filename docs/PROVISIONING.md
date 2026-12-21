@@ -30,7 +30,7 @@ Do NOT create a brand-new shared Gmail and immediately log into it from both the
    - Create Service Account (`workshop-os-runner`) for Cloud Run (`min-instances = 0`), Cloud Storage, Cloud Tasks, & Scheduler; wire Firebase Hosting (`tfc-admin.web.app` via `firebase.json`) to rewrite routes to Cloud Run.
    - Create a private **Google Cloud Storage** bucket in `asia-south1` (`workshop-munim-assets`) with Uniform Bucket-Level Access and grant `workshop-os-runner` `Storage Object Admin` (plus `Service Account Token Creator` if signing URLs via IAM).
 4. **Google AI Studio (`aistudio.google.com`):**
-   - Generate `GEMINI_API_KEY` linked to the personal GCP billing project (paid tier: unlocks `gemini-decision-1`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, Batch API, and avoids free-tier training data usage).
+   - Generate `GEMINI_API_KEY` linked to the personal GCP billing project (paid tier: unlocks `gemini-decision-1`, `gemini-helium`, `gemini-3.5-flash-lite`, Batch API, and avoids free-tier training data usage).
 5. **Private GitHub Repository (`github.com`):**
    - Create private repo `workshop-munim-os` and place this starter bundle at its root.
 

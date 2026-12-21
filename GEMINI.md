@@ -45,7 +45,7 @@ Do NOT suggest switching away from these decided components unless the user expl
   - Scheduled jobs: `08:30 IST` Morning Brief (anti-spam bottleneck + delivery radar) and `02:00 IST` Zoho balance/Owner-Pulse cache sync + one-way read-only Google Sheets backup (also prevents Supabase Free Tier 7-day inactivity pause).
 - **AI Models (`google-genai >= 3.2.0`):**
   - **Front-Door Triage & Routing (`v1beta` Decisions API):** `gemini-decision-1` (`client.decisions.create`, \$0.10/1M input, \$0 output) for group-chatter filtering, Multi-Goal topic routing, photo/PDF classification + OCR legibility rubric (`0..2`), attendance photo checks, and `workshop_memory` worthiness gating.
-  - **Primary Agent & Multimodal Model (`v1` GA Interactions API):** `gemini-4-hydrogen` (`client.interactions.create` with `previous_interaction_id` stored on `agent_goals` + Context Caching + **explicit `ThinkingConfig`** so it never silently defaults to `high`):
+  - **Primary Agent & Multimodal Model (`v1` GA Interactions API):** `gemini-helium` (`client.interactions.create` with `previous_interaction_id` stored on `agent_goals` + Implicit Prefix Caching + **explicit `ThinkingConfig`** so it never silently defaults to `high`):
     - `low` thinking: routine voice/text turns, tool calls, slot-filling, `workshop_memory` rule distillation.
     - `medium` thinking: multi-item compound dumps, printed supplier bills, and Zoho/Supabase error self-healing.
     - `high` thinking: reserved strictly for blurry/handwritten Beawar *kacchi parchis*.

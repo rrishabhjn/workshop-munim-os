@@ -1,4 +1,4 @@
-"""Omnichannel Goal-Oriented AI Engine (AgentCore) on Gemini 4 Hydrogen Interactions API."""
+"""Omnichannel Goal-Oriented AI Engine (AgentCore) on Gemini Helium Interactions API."""
 
 from app.config import get_settings
 from app.services import agent_tools, decisions_triage, goal_intelligence, step_executors, storage, zoho

@@ -4,7 +4,7 @@
 
 **TL;DR:** Today, the workshop tracks ₹40L+ of monthly movements, ~18 salaried workers, piece-rate contractors, and multi-city custom furniture / turnkey interior builds (`₹15K` pieces up to `₹23L` full-home builds across Beawar, Jaipur, Ajmer, Chittorgarh) across WhatsApp chats, manual bills, and a 27-tab spreadsheet—causing hidden Debtor conflicts, blank-account cash entries, silent `=SUM()` drops, and lost visibility on *"who has the ball right now."*
 
-We unite everything over **one canonical Supabase PostgreSQL Master Data Spine** (`customers`, `vendors`, `people`, `payment_accounts`, `projects`), surfaced cleanly through **4 isolated web/Mini App portals** (`/production`, `/inventory`, `/munim`, and zero-financials `/attendance`), **4 purpose-built Telegram channels** (`Production`, `Munim Finance`, `Worker Attendance`, and stock-only `Opening Inventory`), **Zoho Books India as the 100% GST-Off Internal Management Book of Record**, and a channel-agnostic, self-healing **AI-Native `AgentCore`** (`gemini-decision-1` + `gemini-4-hydrogen` Interactions API).
+We unite everything over **one canonical Supabase PostgreSQL Master Data Spine** (`customers`, `vendors`, `people`, `payment_accounts`, `projects`), surfaced cleanly through **4 isolated web/Mini App portals** (`/production`, `/inventory`, `/munim`, and zero-financials `/attendance`), **4 purpose-built Telegram channels** (`Production`, `Munim Finance`, `Worker Attendance`, and stock-only `Opening Inventory`), **Zoho Books India as the 100% GST-Off Internal Management Book of Record**, and a channel-agnostic, self-healing **AI-Native `AgentCore`** (`gemini-decision-1` + `gemini-helium` Interactions API).
 
 ---
 
@@ -21,7 +21,7 @@ flowchart TD
 
     subgraph AI["AI-Native AgentCore (Cloud Run + Cloud Tasks, asia-south1)"]
         DEC["Front-Door Router & Rubric Triage (Decisions API: gemini-decision-1, $0 out)"]
-        HYDRO["Bounded Tool-Calling + Self-Healing Loop (Interactions API: gemini-4-hydrogen)"]
+        HYDRO["Bounded Tool-Calling + Self-Healing Loop (Interactions API: gemini-helium)"]
     end
 
     subgraph Spine["Shared Master Data Spine (Supabase PostgreSQL, ap-south-1)"]
@@ -112,10 +112,10 @@ Built strictly for the **~4–5 Office/Supervisor Operators** (`Shreyansh`, `Ans
 ### 4.1 Model & Thinking-Level Matrix
 | Pipeline Role | API & Model | Thinking | Pricing (Paid) | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `Front-Door Gate & Media Triage` | **Decisions API** (`client.decisions.create`, `gemini-decision-1`, `v1beta`) | Single pass | **\$0.10/1M in, \$0 out** | Surgical front-door gate ONLY where it avoids waking Hydrogen or classifies media: casual group-text filter, photo/PDF kind + `ocr_difficulty` rubric (`0..2`), attendance photo check, and async `workshop_memory` edit gate. |
-| **Routine Live Agent (~85% turns)** | **Interactions API** (`client.interactions.create`, `gemini-4-hydrogen`, `v1`) | **`low`** *(explicit)* | \$1.50 in (\$0.075 cached) / \$7.50 out | Receives compact `<=3` active open goals + tools (`resolve_open_goal` + `create_goal`) so compound sentences both answer an open question and start a new task; uses `previous_interaction_id` strictly within-turn while Postgres `agent_goals` holds canonical multi-day state. |
-| **Compound Dumps, Printed Bills & Self-Healing** | **Interactions API** (`gemini-4-hydrogen`) | **`medium`** | \$1.50 in / \$7.50 out | Multi-entry cash/float splitting, printed GST bills, and translating Zoho/Supabase errors into 1-tap fixes. |
-| **Blurry / Handwritten *Kacchi Parchis*** | **Interactions API** (`gemini-4-hydrogen`) | **`high`** *(on-demand)* | \$1.50 in / \$7.50 out | Prevents hallucinated invoice numbers/amounts on crumpled handwritten slips. |
+| `Front-Door Gate & Media Triage` | **Decisions API** (`client.decisions.create`, `gemini-decision-1`, `v1beta`) | Single pass | **\$0.10/1M in, \$0 out** | Surgical front-door gate ONLY where it avoids waking Helium or classifies media: casual group-text filter, photo/PDF kind + `ocr_difficulty` rubric (`0..2`), attendance photo check, and async `workshop_memory` edit gate. |
+| **Routine Live Agent (~85% turns)** | **Interactions API** (`client.interactions.create`, `gemini-helium`, `v1`) | **`low`** *(explicit)* | \$1.50 in (\$0.075 cached) / \$7.50 out | Receives compact `<=3` active open goals + tools (`resolve_open_goal` + `create_goal`) so compound sentences both answer an open question and start a new task; uses `previous_interaction_id` strictly within-turn while Postgres `agent_goals` holds canonical multi-day state. |
+| **Compound Dumps, Printed Bills & Self-Healing** | **Interactions API** (`gemini-helium`) | **`medium`** | \$1.50 in / \$7.50 out | Multi-entry cash/float splitting, printed GST bills, and translating Zoho/Supabase errors into 1-tap fixes. |
+| **Blurry / Handwritten *Kacchi Parchis*** | **Interactions API** (`gemini-helium`) | **`high`** *(on-demand)* | \$1.50 in / \$7.50 out | Prevents hallucinated invoice numbers/amounts on crumpled handwritten slips. |
 | **Historical Clean Printed PDFs** | **Batch API** (`gemini-3.5-flash-lite`) | **`low`** | \$0.15 in / \$1.25 out | One-time legacy printed PDF archive only. |
 
 ### 4.2 Goal-Oriented Safeguards

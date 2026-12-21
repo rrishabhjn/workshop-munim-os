@@ -508,7 +508,7 @@ async def upload_register_photos(
     reference_day: int | None = Form(default=None),
     user: CurrentUser = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Upload 1+ handwritten register photos -> Gemini 4 Hydrogen OCR -> draft + recent 3-day diff."""
+    """Upload 1+ handwritten register photos -> Gemini Helium OCR -> draft + recent 3-day diff."""
     pkg = _pkg()
     sb = pkg.get_supabase_admin()
     actor_id, _, _ = await asyncio.to_thread(_require_attendance_access, sb, user)

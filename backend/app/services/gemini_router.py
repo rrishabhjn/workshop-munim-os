@@ -125,6 +125,9 @@ def extract_supplier_bill(
             prompt,
         ],
         config=types.GenerateContentConfig(
+            thinking_config=types.ThinkingConfig(
+                thinking_level="low" if use_lite else "medium"
+            ),
             response_mime_type="application/json",
             response_schema=SupplierBillExtraction,
         ),

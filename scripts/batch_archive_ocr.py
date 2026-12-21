@@ -3,7 +3,7 @@
 Usage:
     python scripts/batch_archive_ocr.py --input-dir ./legacy_bills --doc-type supplier_bill
 
-Uses gemini-3.5-flash-lite by default (with gemini-4-hydrogen fallback on low confidence),
+Uses gemini-3.5-flash-lite by default (with gemini-helium fallback on low confidence),
 compresses images to WebP, uploads to private GCS bucket under historical_archive/,
 and inserts searchable rows into Supabase historical_archive.
 """
@@ -77,6 +77,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Batch OCR legacy workshop bills")
     parser.add_argument("--input-dir", required=True, type=Path)
     parser.add_argument("--doc-type", default="supplier_bill", choices=["supplier_bill", "customer_invoice", "estimate", "receipt", "other"])
-    parser.add_argument("--use-live-model", action="store_true", help="Force gemini-4-hydrogen for messy handwritten slips")
+    parser.add_argument("--use-live-model", action="store_true", help="Force gemini-helium for messy handwritten slips")
     args = parser.parse_args()
     process_folder(args.input_dir, args.doc_type, args.use_live_model)

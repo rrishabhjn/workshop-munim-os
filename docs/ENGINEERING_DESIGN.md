@@ -17,7 +17,7 @@
 - Python module size is bounded by automated test contracts (`< 900` lines in `tests/`, `routers/`, `agent_core/`, `step_executors/`, `zoho/`; `< 950` lines repo-wide).
 
 ### Pillar 3 — Deterministic Core Around Probabilistic AI (`AgentCore`)
-- **Two-Stage LLM Cost & Quality Control:** A lightweight Decisions-API classifier (`gemini-decision-1` in [decisions_triage.py](../backend/app/services/decisions_triage.py)) filters group chatter and grades OCR complexity; the main agent (`gemini-4-hydrogen`) runs with **explicit** `ThinkingConfig` (`low` routine turns, `medium` bills/self-healing, `high` handwritten slips) and Zod-strict Pydantic schemas validated in tests.
+- **Two-Stage LLM Cost & Quality Control:** A lightweight Decisions-API classifier (`gemini-decision-1` in [decisions_triage.py](../backend/app/services/decisions_triage.py)) filters group chatter and grades OCR complexity; the main agent (`gemini-helium`) runs with **explicit** `ThinkingConfig` (`low` routine turns, `medium` bills/self-healing, `high` handwritten slips) and Zod-strict Pydantic schemas validated in tests.
 - **LLMs Propose; Deterministic Code Executes:** AI models never mutate Zoho Books or PostgreSQL financial tables directly. Multi-day/cross-channel state lives durably in Postgres (`agent_goals`: collected slots, missing slots, checkpointed steps; `stage_events` snapshots).
 - **Risk-Tiered Autonomy:** Unambiguous Production moves auto-commit with 1-tap `[↩️ Undo]` (`stage_events` rollback); money entries, Zoho syncs, new entities, and ambiguous matches pause for confirmation or disambiguation. Validation/400 errors trigger guided 1-tap repair options or `[📥 Let Clerk Fix Later]`.
 

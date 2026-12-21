@@ -33,7 +33,7 @@ Keeping **physical workshop stock & customer material allocation in Supabase (`�
    - Make `item_materials.item_id` **nullable** so stock/materials can be attributed to a Customer Order overall (picking a specific furniture item like `Kitchen` is optional).
    - Support physical stock count adjustments (`± Count Adjust`) that write off floor shrinkage/shared consumables to untagged General Shop COGS in Zoho.
    - Support **Same-Day `[↩️ Undo]`** on `📜 Stock Ledger` rows (reversing Zoho Expenses / Open AP Bills / Journals via `mutations.py` and restoring exact prior stock qty & avg rate).
-5. **Semantic Matching (`To Order` / `Ordered` ↔ Incoming Invoice Lines):** Instant `<1ms` local Hinglish/alias/category matching in the Web `Fulfills` dropdown + native `gemini-4-hydrogen` matching on AI/photo/voice turns + partial-delivery splitting.
+5. **Semantic Matching (`To Order` / `Ordered` ↔ Incoming Invoice Lines):** Instant `<1ms` local Hinglish/alias/category matching in the Web `Fulfills` dropdown + native `gemini-helium` matching on AI/photo/voice turns + partial-delivery splitting.
 
 #### Explicitly Parked (`v2` Backlog)
 - Outstation Site Material Challans & Leftover *Wapsi* (`CUJ 4`)
@@ -155,8 +155,8 @@ When custom client items arrive on an invoice or Gate-In (`Walnut Louver` pre-li
 1. **Layer 1 — Deterministic Local Normalization (`<1 ms`):**
    - Scope candidates strictly to **that single Customer Order's open `needed` / `ordered` `item_materials` rows** (typically `5–15` rows) or active `inventory_items` + `aliases[]`.
    - Normalize Hinglish/carpentry aliases & units via `materials.py` (`mica / sunmica ↔ laminate`, `kabje / kabja ↔ hinge`, `louver ↔ fluted / charcoal`, `gadda ↔ mattress`, `sht ↔ sheets`, `nos / pcs ↔ pcs`, `mtr ↔ meter`).
-2. **Layer 2 — Native AI Matching (`gemini-4-hydrogen`) + Editable Web `Fulfills` Dropdown:**
-   - **On Bill Photo / Voice / Telegram / Command Bar turns (`gemini-4-hydrogen`):** `search_projects_and_items` surfaces the resolved customer order's open material rows (`id`, `material_name`, `quantity`, `unit`, `item_name`) so `Hydrogen` returns `matched_item_material_id` directly on the `[✅ Confirm]` card (0 extra LLM calls).
+2. **Layer 2 — Native AI Matching (`gemini-helium`) + Editable Web `Fulfills` Dropdown:**
+   - **On Bill Photo / Voice / Telegram / Command Bar turns (`gemini-helium`):** `search_projects_and_items` surfaces the resolved customer order's open material rows (`id`, `material_name`, `quantity`, `unit`, `item_name`) so `Helium` returns `matched_item_material_id` directly on the `[✅ Confirm]` card (0 extra LLM calls).
    - **In the Web `[+ Load Stock]` Form:** When `Goes To` is set to a Customer Order, render an editable **`Fulfills`** dropdown (`[Auto-matched candidate]`, other open order lines, or `+ Add as new unlisted material`) pre-selected instantaneously (`<1 ms`) by Layer 1 local normalization (zero network/LLM round-trip on blur).
 3. **Layer 3 — Name Preservation, Unlisted Auto-Add & Partial Splits:**
    - **Matched row:** Keep Ansh's human-readable `material_name`, append the supplier invoice description into `notes`, and link `inventory_item_id` if applicable.

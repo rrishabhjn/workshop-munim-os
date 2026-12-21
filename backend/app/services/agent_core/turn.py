@@ -1,4 +1,4 @@
-"""Omnichannel AgentCore turn orchestration (Gemini 4 Hydrogen + Decisions triage + routing)."""
+"""Omnichannel AgentCore turn orchestration (Gemini Helium + Decisions triage + routing)."""
 
 from __future__ import annotations
 

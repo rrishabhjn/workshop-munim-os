@@ -79,7 +79,7 @@ async def confirm_and_execute_goal(
     source_channel: str = "web",
     defer_balance_sync: bool = False,
 ) -> dict[str, Any]:
-    """Atomically claim and execute checkpointed steps; trigger Hydrogen repair on 400 errors."""
+    """Atomically claim and execute checkpointed steps; trigger Helium repair on 400 errors."""
     pkg = _pkg()
     claimed = claim_goal_for_execution(sb, goal_id)
     if not claimed:
@@ -603,7 +603,7 @@ async def _run_single_step(
 async def _diagnose_validation_error_with_hydrogen(
     *, summary_title: str, slots: dict[str, Any], error_obj: dict[str, Any]
 ) -> ErrorRepairProposal:
-    """Use gemini-4-hydrogen ('medium' thinking) to turn a 400 error into plain Hinglish + 1-tap repairs."""
+    """Use gemini-helium ('medium' thinking) to turn a 400 error into plain Hinglish + 1-tap repairs."""
     pkg = _pkg()
     settings = pkg.get_settings()
     if not settings.gemini_api_key:

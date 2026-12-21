@@ -204,7 +204,7 @@ def select_hydrogen_thinking_level(
     is_error_diagnosis: bool = False,
     is_multi_item_dump: bool = False,
 ) -> ThinkingLevel:
-    """Explicitly choose thinking_level so gemini-4-hydrogen never defaults to 'high'."""
+    """Explicitly choose thinking_level so gemini-helium never defaults to 'high'."""
     if ocr_difficulty_score is not None and ocr_difficulty_score >= 1.8:
         return "high"
     if is_error_diagnosis or is_multi_item_dump or (
