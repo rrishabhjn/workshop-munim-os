@@ -23,7 +23,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 
 from app.config import Settings, get_settings
 from app.db import get_supabase_admin
-from app.services import agent_core, attendance_ocr, db_atomic, decisions_triage, goal_intelligence, inventory_ai, opening_picker, telegram_api, telegram_sweeper, zoho
+from app.services import agent_core, attendance_ocr, db_atomic, decisions_triage, goal_intelligence, inventory_ai, inventory_split_picker, opening_picker, telegram_api, telegram_sweeper, zoho
 from app.services.goal_primitives import (
     format_voice_receipt_header,
     merge_buffered_telegram_burst,
@@ -150,6 +150,10 @@ async def _handle_agent_callback(
 
     if cmd in opening_picker.OPENING_PICKER_CALLBACKS:
         return await opening_picker.handle_opening_picker_callback(
+            sb, cmd=cmd, parts=parts, chat_id=chat_id, message_id=message_id, cq_id=cq_id, already_answered=already_answered
+        )
+    if cmd in inventory_split_picker.INVENTORY_SPLIT_CALLBACKS:
+        return await inventory_split_picker.handle_inventory_split_callback(
             sb, cmd=cmd, parts=parts, chat_id=chat_id, message_id=message_id, cq_id=cq_id, already_answered=already_answered
         )
 
@@ -471,11 +475,19 @@ async def _process_claimed_telegram_burst(
             )
             return
 
-        if scope == "inventory_opening" and not has_media and not has_voice and combined_text:
-            if await opening_picker.try_handle_opening_reply_shortcut(
-                sb, chat_id=chat_id, text=combined_text, reply_to_message_id=merged["reply_to_message_id"],
-                latest_message_id=merged["latest_message_id"], open_goals=relevant_open_goals,
-            ):
+        if not has_media and not has_voice and combined_text:
+            handled_shortcut = False
+            if scope == "inventory_opening":
+                handled_shortcut = await opening_picker.try_handle_opening_reply_shortcut(
+                    sb, chat_id=chat_id, text=combined_text, reply_to_message_id=merged["reply_to_message_id"],
+                    latest_message_id=merged["latest_message_id"], open_goals=relevant_open_goals,
+                )
+            if not handled_shortcut:
+                handled_shortcut = await inventory_split_picker.try_handle_inventory_split_freight_reply(
+                    sb, chat_id=chat_id, text=combined_text, reply_to_message_id=merged["reply_to_message_id"],
+                    latest_message_id=merged["latest_message_id"], open_goals=relevant_open_goals,
+                )
+            if handled_shortcut:
                 await asyncio.to_thread(
                     lambda: sb.table("telegram_inbox_buffer").update(
                         {"status": "processed", "processed_at": datetime.now(timezone.utc).isoformat()}

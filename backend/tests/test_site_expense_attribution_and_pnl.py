@@ -289,7 +289,7 @@ async def test_running_vendor_pool_allocate_cap_overhead_and_void():
         return {"transactions": list(fake_txns.get(entry_type, []))}
 
     with patch.object(zoho, "query_ledger_passbook", side_effect=_fake_passbook):
-        state = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2026-12-21")
+        state = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2027-03-31")
         assert len(state["running_vendors"]) == 1
         ramesh = state["running_vendors"][0]
         assert ramesh["vendor_id"] == "v-ramesh"
@@ -331,7 +331,7 @@ async def test_running_vendor_pool_allocate_cap_overhead_and_void():
         assert sb.store["projects"][0]["cost_cache_inr"] == 10000.0
         assert sb.store["projects"][1]["cost_cache_inr"] == 5000.0
 
-        state_after = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2026-12-21")
+        state_after = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2027-03-31")
         assert state_after["running_vendors"][0]["unallocated_inr"] == 10000.0
 
         # Dismiss one-off Tempo as overhead
@@ -345,7 +345,7 @@ async def test_running_vendor_pool_allocate_cap_overhead_and_void():
             idempotency_key="idem-oh-1",
         )
         assert oh_res["ok"] is True
-        state_after_oh = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2026-12-21")
+        state_after_oh = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2027-03-31")
         assert state_after_oh["other_unassigned"] == []
         assert state_after_oh["unallocated_overhead_fy_inr"] == 32500.0
 
@@ -364,7 +364,7 @@ async def test_running_vendor_pool_allocate_cap_overhead_and_void():
         assert void_res["ok"] is True
         mock_del.assert_awaited_once_with(zoho_id="jrn-1", zoho_type="journal")
         assert sb.store["projects"][0]["cost_cache_inr"] == 0.0
-        state_final = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2026-12-21")
+        state_final = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2027-03-31")
         assert state_final["running_vendors"][0]["unallocated_inr"] == 25000.0
 
 
@@ -588,7 +588,7 @@ async def test_tracks_inventory_exclusion_sofa_regex_and_transport_split():
         return {"transactions": list(fake_txns.get(entry_type, []))}
 
     with patch.object(zoho, "query_ledger_passbook", side_effect=_fake_passbook):
-        state = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2026-12-21")
+        state = await step_executors.compute_assign_expenses_state(sb, date_from="2026-04-01", date_to="2027-03-31")
 
     open_rv = [v["vendor_name"] for v in state["running_vendors"] if v["unallocated_inr"] > 0.01]
     assert open_rv == ["Ramesh Painter"]

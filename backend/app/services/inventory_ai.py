@@ -6,8 +6,17 @@ import json
 import re
 from typing import Any
 
-from app.services import step_executors
+from app.services import inventory_pricing, step_executors
 from app.services.goal_primitives import format_inr, make_zoho_reference_number
+
+INVENTORY_SPLIT_RESOLVE_PROPS: dict[str, Any] = {
+    "bill_split_pct": {"type": "integer", "description": "Bill % of pre-GST split (e.g. 50 for 50/50, 60 for 60% bill / 40% cash, 100 for full bill)"},
+    "cash_addon_inr": {"type": "number", "description": "Exact cash amount ₹ paid on top of bill instead of % ratio"},
+    "external_freight_inr": {"type": "number", "description": "External tempo/freight (bhada) ₹ paid outside the invoice"},
+    "freight_mode": {"type": "string", "enum": ["paid_now", "already_logged", "opening_only"]},
+    "freight_payment_account_code": {"type": "string", "description": "Payment account code for external freight (e.g. 'cash_galla', 'float_rohit', 'axis')"},
+    "freight_checked": {"type": "boolean", "description": "True when user explicitly stated whether external freight applies"},
+}
 
 INVENTORY_READ_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
@@ -70,6 +79,8 @@ INVENTORY_ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                             "quantity": {"type": "number"},
                             "unit": {"type": "string"},
                             "unit_rate_inr": {"type": "number"},
+                            "taxable_amount_inr": {"type": "number", "description": "Pre-GST line taxable amount ₹ from invoice"},
+                            "gst_amount_inr": {"type": "number", "description": "Line GST ₹ (CGST+SGST or IGST) from invoice"},
                             "total_inr": {"type": "number"},
                             "project_id": {"type": "string"},
                             "item_name": {"type": "string"},
@@ -78,6 +89,7 @@ INVENTORY_ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                         "required": ["material_name", "quantity"],
                     },
                 },
+                **INVENTORY_SPLIT_RESOLVE_PROPS,
                 "notes": {"type": "string"},
                 "clarification_question": {"type": "string"},
                 "allow_missing_clarification": {"type": "boolean"},
@@ -170,6 +182,7 @@ def guard_opening_action_tool_call(
             )
         arguments["settlement_mode"] = "opening_balance"
         arguments.pop("payment_account_code", None)
+        arguments.pop("freight_payment_account_code", None)
         arguments.pop("project_id", None)
         arguments.pop("item_name", None)
         arguments.pop("matched_item_material_id", None)
@@ -182,6 +195,7 @@ def guard_opening_action_tool_call(
     elif name == "resolve_open_goal" and is_opening_channel:
         arguments["settlement_mode"] = "opening_balance"
         arguments.pop("payment_account_code", None)
+        arguments.pop("freight_payment_account_code", None)
         arguments.pop("project_id", None)
         for ln in arguments.get("inventory_lines") or []:
             if isinstance(ln, dict):
@@ -227,6 +241,8 @@ def enforce_opening_inventory_guard(
     for k in (
         "payment_account_code",
         "payment_account_id",
+        "freight_payment_account_code",
+        "freight_payment_account_id",
         "vendor_id",
         "zoho_contact_id",
         "person_id",
@@ -239,21 +255,18 @@ def enforce_opening_inventory_guard(
 
     lines = _parse_lines(slots)
     if lines:
-        cleaned_lines: list[dict[str, Any]] = []
-        for ln in lines:
-            ln_clean = {
-                k: v
-                for k, v in ln.items()
-                if k not in ("project_id", "item_id", "item_name", "matched_item_material_id")
-            }
-            ln_clean["destination"] = "stock"
-            if ln.get("excluded"):
-                ln_clean["excluded"] = True
-            else:
+        cleaned_lines = [
+            {k: v for k, v in ln.items() if k not in ("project_id", "item_id", "item_name", "matched_item_material_id")}
+            | {"destination": "stock"}
+            for ln in lines
+        ]
+        for ln_clean in cleaned_lines:
+            if not ln_clean.get("excluded"):
                 ln_clean.pop("excluded", None)
-            cleaned_lines.append(ln_clean)
         slots["inventory_lines_json"] = json.dumps(cleaned_lines, ensure_ascii=False)
         lines = cleaned_lines
+    if slots.get("external_freight_inr") and float(slots.get("external_freight_inr") or 0) > 0:
+        slots["freight_mode"] = "opening_only"
 
     selected_for_tot = [ln for ln in lines if not ln.get("excluded")] or lines
     tot = round(
@@ -351,12 +364,25 @@ def build_inventory_candidates_from_tool(args: dict[str, Any]) -> list[dict[str,
         "quantity": args.get("quantity"),
         "actual_qty": args.get("actual_qty"),
         "inventory_lines_json": json.dumps(lines, ensure_ascii=False) if lines else None,
+        "bill_split_pct": args.get("bill_split_pct"),
+        "cash_addon_inr": args.get("cash_addon_inr"),
+        "external_freight_inr": args.get("external_freight_inr"),
+        "freight_mode": args.get("freight_mode"),
+        "freight_payment_account_code": args.get("freight_payment_account_code"),
+        "freight_checked": args.get("freight_checked"),
         "notes": args.get("notes"),
         "clarification_question": args.get("clarification_question"),
     }]
 
 
-def resolve_inventory_slots(sb: Any, slots: dict[str, Any], resolve_project_fn: Any) -> None:
+def resolve_inventory_slots(
+    sb: Any,
+    slots: dict[str, Any],
+    resolve_project_fn: Any,
+    *,
+    user_text: str | None = None,
+    heard_transcript: str | None = None,
+) -> None:
     op = str(slots.get("operation_kind") or "")
     if op not in INVENTORY_OPS:
         return
@@ -414,7 +440,72 @@ def resolve_inventory_slots(sb: Any, slots: dict[str, Any], resolve_project_fn: 
                         ln["project_id"] = resolved_pid
             slots["inventory_lines_json"] = json.dumps(raw_lines, ensure_ascii=False)
 
-    enforce_opening_inventory_guard(sb, slots)
+    enforce_opening_inventory_guard(sb, slots, user_text=user_text, heard_transcript=heard_transcript)
+    if op == "inventory_load" and str(slots.get("settlement_mode") or "").lower() != "rate_pending":
+        is_opening = str(slots.get("settlement_mode") or "").lower() == "opening_balance" or bool(slots.get("opening_locked"))
+        cue_txt = " ".join(str(x).strip() for x in (user_text, heard_transcript) if x and str(x).strip())
+        if cue_txt:
+            sp_cue = inventory_pricing.parse_split_spec_from_text(cue_txt)
+            if sp_cue:
+                slots["bill_split_pct"] = sp_cue["bill_split_pct"]
+                slots["cash_addon_inr"] = sp_cue.get("cash_addon_inr")
+                slots["split_source"] = "user"
+            fr_cue = inventory_pricing.parse_freight_reply_from_text(sb, cue_txt, is_opening=is_opening)
+            if fr_cue:
+                slots.update(fr_cue)
+        if slots.get("bill_split_pct") is None and not slots.get("cash_addon_inr"):
+            v_pct = inventory_pricing.lookup_vendor_default_split_pct(
+                sb, vendor_id=slots.get("vendor_id"), vendor_name=slots.get("party_name")
+            )
+            if v_pct < 100:
+                slots["bill_split_pct"] = v_pct
+                slots["split_source"] = "vendor_default"
+        has_split = bool(
+            (slots.get("bill_split_pct") is not None and int(slots.get("bill_split_pct") or 100) < 100)
+            or (slots.get("cash_addon_inr") and float(slots.get("cash_addon_inr") or 0) > 0)
+        )
+        if not is_opening and has_split and str(slots.get("settlement_mode") or "manual").lower() == "paid_now" and not slots.get("payment_account_id"):
+            slots["settlement_mode"] = "vendor_udhaar"
+        if not is_opening and slots.get("freight_payment_account_code") and not slots.get("freight_payment_account_id") and sb is not None:
+            fcode = str(slots["freight_payment_account_code"]).strip().lower()
+            acc_rows = sb.table("payment_accounts").select("id,code").eq("is_active", True).execute().data or []
+            hit_acc = next((a for a in acc_rows if str(a.get("code") or "").strip().lower() == fcode), None)
+            if hit_acc:
+                slots["freight_payment_account_id"] = str(hit_acc["id"])
+        lines_now = _parse_lines(slots)
+        if lines_now:
+            upd_lines, p_sum = inventory_pricing.recalculate_inventory_lines(
+                lines_now,
+                bill_split_pct=slots.get("bill_split_pct"),
+                cash_addon_inr=slots.get("cash_addon_inr"),
+                external_freight_inr=slots.get("external_freight_inr"),
+            )
+            slots["inventory_lines_json"] = json.dumps(upd_lines, ensure_ascii=False)
+            slots["pricing_summary"] = p_sum
+            if p_sum.get("has_external_freight") and not slots.get("freight_mode"):
+                slots["freight_mode"] = "opening_only" if is_opening else "paid_now"
+        if slots.get("external_freight_inr") is not None and float(slots.get("external_freight_inr") or 0) >= 0:
+            slots["freight_checked"] = True
+
+
+def backfill_inventory_freight_reply(
+    sb: Any,
+    slots: dict[str, Any],
+    *,
+    user_text: str | None,
+    heard_transcript: str | None,
+) -> None:
+    """Parse short user reply ('800 cash', 'no freight', '800 already logged') onto an awaiting inventory_load goal."""
+    if str(slots.get("operation_kind") or "") != "inventory_load":
+        return
+    is_opening = str(slots.get("settlement_mode") or "").lower() == "opening_balance" or bool(slots.get("opening_locked"))
+    for raw_t in (user_text, heard_transcript):
+        if not raw_t:
+            continue
+        parsed = inventory_pricing.parse_freight_reply_from_text(sb, raw_t, is_opening=is_opening, allow_bare_amount=True)
+        if parsed:
+            slots.update(parsed)
+            return
 
 
 def compute_inventory_missing_slots(op: str, slots: dict[str, Any]) -> list[str]:
@@ -429,8 +520,24 @@ def compute_inventory_missing_slots(op: str, slots: dict[str, Any]) -> list[str]
         elif mode == "vendor_udhaar" and not slots.get("party_name"):
             missing.append("party_name")
         if mode != "rate_pending" and lines:
-            if any(ln.get("unit_rate_inr") in (None, "") and ln.get("total_inr") in (None, "") for ln in lines):
+            if any(
+                ln.get("unit_rate_inr") in (None, "")
+                and ln.get("total_inr") in (None, "")
+                and ln.get("taxable_amount_inr") in (None, "")
+                and ln.get("raw_billed_landed_inr") in (None, "")
+                for ln in lines
+            ):
                 missing.append("unit_rate_inr")
+        is_opening = mode == "opening_balance" or bool(slots.get("opening_locked"))
+        if not is_opening and mode in ("vendor_udhaar", "paid_now"):
+            if not slots.get("freight_checked") and slots.get("external_freight_inr") is None:
+                missing.append("external_freight")
+            elif (
+                float(slots.get("external_freight_inr") or 0) > 0
+                and str(slots.get("freight_mode") or "paid_now").lower() == "paid_now"
+                and not slots.get("freight_payment_account_id")
+            ):
+                missing.append("freight_payment_account_code")
     elif op == "inventory_attribution":
         if not slots.get("inventory_item_id"):
             missing.append("inventory_item_id")
@@ -449,6 +556,52 @@ def compute_inventory_missing_slots(op: str, slots: dict[str, Any]) -> list[str]
 def is_inventory_auto_commit(op: str, slots: dict[str, Any]) -> bool:
     """Pure physical Rate Pending Gate-Ins auto-commit with Undo; all Zoho-touching moves require Confirm."""
     return op == "inventory_load" and str(slots.get("settlement_mode") or "").lower() == "rate_pending"
+
+
+def _format_pricing_breakdown_lines(slots: dict[str, Any]) -> str:
+    p_sum = slots.get("pricing_summary") or {}
+    if not (p_sum.get("has_split") or p_sum.get("has_external_freight")):
+        return ""
+    bits: list[str] = []
+    if p_sum.get("has_split"):
+        src_note = " _(vendor default)_" if slots.get("split_source") == "vendor_default" else ""
+        bits.append(f"• Split: *{p_sum.get('split_label')}*{src_note}")
+        bits.append(
+            f"• Invoice: {format_inr(float(p_sum.get('billed_total_inr') or 0))} + "
+            f"Cash: {format_inr(float(p_sum.get('cash_addon_total_inr') or 0))} = "
+            f"*{format_inr(float(p_sum.get('supplier_bill_total_inr') or 0))}*"
+        )
+    if p_sum.get("has_external_freight"):
+        f_mode = str(slots.get("freight_mode") or "paid_now").lower()
+        f_acc = str(slots.get("freight_payment_account_code") or "").upper()
+        f_tag = (
+            "Opening Stock only"
+            if f_mode == "opening_only"
+            else ("Already logged earlier → Reclass Journal" if f_mode == "already_logged" else f"Paid: `{f_acc or 'TBD'}`")
+        )
+        bits.append(f"• External Freight: *{format_inr(float(p_sum.get('external_freight_total_inr') or 0))}* ({f_tag})")
+    return ("\n" + "\n".join(bits)) if bits else ""
+
+
+def format_inventory_freight_prompt(sb: Any, slots: dict[str, Any]) -> str:
+    """Compact pause prompt asking whether external freight (bhada) applies to the parsed invoice."""
+    lines = _parse_lines(slots)
+    p_sum = slots.get("pricing_summary") or {}
+    sup_tot = float(p_sum.get("supplier_bill_total_inr") or sum(float(ln.get("total_inr") or 0) for ln in lines))
+    vend = f" — *{slots['party_name']}*" if slots.get("party_name") else ""
+    inv = f" (`{slots['invoice_no']}`)" if slots.get("invoice_no") else ""
+    split_blk = _format_pricing_breakdown_lines(slots)
+    is_opening = str(slots.get("settlement_mode") or "").lower() == "opening_balance" or bool(slots.get("opening_locked"))
+    how_txt = (
+        "Reply e.g. `800` ya `freight 1200` — ya tap below:"
+        if is_opening
+        else "Reply e.g. `800 cash`, `1200 Rohit wallet`, ya `800 already logged` — ya tap below:"
+    )
+    return (
+        f"🚚 *External Freight (Bhada)?*{vend}{inv}\n"
+        f"• Items parsed: *{len(lines)} line(s)* · Subtotal: *{format_inr(sup_tot)}*{split_blk}\n\n"
+        f"Koi external tempo/freight (bhada) laga kya is invoice pe?\n_{how_txt}_"
+    )
 
 
 def format_inventory_confirmation_summary(sb: Any, op: str, slots: dict[str, Any]) -> str:
@@ -495,7 +648,8 @@ def format_inventory_confirmation_summary(sb: Any, op: str, slots: dict[str, Any
             inv = f"\n• Invoice: `{slots['invoice_no']}`" if slots.get("invoice_no") else ""
             dt = f"\n• Bill Date: `{slots['txn_date']}`" if slots.get("txn_date") else ""
             sel_cnt = len(selected_lines)
-            tot_lbl = f"Total (*{sel_cnt}/{len(lines)} selected*)" if sel_cnt < len(lines) else "Total"
+            tot_lbl = f"Final Landed ({sel_cnt}/{len(lines)} selected)" if sel_cnt < len(lines) else "Final Landed"
+            split_blk = _format_pricing_breakdown_lines(slots)
             hint = (
                 '_(Tap Pick Lines or reply "only 1, 3" / "skip 2, 4" to filter · zero Zoho/vendor entries)_'
                 if len(lines) >= 2
@@ -504,7 +658,7 @@ def format_inventory_confirmation_summary(sb: Any, op: str, slots: dict[str, Any
             return (
                 f"{dup_hdr}🏗️ *Confirm Opening Inventory (Stock Only — No Payment / No Vendor)*\n"
                 + "\n".join(bullet_lines)
-                + f"{sup}{inv}{dt}\n• {tot_lbl}: *{format_inr(tot)}*\n"
+                + f"{sup}{inv}{dt}{split_blk}\n• {tot_lbl}: *{format_inr(tot)}*\n"
                 + hint
             )
 
@@ -532,10 +686,11 @@ def format_inventory_confirmation_summary(sb: Any, op: str, slots: dict[str, Any
         extra = f"\n• Vendor: *{slots['party_name']}*{v_badge}" if slots.get("party_name") else ""
         inv = f"\n• Invoice: `{slots['invoice_no']}`" if slots.get("invoice_no") else ""
         acc = f"\n• Account: `{str(slots['payment_account_code']).upper()}`" if slots.get("payment_account_code") else ""
+        split_blk = _format_pricing_breakdown_lines(slots)
         return (
             f"📦 *Confirm Inventory Load ({mode})*\n"
             + "\n".join(bullet_lines)
-            + f"{extra}{inv}{acc}\n• Total: *{format_inr(tot)}*"
+            + f"{extra}{inv}{acc}{split_blk}\n• Total Landed: *{format_inr(tot)}*"
         )
     if op == "inventory_attribution":
         sku = step_executors.match_inventory_sku(sb, str(slots.get("inventory_item_id") or ""))
@@ -617,6 +772,11 @@ async def run_inventory_goal_step(
             source_channel=src,
             allow_duplicate_invoice=bool(slots.get("duplicate_warning")),
             uploaded_gcs_paths=slots.get("uploaded_gcs_paths"),
+            bill_split_pct=slots.get("bill_split_pct"),
+            cash_addon_inr=slots.get("cash_addon_inr"),
+            external_freight_inr=slots.get("external_freight_inr"),
+            freight_mode=slots.get("freight_mode"),
+            freight_payment_account_id=slots.get("freight_payment_account_id"),
         )
     if op == "inventory_attribution":
         return await step_executors.execute_customer_stock_attribution(

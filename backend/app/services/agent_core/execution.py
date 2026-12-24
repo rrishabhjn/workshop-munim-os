@@ -491,6 +491,7 @@ async def _run_single_step(
             specialty=slots.get("specialty"),
             aliases=slots.get("aliases") or None,
             notes=slots.get("notes"),
+            default_bill_split_pct=slots.get("default_bill_split_pct"),
         )
     if op == "update_person":
         p_kind = slots.get("person_or_vendor_kind")

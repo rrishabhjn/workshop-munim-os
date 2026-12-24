@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 
 _NULL_STRINGS = {"", "null", "none", "nil", "n/a", "na", "undefined", "unknown", "tbd"}
 _LIST_FIELDS = {"aliases", "payout_aliases", "role_tags", "estimator_ids", "choices", "repair_options", "goal_items"}
-_FLOAT_FIELDS = {"amount_inr", "quoted_total", "advance_amount_inr", "quantity", "actual_qty", "unit_rate_inr", "unit_price_inr"}
+_FLOAT_FIELDS = {"amount_inr", "quoted_total", "advance_amount_inr", "quantity", "actual_qty", "unit_rate_inr", "unit_price_inr", "cash_addon_inr", "external_freight_inr"}
 _JSON_STRING_FIELDS = {"material_lines_json", "bill_line_items_json", "slot_patch_json", "initial_items_json", "inventory_lines_json", "labor_lines_json", "site_splits_json"}
 
 
@@ -72,7 +72,7 @@ def _sanitize_gemini_nulls(raw: Any) -> Any:
         if k == "is_ambiguous":
             cleaned[k] = bool(_coerce_optional_bool(v))
             continue
-        if k in ("boq_scope_changed", "is_new_payee", "force_direct_expense", "auto_create_site_order", "skip_amend_check"):
+        if k in ("boq_scope_changed", "is_new_payee", "force_direct_expense", "auto_create_site_order", "skip_amend_check", "freight_checked"):
             cleaned[k] = _coerce_optional_bool(v)
             continue
         if k in _JSON_STRING_FIELDS:
@@ -325,6 +325,13 @@ class GoalIntentItem(BaseModel):
     actual_qty: float | None = None
     unit_rate_inr: float | None = None
     inventory_lines_json: str | None = None
+    bill_split_pct: int | None = None
+    cash_addon_inr: float | None = None
+    external_freight_inr: float | None = None
+    freight_mode: str | None = None
+    freight_payment_account_code: str | None = None
+    freight_checked: bool | None = None
+    default_bill_split_pct: int | None = None
     labor_lines_json: str | None = None
     site_splits_json: str | None = None
     notes: str | None = None

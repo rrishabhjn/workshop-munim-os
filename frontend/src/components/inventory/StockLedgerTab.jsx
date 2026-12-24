@@ -8,6 +8,7 @@ import StatusBadge from "../ui/StatusBadge";
 import { MOVEMENT_TYPE_LABELS, fmtQty } from "./inventoryUtils";
 
 export default function StockLedgerTab({
+  canMunim = false,
   filteredMovements,
   ledgerSearch,
   setLedgerSearch,
@@ -122,9 +123,28 @@ export default function StockLedgerTab({
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
                       {mv.total_inr != null ? (
-                        <span className="font-bold text-stone-900">
-                          {formatINR(mv.total_inr)}
-                        </span>
+                        <div>
+                          <span className="font-bold text-stone-900">
+                            {formatINR(mv.total_inr)}
+                          </span>
+                          {canMunim &&
+                            mv.pricing_breakdown &&
+                            (Number(mv.pricing_breakdown.cash_addon_inr || 0) > 0 ||
+                              Number(mv.pricing_breakdown.external_freight_inr || 0) > 0) && (
+                              <div className="text-[10px] text-stone-500 font-normal mt-0.5">
+                                {mv.pricing_breakdown.split_label && mv.pricing_breakdown.bill_split_pct < 100
+                                  ? `${mv.pricing_breakdown.split_label} · `
+                                  : ""}
+                                Bill {formatINR(mv.pricing_breakdown.billed_landed_inr || 0)}
+                                {Number(mv.pricing_breakdown.cash_addon_inr || 0) > 0
+                                  ? ` + Cash ${formatINR(mv.pricing_breakdown.cash_addon_inr)}`
+                                  : ""}
+                                {Number(mv.pricing_breakdown.external_freight_inr || 0) > 0
+                                  ? ` + Frt ${formatINR(mv.pricing_breakdown.external_freight_inr)}`
+                                  : ""}
+                              </div>
+                            )}
+                        </div>
                       ) : (
                         <span className="text-rose-700 font-bold">Rate Pending</span>
                       )}

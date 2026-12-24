@@ -276,6 +276,8 @@ async def push_mixed_inventory_load_to_zoho(
     invoice_no: str | None = None,
     txn_date: str | None = None,
     notes: str = "",
+    billed_total_inr: float | None = None,
+    split_summary_note: str = "",
 ) -> dict[str, Any]:
     """Push a multi-line Stock + Direct Customer Gate-In as Expense, Open AP Bill, or Manual Journal."""
     pkg = _pkg()
@@ -293,11 +295,17 @@ async def push_mixed_inventory_load_to_zoho(
             "zoho_id": f"STUB-{reference_number}",
         }
 
-    line_decs = [_quantize_inr(ln.get("total_inr") or 0) for ln in lines]
+    def _sup_line_amt(ln: dict[str, Any]) -> Decimal:
+        val = ln.get("supplier_line_total_inr")
+        return _quantize_inr(val if val is not None else (ln.get("total_inr") or 0))
+
+    line_decs = [_sup_line_amt(ln) for ln in lines]
     total_dec = sum(line_decs, Decimal("0.00"))
     total_amt = float(total_dec)
     if total_amt <= 0:
         return {"ok": True, "stubbed": True, "status_code": 200, "error_kind": "none", "zoho_type": ztype, "zoho_id": None}
+
+    combined_notes = " ".join(p for p in ((split_summary_note or "").strip(), (notes or "").strip()) if p)
 
     clean_date = txn_date or datetime.now(IST).date().isoformat()
     bridges: dict[str, dict[str, Any]] = {}
@@ -319,6 +327,8 @@ async def push_mixed_inventory_load_to_zoho(
 
             if settlement_mode == "vendor_udhaar" and invoice_no:
                 dup = await pkg.check_duplicate_bill(sb, vendor_name or "", invoice_no, total_amt)
+                if not dup and billed_total_inr is not None and abs(float(billed_total_inr) - total_amt) > 1.0:
+                    dup = await pkg.check_duplicate_bill(sb, vendor_name or "", invoice_no, float(billed_total_inr))
                 if dup:
                     return {
                         "ok": False,
@@ -384,7 +394,7 @@ async def push_mixed_inventory_load_to_zoho(
                     "amount": total_amt,
                     "date": clean_date,
                     "reference_number": reference_number,
-                    "description": _clean_zoho_text(f"[Inventory Load] {vendor_name} {notes}", 240),
+                    "description": _clean_zoho_text(f"[Inventory Load] {vendor_name} {combined_notes}", 240),
                     "is_inclusive_tax": False,
                     "line_items": exp_lines,
                     **({"vendor_id": vendor_id} if vendor_id else {}),
@@ -419,11 +429,17 @@ async def push_mixed_inventory_load_to_zoho(
                     pid = str(ln.get("project_id") or "").strip()
                     is_cust = ln.get("destination") == "order" and bool(pid)
                     lacc = (cogs_acc or inv_asset) if is_cust else inv_asset
+                    sup_rate_raw = ln.get("supplier_unit_rate_inr")
+                    rate_val = (
+                        float(Decimal(str(sup_rate_raw)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+                        if sup_rate_raw is not None
+                        else float(_quantize_inr(ln["unit_rate_inr"]))
+                    )
                     bill_lines.append({
                         "account_id": lacc["account_id"],
                         "name": _clean_zoho_text(ln["material_label"], 95) or "Workshop Material",
                         "quantity": float(ln["quantity"]),
-                        "rate": float(_quantize_inr(ln["unit_rate_inr"])),
+                        "rate": rate_val,
                         **(_line_tags(pid) if is_cust else {}),
                     })
                 bill_payload: dict[str, Any] = {
@@ -433,7 +449,7 @@ async def push_mixed_inventory_load_to_zoho(
                     "date": clean_date,
                     "reference_number": reference_number,
                     "is_inclusive_tax": False,
-                    "notes": _clean_zoho_text(f"[Inventory Gate-In AP] {notes}", 240),
+                    "notes": _clean_zoho_text(f"[Inventory Gate-In AP] {combined_notes}", 240),
                     "line_items": bill_lines,
                 }
                 b_resp = await pkg._post_zoho_with_order_tag_fallback(client, "/bills", bill_payload, has_order_tags=has_any_tags)
@@ -460,7 +476,7 @@ async def push_mixed_inventory_load_to_zoho(
                     ),
                     **(_line_tags(pid) if is_cust else {}),
                 })
-            manual_note = _clean_zoho_text(f"[Manual Inventory Load] {notes}", 95)
+            manual_note = _clean_zoho_text(f"[Manual Inventory Load] {combined_notes}", 95)
             j_lines.append({
                 "account_id": (var_acc or cogs_acc)["account_id"],
                 "debit_or_credit": "credit",
@@ -482,6 +498,192 @@ async def push_mixed_inventory_load_to_zoho(
         return {"ok": False, "status_code": None, "error_kind": "transient_5xx", "error": {"message": f"Zoho inventory request timed out: {exc}"}}
     except httpx.HTTPError as exc:
         return zoho_http_error_result(exc, prefix="Zoho inventory request failed", as_dict_error=True)
+
+
+async def push_inventory_external_freight_to_zoho(
+    sb: Any,
+    *,
+    freight_mode: str,
+    freight_amount_inr: float,
+    lines: list[dict[str, Any]],
+    reference_number: str,
+    payment_account_id: str | None = None,
+    vendor_name: str = "",
+    invoice_no: str | None = None,
+    txn_date: str | None = None,
+    notes: str = "",
+) -> dict[str, Any]:
+    """Post external freight as Expense (paid_now) or Reclass Journal (already_logged) into Inventory Asset / COGS."""
+    pkg = _pkg()
+    settings = pkg.get_settings()
+    mode = (freight_mode or "paid_now").strip().lower()
+    if mode not in ("paid_now", "already_logged"):
+        return {"ok": False, "status_code": 400, "error_kind": "validation_400", "error": {"message": f"Invalid freight_mode '{mode}'."}}
+    amt_dec = _quantize_inr(freight_amount_inr or 0)
+    amt = float(amt_dec)
+    if amt <= 0:
+        return {"ok": True, "stubbed": True, "status_code": 200, "error_kind": "none", "zoho_type": None, "zoho_id": None, "reference_number": None}
+
+    ref_no = f"{reference_number}-FRT"
+    ztype = "expense" if mode == "paid_now" else "journal"
+    if not settings.zoho_enabled:
+        return {
+            "ok": True,
+            "stubbed": True,
+            "status_code": 200,
+            "error_kind": "none",
+            "zoho_type": ztype,
+            "zoho_id": f"STUB-{ref_no}",
+            "reference_number": ref_no,
+        }
+
+    # Aggregate external freight share by bucket: stock vs per-project direct order lines
+    stock_share = Decimal("0.00")
+    order_shares: dict[str, Decimal] = {}
+    for ln in lines:
+        share = _quantize_inr(ln.get("external_freight_share_inr") or 0)
+        if share <= Decimal("0.00"):
+            continue
+        pid = str(ln.get("project_id") or "").strip()
+        if ln.get("destination") == "order" and pid:
+            order_shares[pid] = order_shares.get(pid, Decimal("0.00")) + share
+        else:
+            stock_share += share
+    alloc_sum = stock_share + sum(order_shares.values(), Decimal("0.00"))
+    if alloc_sum <= Decimal("0.00"):
+        stock_share = amt_dec
+    elif alloc_sum != amt_dec:
+        diff = amt_dec - alloc_sum
+        if stock_share > Decimal("0.00") or not order_shares:
+            stock_share += diff
+        else:
+            first_pid = next(iter(order_shares))
+            order_shares[first_pid] += diff
+
+    bridges: dict[str, dict[str, Any]] = {}
+    for pid in order_shares:
+        bridges[pid] = await pkg.ensure_project_zoho_bridge(sb, pid)
+
+    clean_date = txn_date or datetime.now(IST).date().isoformat()
+    inv_tag = f"Bill {invoice_no}" if invoice_no else ""
+    sup_tag = f"for {vendor_name}" if vendor_name else ""
+    desc_base = _clean_zoho_text(f"[Inventory Freight] {sup_tag} {inv_tag} {notes}".strip(), 220) or "[Inventory Freight]"
+
+    try:
+        async with pkg._zoho_http_client(timeout=15.0) as client:
+            if mode == "paid_now":
+                existing = await pkg._find_existing_by_reference(client, "/expenses", "expenses", "expense_id", ref_no)
+            else:
+                existing = await pkg._find_existing_by_reference(client, "/journals", "journals", "journal_id", ref_no)
+            if existing:
+                return {"ok": True, "status_code": 200, "error_kind": "none", "zoho_type": ztype, "zoho_id": existing, "reference_number": ref_no, "deduped": True}
+
+            accounts = await pkg._get_chart_of_accounts(client)
+            inv_asset = await _pick_or_create_inventory_asset_account(client, accounts)
+            cogs_acc = pkg._pick_zoho_expense_account(accounts, "raw_materials")
+            var_acc = _pick_opening_or_variance_account(accounts)
+            if not inv_asset or not (cogs_acc or var_acc):
+                return {"ok": False, "status_code": 400, "error_kind": "validation_400", "error": {"message": "Missing Zoho Inventory/COGS account for freight."}}
+
+            def _line_tags(pid: str) -> dict[str, Any]:
+                br = bridges.get(pid) or {}
+                ot = build_zoho_standard_order_tags(
+                    project_code=br.get("cf_project_code"),
+                    zoho_tag_id=br.get("zoho_tag_id") or settings.zoho_project_tag_id,
+                    zoho_tag_option_id=br.get("zoho_tag_option_id"),
+                    custom_field_api_name=settings.zoho_project_custom_field,
+                )
+                return {"tags": ot["tags"]} if ot.get("tags") else {}
+
+            has_any_tags = any(bool(_line_tags(pid)) for pid in order_shares)
+
+            if mode == "paid_now":
+                if not payment_account_id:
+                    return {"ok": False, "status_code": 400, "error_kind": "validation_400", "error": {"message": "Payment account is required for external freight."}}
+                acc_rows = sb.table("payment_accounts").select("*").eq("id", payment_account_id).limit(1).execute().data or []
+                if not acc_rows:
+                    return {"ok": False, "status_code": 400, "error_kind": "validation_400", "error": {"message": "Freight payment account not found."}}
+                from_zoho_acc = await pkg._resolve_zoho_paid_account_id(client, sb, acc_rows[0])
+                if not from_zoho_acc:
+                    return {"ok": False, "status_code": 400, "error_kind": "validation_400", "error": {"message": f"Account '{acc_rows[0]['display_name']}' is not mapped in Zoho Books."}}
+
+                exp_lines: list[dict[str, Any]] = []
+                if stock_share > Decimal("0.00"):
+                    exp_lines.append({
+                        "account_id": inv_asset["account_id"],
+                        "amount": float(stock_share),
+                        "description": _clean_zoho_text(f"{desc_base} (Stock)", 95),
+                    })
+                for pid, sh in order_shares.items():
+                    if sh > Decimal("0.00"):
+                        exp_lines.append({
+                            "account_id": (cogs_acc or inv_asset)["account_id"],
+                            "amount": float(sh),
+                            "description": _clean_zoho_text(f"{desc_base} (Order)", 95),
+                            **_line_tags(pid),
+                        })
+                exp_payload: dict[str, Any] = {
+                    **({"account_id": exp_lines[0]["account_id"]} if len(exp_lines) == 1 else {}),
+                    "paid_through_account_id": from_zoho_acc,
+                    "amount": amt,
+                    "date": clean_date,
+                    "reference_number": ref_no,
+                    "description": desc_base,
+                    "is_inclusive_tax": False,
+                    "line_items": exp_lines,
+                }
+                resp = await pkg._post_zoho_with_order_tag_fallback(client, "/expenses", exp_payload, has_order_tags=has_any_tags)
+                if resp.is_success:
+                    eid = (resp.json().get("expense") or {}).get("expense_id")
+                    return {"ok": True, "status_code": resp.status_code, "error_kind": "none", "zoho_type": "expense", "zoho_id": eid, "reference_number": ref_no}
+                return {"ok": False, "status_code": resp.status_code, "error_kind": classify_external_error(resp.status_code), "error": _extract_zoho_error(resp, "Zoho Freight Expense error")}
+
+            # mode == "already_logged" -> reclass Dr Inventory Asset / Order COGS, Cr Transport & Freight
+            active_exp = [a for a in accounts if a.get("is_active", True) and a.get("account_type") in ("expense", "cost_of_goods_sold", "other_expense")]
+            credit_acc = (
+                next((a for a in active_exp if any(k in (a.get("account_name") or "").lower() for k in ("transport", "freight", "cartage"))), None)
+                or pkg._pick_zoho_expense_account(accounts, "transport_freight")
+                or var_acc
+                or cogs_acc
+            )
+            j_lines: list[dict[str, Any]] = []
+            if stock_share > Decimal("0.00"):
+                j_lines.append({
+                    "account_id": inv_asset["account_id"],
+                    "debit_or_credit": "debit",
+                    "amount": float(stock_share),
+                    "description": _clean_zoho_text(f"{desc_base} (Capitalize Stock)", 95),
+                })
+            for pid, sh in order_shares.items():
+                if sh > Decimal("0.00"):
+                    j_lines.append({
+                        "account_id": (cogs_acc or inv_asset)["account_id"],
+                        "debit_or_credit": "debit",
+                        "amount": float(sh),
+                        "description": _clean_zoho_text(f"{desc_base} (Capitalize Order)", 95),
+                        **_line_tags(pid),
+                    })
+            j_lines.append({
+                "account_id": credit_acc["account_id"],
+                "debit_or_credit": "credit",
+                "amount": amt,
+                "description": _clean_zoho_text(f"{desc_base} (Reclass from Transport)", 95),
+            })
+            j_payload = {
+                "journal_date": clean_date,
+                "reference_number": ref_no,
+                "notes": _clean_zoho_text(desc_base, 95),
+                "line_items": j_lines,
+            }
+            j_resp = await pkg._post_zoho_with_order_tag_fallback(client, "/journals", j_payload, has_order_tags=has_any_tags)
+            if j_resp.is_success:
+                jid = (j_resp.json().get("journal") or {}).get("journal_id")
+                return {"ok": True, "status_code": j_resp.status_code, "error_kind": "none", "zoho_type": "journal", "zoho_id": jid, "reference_number": ref_no}
+            return {"ok": False, "status_code": j_resp.status_code, "error_kind": classify_external_error(j_resp.status_code), "error": _extract_zoho_error(j_resp, "Zoho Freight Journal error")}
+    except httpx.TimeoutException as exc:
+        return {"ok": False, "status_code": None, "error_kind": "transient_5xx", "error": {"message": f"Zoho freight request timed out: {exc}"}}
+    except httpx.HTTPError as exc:
+        return zoho_http_error_result(exc, prefix="Zoho freight request failed", as_dict_error=True)
 
 
 _OPEN_VENDOR_BILL_STATUSES = frozenset({"open", "overdue", "partially_paid"})

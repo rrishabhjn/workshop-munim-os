@@ -2,6 +2,9 @@ import { BookOpen, Clock, FileText, Loader2, Package, User, Wallet, Warehouse } 
 import Field from "../ui/Field";
 import ModalShell from "../ui/ModalShell";
 import { UNIT_OPTIONS, emptyLoadLine, fmtQty } from "./inventoryUtils";
+import { formatINR } from "../../lib/format";
+import { GST_OPTIONS, computeLoadPricingPreview } from "./inventoryPricing";
+import LoadSplitFreightSection from "./LoadSplitFreightSection";
 
 export default function LoadStockModal({
   loadModal,
@@ -18,6 +21,45 @@ export default function LoadStockModal({
   onSubmit,
 }) {
   if (!loadModal) return null;
+
+  const pricingPreview = computeLoadPricingPreview(loadModal.lines, {
+    billSplitPct: loadModal.split_mode === "cash_inr" ? 100 : loadModal.bill_split_pct,
+    cashAddonInr: loadModal.split_mode === "cash_inr" ? loadModal.cash_addon_inr : null,
+    externalFreightInr: loadModal.external_freight_inr,
+  });
+  const splitActive = Boolean(pricingPreview.totals.has_split);
+
+  function handleVendorSelect(vid) {
+    const v = vendors.find((row) => row.id === vid);
+    const vPct = Number(v?.default_bill_split_pct || 100);
+    setLoadModal((prev) => {
+      const hasPreset = [100, 60, 50, 40].includes(vPct);
+      const nextSplitMode = vPct < 100 ? (hasPreset ? String(vPct) : "custom") : "100";
+      const nextLines =
+        vPct < 100
+          ? prev.lines.map((ln) =>
+              !ln.gst_touched && Number(ln.gst_pct || 0) === 0 ? { ...ln, gst_pct: "18" } : ln
+            )
+          : prev.lines;
+      return {
+        ...prev,
+        vendor_id: vid,
+        ...(vid
+          ? {
+              bill_split_pct: vPct,
+              split_mode: nextSplitMode,
+              cash_addon_inr: "",
+              split_from_vendor_default: vPct < 100,
+              settlement_mode:
+                vPct < 100 && prev.settlement_mode === "paid_now"
+                  ? "vendor_udhaar"
+                  : prev.settlement_mode,
+              lines: nextLines,
+            }
+          : { split_from_vendor_default: false }),
+      };
+    });
+  }
 
   return (
     <ModalShell
@@ -176,9 +218,7 @@ export default function LoadStockModal({
                 >
                   <select
                     value={loadModal.vendor_id}
-                    onChange={(e) =>
-                      setLoadModal((prev) => ({ ...prev, vendor_id: e.target.value }))
-                    }
+                    onChange={(e) => handleVendorSelect(e.target.value)}
                     className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-semibold"
                   >
                     <option value="">
@@ -221,6 +261,13 @@ export default function LoadStockModal({
               </>
             )}
           </div>
+
+          <LoadSplitFreightSection
+            loadModal={loadModal}
+            setLoadModal={setLoadModal}
+            accounts={accounts}
+            pricingPreview={pricingPreview}
+          />
 
           {/* Lines */}
           <div className="space-y-2.5">
@@ -416,7 +463,7 @@ export default function LoadStockModal({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     <Field label="Qty" required>
                       <input
                         type="number"
@@ -455,20 +502,37 @@ export default function LoadStockModal({
                       </select>
                     </Field>
                     {loadModal.settlement_mode !== "rate_pending" ? (
-                      <Field label="Rate (₹ / unit)" required>
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          required
-                          value={ln.unit_rate_inr}
-                          onChange={(e) =>
-                            updateLoadLine(idx, { unit_rate_inr: e.target.value })
-                          }
-                          placeholder="Rate ₹ / unit"
-                          className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-bold tabular-nums"
-                        />
-                      </Field>
+                      <>
+                        <Field label="GST %">
+                          <select
+                            value={String(ln.gst_pct ?? 0)}
+                            onChange={(e) =>
+                              updateLoadLine(idx, { gst_pct: e.target.value, gst_touched: true })
+                            }
+                            className="w-full min-h-[44px] px-2 rounded-lg border border-stone-300 bg-white tabular-nums"
+                          >
+                            {GST_OPTIONS.map((g) => (
+                              <option key={g} value={String(g)}>
+                                {g === 0 ? "0% (Final)" : `${g}%`}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field label={splitActive || Number(ln.gst_pct || 0) > 0 ? "Pre-GST Rate (₹)" : "Rate (₹ / unit)"} required>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            required
+                            value={ln.unit_rate_inr}
+                            onChange={(e) =>
+                              updateLoadLine(idx, { unit_rate_inr: e.target.value })
+                            }
+                            placeholder="Rate ₹ / unit"
+                            className="w-full min-h-[44px] px-2.5 rounded-lg border border-stone-300 bg-white font-bold tabular-nums"
+                          />
+                        </Field>
+                      </>
                     ) : (
                       <Field label="Rate Status">
                         <div className="w-full min-h-[44px] px-2.5 rounded-lg bg-amber-50 border border-amber-200 flex items-center text-[11px] font-semibold text-amber-900">
@@ -477,6 +541,25 @@ export default function LoadStockModal({
                       </Field>
                     )}
                   </div>
+                  {loadModal.settlement_mode !== "rate_pending" &&
+                    Number(ln.unit_rate_inr || 0) > 0 &&
+                    (pricingPreview.totals.has_split ||
+                      pricingPreview.totals.has_freight ||
+                      Number(ln.gst_pct || 0) > 0) && (() => {
+                      const pl = pricingPreview.perLine[idx];
+                      return (
+                        <div className="rounded bg-white/90 border border-stone-200 px-2.5 py-1.5 text-[11px] text-stone-600 tabular-nums flex flex-wrap items-center justify-between gap-1.5">
+                          <span>
+                            Bill {formatINR(pl.billed_inr)}
+                            {pl.cash_addon_inr > 0 ? ` + Cash ${formatINR(pl.cash_addon_inr)}` : ""}
+                            {pl.external_freight_share_inr > 0 ? ` + Frt ${formatINR(pl.external_freight_share_inr)}` : ""}
+                          </span>
+                          <span className="font-bold text-stone-900">
+                            Final {formatINR(pl.final_unit_rate_inr)}/{ln.unit}
+                          </span>
+                        </div>
+                      );
+                    })()}
                 </div>
               );
             })}
@@ -485,7 +568,13 @@ export default function LoadStockModal({
               onClick={() =>
                 setLoadModal((prev) => ({
                   ...prev,
-                  lines: [...prev.lines, emptyLoadLine("stock")],
+                  lines: [
+                    ...prev.lines,
+                    {
+                      ...emptyLoadLine("stock"),
+                      gst_pct: prev.split_mode && prev.split_mode !== "100" ? "18" : "0",
+                    },
+                  ],
                 }))
               }
               className="min-h-[40px] px-3 rounded-lg border border-dashed border-stone-300 text-stone-700 font-bold w-full"

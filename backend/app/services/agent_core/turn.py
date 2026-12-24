@@ -440,9 +440,9 @@ async def _execute_gemini_turn_body(
             if all(
                 set(entry["missing_slots"])
                 <= (
-                    {"salary_month"}
+                    {"salary_month", "external_freight", "freight_payment_account_code"}
                     if media_files
-                    else {"payment_account_code", "to_payment_account_code", "salary_month"}
+                    else {"payment_account_code", "to_payment_account_code", "salary_month", "external_freight", "freight_payment_account_code"}
                 )
                 for entry in unconfirmed_missing
             ):
@@ -763,7 +763,11 @@ async def _process_goal_intent_item(
         prompt_q = (
             _default_missing_question(op, missing, slots=slots)
             if missing == ["salary_month"]
-            else (labor_q or item.clarification_question or _default_missing_question(op, missing, slots=slots))
+            else (
+                inventory_ai.format_inventory_freight_prompt(sb, slots)
+                if missing == ["external_freight"]
+                else (labor_q or item.clarification_question or _default_missing_question(op, missing, slots=slots))
+            )
         )
         goal_row = _upsert_goal_row(
             sb,

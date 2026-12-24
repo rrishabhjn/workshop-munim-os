@@ -12,7 +12,7 @@ from fastapi import BackgroundTasks, HTTPException, status
 import httpx
 
 from app.config import Settings
-from app.services import db_atomic, http_clients, opening_picker
+from app.services import db_atomic, http_clients, inventory_split_picker, opening_picker
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +88,9 @@ def build_goal_keyboard(goal_out: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
     if st in ("awaiting_confirmation", "transient_retry_pending"):
+        inv_kb = inventory_split_picker.build_inventory_load_keyboard(goal_out)
+        if inv_kb is not None:
+            return inv_kb
         opening_kb = opening_picker.build_opening_confirm_keyboard(goal_out)
         if opening_kb is not None:
             return opening_kb
@@ -100,6 +103,9 @@ def build_goal_keyboard(goal_out: dict[str, Any]) -> dict[str, Any] | None:
         return {"inline_keyboard": rows}
 
     if st in ("gathering_info", "needs_error_fix"):
+        inv_kb = inventory_split_picker.build_inventory_load_keyboard(goal_out)
+        if inv_kb is not None:
+            return inv_kb
         rows = build_choice_rows(gid, choices)
         bottom_row = []
         if st == "needs_error_fix":

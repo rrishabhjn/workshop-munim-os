@@ -229,6 +229,49 @@ export default function DirectoryEditModal({
                 Inventory Supplier (tracked via Stock — exclude untagged payouts from Assign Expenses)
               </span>
             </label>
+            <Field label="Default Bill / Cash Split" hint="Bill % / Cash % on pre-GST amount">
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={
+                    [100, 60, 50, 40].includes(Number(editingEntity.default_bill_split_pct ?? 100))
+                      ? String(editingEntity.default_bill_split_pct ?? 100)
+                      : "custom"
+                  }
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setEditingEntity({
+                      ...editingEntity,
+                      default_bill_split_pct: v === "custom" ? 70 : Number(v),
+                      split_custom_open: v === "custom",
+                    });
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm bg-white"
+                >
+                  <option value="100">100% Full Bill</option>
+                  <option value="60">60% Bill / 40% Cash</option>
+                  <option value="50">50% Bill / 50% Cash</option>
+                  <option value="40">40% Bill / 60% Cash</option>
+                  <option value="custom">Custom %</option>
+                </select>
+                {(editingEntity.split_custom_open ||
+                  ![100, 60, 50, 40].includes(Number(editingEntity.default_bill_split_pct ?? 100))) && (
+                  <input
+                    type="number"
+                    min="1"
+                    max="99"
+                    value={editingEntity.default_bill_split_pct ?? 70}
+                    onChange={(e) =>
+                      setEditingEntity({
+                        ...editingEntity,
+                        default_bill_split_pct: e.target.value === "" ? "" : Number(e.target.value),
+                      })
+                    }
+                    placeholder="Bill % (1–99)"
+                    className="w-full min-h-[44px] px-3 rounded-lg border border-stone-300 text-sm tabular-nums"
+                  />
+                )}
+              </div>
+            </Field>
             <Field label="Notes">
               <textarea
                 rows={2}

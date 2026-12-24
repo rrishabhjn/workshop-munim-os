@@ -56,7 +56,7 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
                 .execute()
                 .data or []
             ),
-            "vendors": lambda: sb.table("vendors").select("id,canonical_name,vendor_kind").eq("is_active", True).execute().data or [],
+            "vendors": lambda: sb.table("vendors").select("id,canonical_name,vendor_kind,default_bill_split_pct").eq("is_active", True).execute().data or [],
             "accounts": lambda: sb.table("payment_accounts").select("id,code,display_name,account_kind").eq("is_active", True).execute().data or [],
             "raw_movs": lambda: sb.table("inventory_movements").select("*").order("created_at", desc=True).limit(120).execute().data or [],
             "opening_rows": lambda: sb.table("inventory_movements").select("*").eq("zoho_sync_status", "opening_pending").order("created_at", desc=False).execute().data or [],
@@ -290,6 +290,7 @@ def get_inventory_overview_data(sb: Any) -> dict[str, Any]:
             "opening_supplier_name": meta.get("opening_supplier_name"),
             "opening_invoice_date": meta.get("opening_invoice_date"),
             "original_invoice_qty": meta.get("original_invoice_qty"),
+            "pricing_breakdown": meta.get("pricing_breakdown"),
             "batch_active_count": batch_active_counts.get(str(mv.get("batch_id") or ""), 1),
             "undo_scope": "line" if mv.get("zoho_sync_status") == "opening_pending" else "batch",
             "attachment_paths": media_links.resolve_attachments_for_movement(

@@ -496,7 +496,7 @@ async def backfill_zoho_tagged_expenses_to_supabase(
         )
         inv_movs = (
             sb.table("inventory_movements")
-            .select("zoho_txn_id,zoho_reference_number,is_undone")
+            .select("zoho_txn_id,zoho_reference_number,is_undone,metadata")
             .eq("is_undone", False)
             .execute()
             .data
@@ -538,6 +538,12 @@ async def backfill_zoho_tagged_expenses_to_supabase(
         if r.get("zoho_reference_number")
     }
     inv_txn_ids = {str(r.get("zoho_txn_id") or "").strip() for r in inv_movs if r.get("zoho_txn_id")}
+    for r in inv_movs:
+        meta = r.get("metadata") or {}
+        if meta.get("freight_zoho_txn_id"):
+            inv_txn_ids.add(str(meta["freight_zoho_txn_id"]).strip())
+        if meta.get("freight_zoho_reference_number"):
+            known_refs.add(str(meta["freight_zoho_reference_number"]).strip())
 
     prj_matchers: list[tuple[dict[str, Any], str, str, str]] = []
     for prj in projects:

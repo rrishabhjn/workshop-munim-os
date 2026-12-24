@@ -191,6 +191,7 @@ async def update_vendor_record(
     aliases: list[str] | None = None,
     notes: str | None = None,
     tracks_inventory: bool | None = None,
+    default_bill_split_pct: int | None = None,
     is_active: bool | None = None,
     replace_lists_and_notes: bool = False,
 ) -> dict[str, Any]:
@@ -209,6 +210,7 @@ async def update_vendor_record(
         "aliases": list(cur.get("aliases") or []),
         "notes": cur.get("notes"),
         "tracks_inventory": bool(cur.get("tracks_inventory", False)),
+        "default_bill_split_pct": int(cur.get("default_bill_split_pct") or 100),
         "is_active": cur.get("is_active", True),
     }
 
@@ -253,6 +255,14 @@ async def update_vendor_record(
         changes_desc.append(
             "Inventory Supplier (tracked via stock)" if tracks_inventory else "Expense Pool Vendor"
         )
+    if default_bill_split_pct is not None:
+        pct = int(default_bill_split_pct)
+        if not (1 <= pct <= 100):
+            return {"ok": False, "error_kind": "validation_400", "error": {"message": "default_bill_split_pct must be between 1 and 100."}}
+        if pct != int(cur.get("default_bill_split_pct") or 100):
+            patch["default_bill_split_pct"] = pct
+            lbl = "100% Full Bill" if pct == 100 else f"{pct}% Bill / {100 - pct}% Cash"
+            changes_desc.append(f"Default Split → *{lbl}*")
     if is_active is not None and bool(is_active) != bool(cur.get("is_active", True)):
         patch["is_active"] = bool(is_active)
         changes_desc.append("Archived" if not is_active else "Restored")

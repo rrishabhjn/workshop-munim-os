@@ -60,6 +60,7 @@ from app.services.zoho.inventory_ledger import (
     build_fifo_vendor_bill_allocations,
     extract_project_matched_doc_amount,
     match_vendor_bills_for_payout,
+    push_inventory_external_freight_to_zoho,
     push_inventory_journal_to_zoho,
     push_mixed_inventory_load_to_zoho,
 )
@@ -161,6 +162,7 @@ __all__ = [
     "pick_or_create_site_cogs_account",
     "post_site_expense_reclass_journal_to_zoho",
     "post_site_labor_journal_to_zoho",
+    "push_inventory_external_freight_to_zoho",
     "push_inventory_journal_to_zoho",
     "push_management_entry_to_zoho",
     "push_mixed_inventory_load_to_zoho",

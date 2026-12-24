@@ -379,6 +379,7 @@ class VendorCreateRequest(BaseModel):
     aliases: list[str] = Field(default_factory=list)
     notes: str | None = None
     tracks_inventory: bool = False
+    default_bill_split_pct: int = Field(default=100, ge=1, le=100)
 
 
 class VendorPatchRequest(BaseModel):
@@ -390,6 +391,7 @@ class VendorPatchRequest(BaseModel):
     aliases: list[str] | None = None
     notes: str | None = None
     tracks_inventory: bool | None = None
+    default_bill_split_pct: int | None = Field(default=None, ge=1, le=100)
     is_active: bool | None = None
 
 

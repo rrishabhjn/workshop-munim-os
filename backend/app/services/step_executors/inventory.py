@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 import uuid
 
-from app.services import db_atomic, media_links, zoho
+from app.services import db_atomic, inventory_pricing, media_links, zoho
 from app.services.goal_primitives import format_inr, make_zoho_reference_number
 from app.services.step_executors.common import parse_positive_quantity, sanitize_iso_date
 from app.services.step_executors.inventory_matching import (
@@ -121,6 +121,11 @@ async def execute_inventory_load(
     source_channel: str = "web",
     allow_duplicate_invoice: bool = False,
     uploaded_gcs_paths: list[str] | None = None,
+    bill_split_pct: int | None = None,
+    cash_addon_inr: float | None = None,
+    external_freight_inr: float | None = None,
+    freight_mode: str | None = None,
+    freight_payment_account_id: str | None = None,
 ) -> dict[str, Any]:
     """Load stock and/or direct custom customer lines in one batch (with Zoho sync, Opening Balance staging, or Rate Pending)."""
     mode = (settlement_mode or "manual").strip().lower()
@@ -201,17 +206,20 @@ async def execute_inventory_load(
         if mode != "rate_pending":
             has_rate = raw.get("unit_rate_inr") not in (None, "")
             has_total = raw.get("total_inr") not in (None, "")
+            has_tax_or_billed = raw.get("taxable_amount_inr") not in (None, "") or raw.get("billed_landed_inr") not in (None, "")
             if has_rate:
                 u_rate = round(float(raw["unit_rate_inr"]), 2)
                 calc_tot = round(qty * u_rate, 2)
-                if has_total:
-                    tot_given = round(float(raw["total_inr"]), 2)
-                    tot_inr = tot_given if abs(tot_given - calc_tot) <= max(1.0, qty * 0.02) else calc_tot
+                if raw.get("gst_pct") not in (None, "") and float(raw.get("gst_pct") or 0) > 0 and not has_total and not has_tax_or_billed:
+                    tot_inr = None
                 else:
-                    tot_inr = calc_tot
+                    tot_inr = round(float(raw["total_inr"]), 2) if (has_total and abs(round(float(raw["total_inr"]), 2) - calc_tot) <= max(1.0, qty * 0.02)) else calc_tot
             elif has_total:
                 tot_inr = round(float(raw["total_inr"]), 2)
                 u_rate = round(tot_inr / qty, 2) if qty > 0 else 0.0
+            elif has_tax_or_billed:
+                u_rate = 0.0
+                tot_inr = 0.0
             else:
                 return {"ok": False, "error_kind": "validation_400", "error": {"message": f"Rate ₹ required for '{mat_label}' (or use Rate Pending)."}}
 
@@ -230,35 +238,45 @@ async def execute_inventory_load(
             "total_inr": tot_inr,
         })
 
+    pricing_summary: dict[str, Any] = {"bill_split_pct": 100, "has_split": False, "has_external_freight": False, "external_freight_total_inr": 0.0}
+    eff_frt_acc = None if is_opening else _clean_opt_id(freight_payment_account_id)
+    eff_frt_mode = "opening_only" if is_opening else ((freight_mode or "paid_now").strip().lower() or "paid_now")
+    if mode != "rate_pending":
+        prepared, pricing_summary = inventory_pricing.recalculate_inventory_lines(
+            prepared, bill_split_pct=bill_split_pct, cash_addon_inr=cash_addon_inr, external_freight_inr=external_freight_inr
+        )
+        if not is_opening and pricing_summary["external_freight_total_inr"] > 0 and eff_frt_mode == "paid_now" and not eff_frt_acc:
+            return {"ok": False, "error_kind": "validation_400", "error": {"message": "Payment account is required for paid external freight."}}
+
     total_val = round(sum(float(ln.get("total_inr") or 0) for ln in prepared), 2)
     if is_opening and invoice_no and not allow_duplicate_invoice:
-        dup_err = validate_opening_duplicate_error(
-            sb, invoice_no=invoice_no, supplier_name=opening_supplier, total_inr=total_val
-        )
+        dup_err = validate_opening_duplicate_error(sb, invoice_no=invoice_no, supplier_name=opening_supplier, total_inr=total_val)
         if dup_err:
             return dup_err
 
     batch_id = str(uuid.uuid4())
     ref_no = reference_number or make_zoho_reference_number(batch_id, 0)
     zoho_res: dict[str, Any] = {"ok": True, "stubbed": True, "zoho_type": None, "zoho_id": None}
+    frt_zoho_res: dict[str, Any] | None = None
+    frt_acc_name: str | None = None
     if mode not in ("rate_pending", "opening_balance"):
         zoho_res = await zoho.push_mixed_inventory_load_to_zoho(
-            sb,
-            settlement_mode=mode,
-            lines=prepared,
-            reference_number=ref_no,
-            payment_account_id=payment_account_id,
-            vendor_name=resolved_vendor_name,
-            vendor_zoho_id=vendor_zoho_id,
-            vendor_phone=vendor_phone,
-            vendor_gstin=vendor_gstin,
-            invoice_no=invoice_no,
-            txn_date=opening_invoice_date,
-            notes=(notes or "").strip(),
+            sb, settlement_mode=mode, lines=prepared, reference_number=ref_no, payment_account_id=payment_account_id,
+            vendor_name=resolved_vendor_name, vendor_zoho_id=vendor_zoho_id, vendor_phone=vendor_phone,
+            vendor_gstin=vendor_gstin, invoice_no=invoice_no, txn_date=opening_invoice_date, notes=(notes or "").strip(),
+            billed_total_inr=pricing_summary.get("billed_total_inr"),
+            split_summary_note=inventory_pricing.build_split_summary_note(pricing_summary),
         )
         if not zoho_res.get("ok"):
             return zoho_res
         vendor_id = vendor_id or _clean_opt_id(zoho_res.get("vendor_id"))
+        frt_zoho_res, frt_err, frt_acc_name = await inventory_pricing.push_freight_or_rollback_primary(
+            sb, mode=mode, pricing_summary=pricing_summary, prepared=prepared, zoho_res=zoho_res, reference_number=ref_no,
+            freight_mode=eff_frt_mode, freight_payment_account_id=eff_frt_acc, vendor_name=resolved_vendor_name,
+            invoice_no=invoice_no, txn_date=opening_invoice_date, notes=(notes or "").strip(),
+        )
+        if frt_err:
+            return frt_err
 
     if mode == "rate_pending":
         z_status = "rate_pending"
@@ -287,11 +305,12 @@ async def execute_inventory_load(
                 sku = sku_res["item"]
                 all_skus.append(sku)
                 created_sku = True
-            mov_meta: dict[str, Any] = {
-                "source_ref": ref_no,
-                "undo_snapshot": {"sku_id": sku["id"], "created_sku": created_sku},
-            }
+            mov_meta: dict[str, Any] = {"source_ref": ref_no, "undo_snapshot": {"sku_id": sku["id"], "created_sku": created_sku}}
             media_links.attach_paths_to_movement_meta(mov_meta, uploaded_gcs_paths, ref_no)
+            inventory_pricing.attach_pricing_and_freight_meta(
+                mov_meta, ln, pricing_summary=pricing_summary, freight_mode=eff_frt_mode,
+                freight_account_name=frt_acc_name, freight_zoho_res=frt_zoho_res,
+            )
             if is_opening:
                 if opening_supplier:
                     mov_meta["opening_supplier_name"] = opening_supplier
@@ -375,7 +394,11 @@ async def execute_inventory_load(
                 "source_channel": "telegram" if source_channel == "telegram" else "web",
                 "is_undone": False,
                 "notes": (notes or "").strip() or None,
-                "metadata": media_links.attach_paths_to_movement_meta({"undo_snapshot": {"order_fulfill": ful["undo_meta"], "project_cost_delta": cost_delta}}, uploaded_gcs_paths, ref_no),
+                "metadata": inventory_pricing.attach_pricing_and_freight_meta(
+                    media_links.attach_paths_to_movement_meta({"undo_snapshot": {"order_fulfill": ful["undo_meta"], "project_cost_delta": cost_delta}}, uploaded_gcs_paths, ref_no),
+                    ln, pricing_summary=pricing_summary, freight_mode=eff_frt_mode,
+                    freight_account_name=frt_acc_name, freight_zoho_res=frt_zoho_res,
+                ),
             }
             ins = sb.table("inventory_movements").insert(mov_payload).execute().data or []
             if ins:
@@ -388,8 +411,11 @@ async def execute_inventory_load(
             supplier_name=opening_supplier or resolved_vendor_name,
         )
 
-    if mode == "paid_now" and not zoho_res.get("stubbed"):
+    frt_is_live_cash = bool(frt_zoho_res and frt_zoho_res.get("zoho_type") == "expense" and not frt_zoho_res.get("stubbed"))
+    if (mode == "paid_now" and not zoho_res.get("stubbed")) or frt_is_live_cash:
         await zoho.best_effort_sync_after_mutation(sb)
+    elif frt_zoho_res and not frt_zoho_res.get("stubbed"):
+        zoho.invalidate_zoho_ledger_cache()
 
     total_val = round(sum(float(ln.get("total_inr") or 0) for ln in prepared), 2)
     summary_val = "Rate Pending" if mode == "rate_pending" else format_inr(total_val)
@@ -547,11 +573,8 @@ async def complete_rate_pending_movement(
 
     total_sum = round(sum(zl["total_inr"] for zl in z_lines), 2)
     return {
-        "ok": True,
-        "zoho_sync_status": z_status,
-        "zoho_id": zoho_res.get("zoho_id"),
-        "zoho_type": zoho_res.get("zoho_type"),
-        "total_inr": total_sum,
+        "ok": True, "zoho_sync_status": z_status, "zoho_id": zoho_res.get("zoho_id"),
+        "zoho_type": zoho_res.get("zoho_type"), "total_inr": total_sum,
         "receipt": f"💰 Rate entered ({format_inr(total_sum)}) → Zoho `{zoho_res.get('zoho_type')}`",
     }
 
@@ -808,15 +831,17 @@ async def undo_inventory_movement(
     z_deleted: set[str] = set()
     cash_deleted = False
     for r in batch_rows:
-        zid = str(r.get("zoho_txn_id") or "").strip()
-        ztype = str(r.get("zoho_txn_type") or "").strip()
-        if zid and zid not in z_deleted and r.get("zoho_sync_status") in ("synced", "stubbed"):
-            z_res = await zoho.delete_zoho_financial_entry(zoho_id=zid, zoho_type=ztype)
-            if not z_res.get("ok"):
-                return {"ok": False, "error": z_res.get("error") or "Failed to reverse Zoho entry."}
-            z_deleted.add(zid)
-            if ztype in ("expense", "vendor_payment", "customer_payment", "transfer_fund"):
-                cash_deleted = True
+        for zid_raw, ztype_raw in (
+            (r.get("zoho_txn_id"), r.get("zoho_txn_type")),
+            ((r.get("metadata") or {}).get("freight_zoho_txn_id"), (r.get("metadata") or {}).get("freight_zoho_txn_type")),
+        ):
+            zid, ztype = str(zid_raw or "").strip(), str(ztype_raw or "").strip()
+            if zid and zid not in z_deleted and r.get("zoho_sync_status") in ("synced", "stubbed"):
+                z_res = await zoho.delete_zoho_financial_entry(zoho_id=zid, zoho_type=ztype)
+                if not z_res.get("ok"):
+                    return {"ok": False, "error": z_res.get("error") or "Failed to reverse Zoho entry."}
+                z_deleted.add(zid)
+                cash_deleted = cash_deleted or ztype in ("expense", "vendor_payment", "customer_payment", "transfer_fund")
 
     now_iso = datetime.now(timezone.utc).isoformat()
     for r in reversed(batch_rows):

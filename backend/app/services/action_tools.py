@@ -14,6 +14,7 @@ from app.services.draft_cart import (
 from app.services.goal_primitives import make_zoho_reference_number, normalize_financial_entry_kind
 from app.services.inventory_ai import (
     INVENTORY_ACTION_TOOLS_SCHEMA,
+    INVENTORY_SPLIT_RESOLVE_PROPS,
     build_inventory_candidates_from_tool,
     guard_opening_action_tool_call,
 )
@@ -317,6 +318,7 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                         "required": ["material_name", "quantity"],
                     },
                 },
+                **INVENTORY_SPLIT_RESOLVE_PROPS,
             },
             "required": ["goal_id"],
         },
@@ -351,11 +353,8 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                     "enum": ["supplier", "contractor", "salaried_karigar", "contractor_mistri"],
                     "description": "'supplier' for material vendors, 'contractor' for service contractors, 'salaried_karigar' or 'contractor_mistri' for people/mistris",
                 },
-                "area_landmark": {"type": "string"},
-                "rough_scope": {"type": "string"},
-                "phone": {"type": "string"},
-                "gstin": {"type": "string"},
-                "specialty": {"type": "string"},
+                "area_landmark": {"type": "string"}, "rough_scope": {"type": "string"}, "phone": {"type": "string"},
+                "gstin": {"type": "string"}, "specialty": {"type": "string"},
                 "aliases": {"type": "array", "items": {"type": "string"}},
                 "payout_aliases": {"type": "array", "items": {"type": "string"}},
                 "role_tags": {"type": "array", "items": {"type": "string"}},
@@ -364,6 +363,7 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 "boq_scope_changed": {"type": "boolean"},
                 "boq_scope_note": {"type": "string"},
                 "specs_notes": {"type": "string"},
+                "default_bill_split_pct": {"type": "integer", "description": "Vendor default Bill % of pre-GST split (e.g. 50 for 50/50, 60 for 60/40, 100 for full bill)"},
                 "archive_entity_kind": {"type": "string"},
                 "notes": {"type": "string"},
                 "allow_missing_clarification": {"type": "boolean"},
@@ -402,26 +402,12 @@ ACTION_TOOLS_SCHEMA: list[dict[str, Any]] = [
     *LABOR_ACTION_TOOLS_SCHEMA,
 ]
 
-_ACTION_META_KEYS = frozenset(
-    {
-        "goal_id",
-        "draft_id",
-        "heard_transcript",
-        "allow_missing_clarification",
-        "confirm_separate_duplicate_entry",
-    }
-)
+_ACTION_META_KEYS = frozenset({"goal_id", "draft_id", "heard_transcript", "allow_missing_clarification", "confirm_separate_duplicate_entry"})
 
 for _t in ACTION_TOOLS_SCHEMA:
     _props = _t["parameters"]["properties"]
-    _props.setdefault(
-        "draft_id",
-        {"type": "string", "description": "Draft handle ('D1', 'D2') from earlier in this turn to update in-place"},
-    )
-    _props.setdefault(
-        "heard_transcript",
-        {"type": "string", "description": "Exact Hinglish voice transcript when audio is attached"},
-    )
+    _props.setdefault("draft_id", {"type": "string", "description": "Draft handle ('D1', 'D2') from earlier in this turn to update in-place"})
+    _props.setdefault("heard_transcript", {"type": "string", "description": "Exact Hinglish voice transcript when audio is attached"})
 
 _ACTION_TOOL_NAMES = {str(t["name"]) for t in ACTION_TOOLS_SCHEMA}
 
@@ -906,6 +892,11 @@ async def execute_action_tool(
                 if allow_clarify:
                     c_keys.add(key)
 
+    if missing_report and not allow_clarify and all(
+        set(m["missing_slots"]) <= {"external_freight", "freight_payment_account_code", "salary_month"}
+        for m in missing_report
+    ):
+        allow_clarify = True
     if missing_report and not allow_clarify:
         did_hint = draft_ids[0] if len(draft_ids) == 1 else ""
         did_clause = f"with draft_id='{did_hint}' " if did_hint else ""

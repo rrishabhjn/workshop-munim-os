@@ -203,6 +203,11 @@ export default function MasterDirectoryTab({
                         📦 Inventory
                       </span>
                     )}
+                    {Number(v.default_bill_split_pct || 100) < 100 && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold tabular-nums">
+                        {v.default_bill_split_pct}/{100 - Number(v.default_bill_split_pct)} Split
+                      </span>
+                    )}
                   </div>
                   {(v.specialty || v.phone) && (
                     <div className="text-[11px] text-stone-500 tabular-nums mt-0.5">

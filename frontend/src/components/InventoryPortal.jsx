@@ -16,6 +16,7 @@ import StockLedgerTab from "./inventory/StockLedgerTab";
 import ToBuyGateInTab from "./inventory/ToBuyGateInTab";
 import WorkshopStockTab from "./inventory/WorkshopStockTab";
 import { emptyLoadLine, parseApiError, todayIstIso } from "./inventory/inventoryUtils";
+import { buildLoadPayloadExtras, getDefaultLoadSplitFreight } from "./inventory/inventoryPricing";
 
 export default function InventoryPortal({
   inventoryData,
@@ -208,6 +209,7 @@ export default function InventoryPortal({
       invoice_no: "",
       txn_date: "",
       allow_duplicate_invoice: false,
+      ...getDefaultLoadSplitFreight(accounts),
       notes: "",
       lines: [line],
     });
@@ -280,12 +282,8 @@ export default function InventoryPortal({
             unit: ln.unit,
             min_stock_qty: Number(ln.min_stock_qty || 0),
             quantity: Number(ln.quantity || 0),
-            unit_rate_inr:
-              loadModal.settlement_mode === "rate_pending"
-                ? 0
-                : ln.unit_rate_inr === ""
-                ? null
-                : Number(ln.unit_rate_inr),
+            unit_rate_inr: loadModal.settlement_mode === "rate_pending" ? 0 : ln.unit_rate_inr === "" ? null : Number(ln.unit_rate_inr),
+            gst_pct: Number(ln.gst_pct || 0),
           };
         }
         return {
@@ -297,12 +295,8 @@ export default function InventoryPortal({
           category: ln.category,
           unit: ln.unit,
           quantity: Number(ln.quantity || 0),
-          unit_rate_inr:
-            loadModal.settlement_mode === "rate_pending"
-              ? 0
-              : ln.unit_rate_inr === ""
-              ? null
-              : Number(ln.unit_rate_inr),
+          unit_rate_inr: loadModal.settlement_mode === "rate_pending" ? 0 : ln.unit_rate_inr === "" ? null : Number(ln.unit_rate_inr),
+          gst_pct: Number(ln.gst_pct || 0),
         };
       });
 
@@ -323,6 +317,7 @@ export default function InventoryPortal({
           allow_duplicate_invoice: Boolean(loadModal.allow_duplicate_invoice),
           notes: loadModal.notes.trim() || null,
           idempotency_key: loadModal.idempotency_key || null,
+          ...buildLoadPayloadExtras(loadModal),
           lines: payloadLines,
         }),
       });
@@ -763,6 +758,7 @@ export default function InventoryPortal({
 
       {subTab === "ledger" && (
         <StockLedgerTab
+          canMunim={effectiveCanMunim}
           filteredMovements={filteredMovements}
           ledgerSearch={ledgerSearch}
           setLedgerSearch={setLedgerSearch}

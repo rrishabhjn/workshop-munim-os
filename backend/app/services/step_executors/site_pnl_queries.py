@@ -148,6 +148,10 @@ def classify_zoho_doc_for_triage(
 
     if (doc_id and doc_id in inv_txn_ids) or (ref_no and ref_no in inv_refs):
         return {"status": "inventory_managed", "label": "📦 Inventory", "can_assign": False}
+    cat_low = cat_label.strip().lower()
+    desc_low = desc.strip().lower()
+    if "workshop inventory" in cat_low or "workshop stock" in cat_low or desc_low.startswith("[inventory freight]"):
+        return {"status": "inventory_managed", "label": "📦 Inventory", "can_assign": False}
     if ref_no and ref_no in labor_refs:
         return {"status": "labor_managed", "label": "Site Labor", "can_assign": False}
 
@@ -223,7 +227,7 @@ def _load_assign_local_context_sync(sb: Any, *, date_from: str, date_to: str) ->
             ),
             "inv_movs": lambda: _safe_select(
                 lambda: sb.table("inventory_movements")
-                .select("zoho_txn_id,zoho_reference_number,is_undone,created_at")
+                .select("zoho_txn_id,zoho_reference_number,is_undone,created_at,metadata")
                 .neq("is_undone", True)
                 .gte("created_at", f"{date_from}T00:00:00")
                 .limit(1000)
@@ -312,6 +316,12 @@ async def compute_assign_expenses_state(
 
     inv_txn_ids = {str(m["zoho_txn_id"]) for m in ctx["inv_movs"] if m.get("zoho_txn_id")}
     inv_refs = {str(m["zoho_reference_number"]) for m in ctx["inv_movs"] if m.get("zoho_reference_number")}
+    for m in ctx["inv_movs"]:
+        _meta = m.get("metadata") or {}
+        if _meta.get("freight_zoho_txn_id"):
+            inv_txn_ids.add(str(_meta["freight_zoho_txn_id"]))
+        if _meta.get("freight_zoho_reference_number"):
+            inv_refs.add(str(_meta["freight_zoho_reference_number"]))
     labor_refs = {str(la["zoho_reference_number"]) for la in ctx["labor_allocs"] if la.get("zoho_reference_number")}
 
     exp_allocs: list[dict[str, Any]] = ctx["exp_allocs"]
@@ -791,7 +801,7 @@ def annotate_passbook_rows_with_site_badges(sb: Any, rows: list[dict[str, Any]])
             "projects": lambda: _safe_select(lambda: sb.table("projects").select("id,project_code,customer_name").eq("project_type", "customer").limit(500).execute().data),
             "inv_movs": lambda: _safe_select(
                 lambda: sb.table("inventory_movements")
-                .select("zoho_txn_id,zoho_reference_number,is_undone")
+                .select("zoho_txn_id,zoho_reference_number,is_undone,metadata")
                 .neq("is_undone", True)
                 .gte("created_at", f"{min_date}T00:00:00")
                 .limit(1000)
@@ -822,6 +832,12 @@ def annotate_passbook_rows_with_site_badges(sb: Any, rows: list[dict[str, Any]])
     prj_by_id = {str(p["id"]): p for p in ctx["projects"] if p.get("id")}
     inv_txn_ids = {str(m["zoho_txn_id"]) for m in ctx["inv_movs"] if m.get("zoho_txn_id")}
     inv_refs = {str(m["zoho_reference_number"]) for m in ctx["inv_movs"] if m.get("zoho_reference_number")}
+    for m in ctx["inv_movs"]:
+        _meta = m.get("metadata") or {}
+        if _meta.get("freight_zoho_txn_id"):
+            inv_txn_ids.add(str(_meta["freight_zoho_txn_id"]))
+        if _meta.get("freight_zoho_reference_number"):
+            inv_refs.add(str(_meta["freight_zoho_reference_number"]))
     labor_refs = {str(la["zoho_reference_number"]) for la in ctx["labor_allocs"] if la.get("zoho_reference_number")}
     allocs_by_doc_id: dict[str, list[dict[str, Any]]] = {}
     for a in ctx["exp_allocs"]:

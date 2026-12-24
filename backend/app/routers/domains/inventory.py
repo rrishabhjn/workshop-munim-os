@@ -34,6 +34,10 @@ class InventoryLoadLinePayload(BaseModel):
     quantity: float = Field(gt=0)
     unit: str = "pcs"
     unit_rate_inr: float | None = Field(default=None, ge=0)
+    taxable_amount_inr: float | None = Field(default=None, ge=0)
+    gst_pct: float | None = Field(default=None, ge=0, le=100)
+    gst_amount_inr: float | None = Field(default=None, ge=0)
+    billed_landed_inr: float | None = Field(default=None, ge=0)
     min_stock_qty: float = 0.0
     project_id: str | None = None
     item_id: str | None = None
@@ -50,6 +54,11 @@ class InventoryLoadRequest(BaseModel):
     txn_date: str | None = None
     notes: str | None = None
     allow_duplicate_invoice: bool = False
+    bill_split_pct: int | None = Field(default=None, ge=1, le=100)
+    cash_addon_inr: float | None = Field(default=None, ge=0)
+    external_freight_inr: float | None = Field(default=None, ge=0)
+    freight_mode: str | None = None
+    freight_payment_account_id: str | None = None
     idempotency_key: str | None = None
 
 
@@ -191,6 +200,11 @@ async def load_inventory_batch(
         actor_person_id=actor_id,
         source_channel="web",
         allow_duplicate_invoice=body.allow_duplicate_invoice,
+        bill_split_pct=body.bill_split_pct,
+        cash_addon_inr=body.cash_addon_inr,
+        external_freight_inr=body.external_freight_inr,
+        freight_mode=body.freight_mode,
+        freight_payment_account_id=body.freight_payment_account_id,
     )
     return _unwrap_ok(res, "Failed loading inventory")
 

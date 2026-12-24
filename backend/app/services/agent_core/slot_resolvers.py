@@ -562,7 +562,9 @@ def _sanitize_and_resolve_slot_ids(
             tc_key = str(slots["to_payment_account_code"]).strip().lower()
             if tc_key in code_map:
                 slots["to_payment_account_code"], slots["to_payment_account_id"] = code_map[tc_key]
-    inventory_ai.resolve_inventory_slots(sb, slots, _resolve_project_id_by_hint)
+    inventory_ai.resolve_inventory_slots(
+        sb, slots, _resolve_project_id_by_hint, user_text=user_text, heard_transcript=heard_transcript
+    )
     labor_ai.resolve_labor_slots(
         sb,
         slots,
@@ -788,6 +790,8 @@ def _backfill_onboarding_and_open_goal_slots(
 
     if prior_missing_slots == ["salary_month"] and not slots.get("salary_month"):
         salary_month.backfill_salary_month_reply(slots, user_text=user_text, heard_transcript=heard_transcript)
+    if prior_missing_slots in (["external_freight"], ["freight_payment_account_code"]):
+        inventory_ai.backfill_inventory_freight_reply(sb, slots, user_text=user_text, heard_transcript=heard_transcript)
     if (
         prior_missing_slots and len(prior_missing_slots) == 1 and not is_ambiguous
         and prior_missing_slots[0] in ("area_landmark", "rough_scope", "full_name", "party_name", "item_name")

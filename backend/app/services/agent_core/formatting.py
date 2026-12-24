@@ -24,6 +24,8 @@ def _default_missing_question(op: str, missing: list[str], slots: dict[str, Any]
         amt_val = float(s.get("amount_inr") or 0)
         amt_part = f" ({format_inr(amt_val)})" if amt_val > 0 else ""
         return f"📅 *{party}*{amt_part} — yeh salary/advance kis mahine ke liye hai?"
+    if missing == ["external_freight"]:
+        return inventory_ai.format_inventory_freight_prompt(None, slots or {})
     labels = {
         "full_name": "Full Name",
         "area_landmark": "Site Area / Landmark (e.g. Civil Lines, Jaipur)",
@@ -44,6 +46,8 @@ def _default_missing_question(op: str, missing: list[str], slots: dict[str, Any]
         "quantity": "Quantity",
         "actual_qty": "Actual Physical Count",
         "unit_rate_inr": "Unit Rate (₹)",
+        "external_freight": "External Freight / Bhada (₹ + account or No Freight)",
+        "freight_payment_account_code": "Freight Payment Account (or Already Logged Earlier)",
         "to_stage": "Target Stage",
         "labor_lines_json": "Worker Name(s) & Site Days",
         "days": "Number of Site Days",
@@ -133,6 +137,10 @@ def _format_confirmation_summary(
             diffs.append(f"• Deal Value: {old_q} → *{new_q}*")
         if slots.get("gstin"):
             diffs.append(f"• GSTIN: `{row.get('gstin') or '-'}` → *`{str(slots['gstin']).upper()}`*")
+        if op == "update_vendor" and slots.get("default_bill_split_pct") is not None:
+            pct = int(slots["default_bill_split_pct"])
+            lbl = "100% Full Bill" if pct >= 100 else f"{pct}% Bill / {100 - pct}% Cash"
+            diffs.append(f"• Default Split: *{lbl}*")
         if slots.get("payout_aliases"):
             old_pa = ", ".join(row.get("payout_aliases") or []) or "None"
             diffs.append(f"• Bank Payout Proxy: _{old_pa}_ → + *{', '.join(slots['payout_aliases'])}*")
@@ -473,7 +481,7 @@ def _build_default_missing_slot_choices(
             for city in ("Beawar", "Jaipur", "Ajmer", "Chittorgarh")
         ]
 
-    if missing_slot in ("payment_account_code", "to_payment_account_code"):
+    if missing_slot in ("payment_account_code", "to_payment_account_code", "freight_payment_account_code"):
         acc_rows = sb.table("payment_accounts").select("code,display_name,account_kind,sort_order").eq("is_active", True).order("sort_order").execute().data or []
         pref_rank = {
             c: idx
@@ -485,14 +493,21 @@ def _build_default_missing_slot_choices(
             [a for a in acc_rows if a.get("code")],
             key=lambda a: (pref_rank.get(str(a["code"]).strip().lower(), len(pref_rank)), int(a.get("sort_order") or 999), str(a["code"])),
         )
-        return [
+        out_choices = [
             {
                 "choice_id": f"acc_{a['code']}",
                 "label": _format_quick_account_label(str(a["code"]), str(a.get("display_name") or a["code"]), str(a.get("account_kind") or "")),
                 "slot_patch_json": json.dumps({missing_slot: str(a["code"])}),
             }
-            for a in ordered[:4]
+            for a in ordered[: (3 if missing_slot == "freight_payment_account_code" else 4)]
         ]
+        if missing_slot == "freight_payment_account_code":
+            out_choices.append({
+                "choice_id": "frt_already_logged",
+                "label": "📒 Already Logged",
+                "slot_patch_json": json.dumps({"freight_mode": "already_logged", "freight_checked": True}),
+            })
+        return out_choices
 
     if missing_slot == "to_stage" and op == "material_stage_move":
         return [

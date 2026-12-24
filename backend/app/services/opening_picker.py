@@ -206,6 +206,21 @@ def _sync_goal_opening_lines(
     gid = str(goal_row["id"])
     slots = dict(goal_row.get("collected_slots") or {})
     slots["inventory_lines_json"] = json.dumps(lines, ensure_ascii=False)
+    if (
+        slots.get("bill_split_pct") is not None
+        or slots.get("cash_addon_inr")
+        or slots.get("external_freight_inr")
+    ):
+        from app.services import inventory_pricing
+
+        recalc_lines, p_sum = inventory_pricing.recalculate_inventory_lines(
+            lines,
+            bill_split_pct=slots.get("bill_split_pct"),
+            cash_addon_inr=slots.get("cash_addon_inr"),
+            external_freight_inr=slots.get("external_freight_inr"),
+        )
+        slots["inventory_lines_json"] = json.dumps(recalc_lines, ensure_ascii=False)
+        slots["pricing_summary"] = p_sum
     inventory_ai.enforce_opening_inventory_guard(
         sb, slots, domain_scope=goal_row.get("domain_scope") or "inventory_opening"
     )
@@ -292,11 +307,21 @@ async def handle_opening_picker_callback(
             await telegram_api.answer_callback_query(cq_id, "This card is no longer active.")
         return {"ok": False}
     updated_slots, prompt_text = synced
-    kb = build_opening_confirm_keyboard(
-        {"goal_id": goal_id, "status": goal_row.get("status"), "collected_slots": updated_slots},
-        picker_mode=picker_mode,
-        page=page,
-    ) or _default_confirm_keyboard(goal_id)
+    goal_payload = {"goal_id": goal_id, "status": goal_row.get("status"), "collected_slots": updated_slots}
+    if not picker_mode:
+        from app.services import inventory_split_picker
+
+        kb = (
+            inventory_split_picker.build_inventory_load_keyboard(goal_payload)
+            or build_opening_confirm_keyboard(goal_payload, picker_mode=False, page=page)
+            or _default_confirm_keyboard(goal_id)
+        )
+    else:
+        kb = build_opening_confirm_keyboard(
+            goal_payload,
+            picker_mode=True,
+            page=page,
+        ) or _default_confirm_keyboard(goal_id)
 
     await telegram_api.edit_message_text(
         chat_id=chat_id,
@@ -464,9 +489,14 @@ async def try_handle_opening_reply_shortcut(
         except Exception as exc:
             logger.warning("Could not retire superseded Telegram card msg=%s: %s", old_mid, exc)
 
-    kb = build_opening_confirm_keyboard(
-        {"goal_id": gid, "status": "awaiting_confirmation", "collected_slots": updated_slots}
-    ) or _default_confirm_keyboard(gid)
+    from app.services import inventory_split_picker
+
+    goal_payload = {"goal_id": gid, "status": "awaiting_confirmation", "collected_slots": updated_slots}
+    kb = (
+        inventory_split_picker.build_inventory_load_keyboard(goal_payload)
+        or build_opening_confirm_keyboard(goal_payload)
+        or _default_confirm_keyboard(gid)
+    )
     sent = await telegram_api.send_message(
         chat_id=chat_id,
         text=prompt_text,

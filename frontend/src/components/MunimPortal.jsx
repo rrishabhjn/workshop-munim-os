@@ -407,6 +407,7 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
         aliases_csv: (row.aliases || []).join(", "),
         notes: row.notes || "",
         tracks_inventory: Boolean(row.tracks_inventory),
+        default_bill_split_pct: Number(row.default_bill_split_pct || 100),
       });
     } else {
       setEditingEntity({
@@ -457,6 +458,7 @@ export default function MunimPortal({ munimData, onRefresh, onOpenNeedsInfo }) {
             aliases: csvToArray(editingEntity.aliases_csv),
             notes: editingEntity.notes.trim(),
             tracks_inventory: Boolean(editingEntity.tracks_inventory),
+            default_bill_split_pct: Math.min(100, Math.max(1, Math.round(Number(editingEntity.default_bill_split_pct || 100)))),
           }),
         });
       } else {

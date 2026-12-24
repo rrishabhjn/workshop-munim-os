@@ -65,6 +65,8 @@ export function emptyLoadLine(defaultDestination = "stock") {
     min_stock_qty: "0",
     quantity: "1",
     unit_rate_inr: "",
+    gst_pct: "0",
+    gst_touched: false,
     project_id: "",
     item_id: "",
     matched_item_material_id: "",
