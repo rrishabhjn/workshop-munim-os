@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import logging
 from typing import Any
 
 from app.services import inventory_ai, inventory_pricing, opening_picker, telegram_api
+from app.services.goal_primitives import _parse_goal_utc
 
 logger = logging.getLogger(__name__)
+
+_FRESH_CARD_WINDOW_SECONDS = 900
 
 INVENTORY_SPLIT_CALLBACKS = frozenset({
     "ag_isplit",
@@ -323,6 +327,13 @@ async def handle_inventory_split_callback(
     return {"ok": True}
 
 
+def _is_goal_fresh(goal: dict[str, Any], now_utc: datetime, window_s: int = _FRESH_CARD_WINDOW_SECONDS) -> bool:
+    ts = _parse_goal_utc(goal.get("updated_at")) or _parse_goal_utc(goal.get("created_at"))
+    if ts is None:
+        return False
+    return (now_utc - ts).total_seconds() <= window_s
+
+
 async def try_handle_inventory_split_freight_reply(
     sb: Any,
     *,
@@ -338,12 +349,25 @@ async def try_handle_inventory_split_freight_reply(
         return False
 
     target_row: dict[str, Any] | None = None
+    matched_by_reply = False
     reply_mid = _safe_int(reply_to_message_id, 0)
-    eligible = [g for g in open_goals if g.get("status") in ("gathering_info", "awaiting_confirmation") and g.get("goal_type") == "inventory_load"]
+    eligible = [
+        g for g in open_goals
+        if g.get("status") in ("gathering_info", "awaiting_confirmation")
+        and g.get("goal_type") == "inventory_load"
+        and (g.get("telegram_chat_id") is None or _safe_int(g.get("telegram_chat_id"), 0) == int(chat_id))
+    ]
     if reply_mid:
         target_row = next((g for g in eligible if _safe_int(g.get("telegram_bot_msg_id"), 0) == reply_mid), None)
-    if target_row is None and len(eligible) == 1:
-        target_row = eligible[0]
+        matched_by_reply = target_row is not None
+    if target_row is None:
+        if len(eligible) == 1:
+            target_row = eligible[0]
+        elif len(eligible) > 1:
+            now_utc = datetime.now(timezone.utc)
+            fresh = [g for g in eligible if _is_goal_fresh(g, now_utc)]
+            if len(fresh) == 1:
+                target_row = fresh[0]
     if target_row is None or not target_row.get("id"):
         return False
 
@@ -356,11 +380,24 @@ async def try_handle_inventory_split_freight_reply(
         return False
 
     is_opening = _is_opening_slots(slots)
-    waiting_freight = list(goal_full.get("missing_slots") or []) == ["external_freight"]
+    missing_now = list(goal_full.get("missing_slots") or [])
+    waiting_freight = missing_now == ["external_freight"]
+    waiting_freight_account = missing_now == ["freight_payment_account_code"]
     split_spec = inventory_pricing.parse_split_spec_from_text(clean)
     freight_spec = inventory_pricing.parse_freight_reply_from_text(
-        sb, clean, is_opening=is_opening, allow_bare_amount=waiting_freight
+        sb,
+        clean,
+        is_opening=is_opening,
+        allow_bare_amount=waiting_freight,
+        strict_bare_amount=(not matched_by_reply),
     )
+    if not freight_spec and waiting_freight_account:
+        freight_spec = inventory_pricing.parse_freight_account_reply_from_text(
+            sb,
+            clean,
+            is_opening=is_opening,
+            strict_short=(not matched_by_reply),
+        )
     if not split_spec and not freight_spec:
         return False
 

@@ -716,6 +716,7 @@ async def _process_goal_intent_item(
         heard_transcript=heard_transcript,
     )
     _backfill_onboarding_and_open_goal_slots(
+        sb,
         slots,
         summary_title=item.summary_title,
         user_text=user_text,

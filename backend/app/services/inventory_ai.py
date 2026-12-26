@@ -494,11 +494,13 @@ def backfill_inventory_freight_reply(
     *,
     user_text: str | None,
     heard_transcript: str | None,
+    prior_missing_slots: list[str] | None = None,
 ) -> None:
-    """Parse short user reply ('800 cash', 'no freight', '800 already logged') onto an awaiting inventory_load goal."""
+    """Parse short user reply ('800 cash', 'no freight', 'cash', 'already logged') onto an awaiting inventory_load goal."""
     if str(slots.get("operation_kind") or "") != "inventory_load":
         return
     is_opening = str(slots.get("settlement_mode") or "").lower() == "opening_balance" or bool(slots.get("opening_locked"))
+    needs_account = prior_missing_slots == ["freight_payment_account_code"] or float(slots.get("external_freight_inr") or 0) > 0
     for raw_t in (user_text, heard_transcript):
         if not raw_t:
             continue
@@ -506,6 +508,13 @@ def backfill_inventory_freight_reply(
         if parsed:
             slots.update(parsed)
             return
+        if needs_account:
+            acc_parsed = inventory_pricing.parse_freight_account_reply_from_text(
+                sb, raw_t, is_opening=is_opening, strict_short=False
+            )
+            if acc_parsed:
+                slots.update(acc_parsed)
+                return
 
 
 def compute_inventory_missing_slots(op: str, slots: dict[str, Any]) -> list[str]:

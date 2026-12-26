@@ -427,11 +427,12 @@ def parse_split_spec_from_text(text: str | None) -> dict[str, Any] | None:
     return None
 
 
-_NO_FREIGHT_RE = re.compile(
+_EXPLICIT_NO_FREIGHT_RE = re.compile(
     r"^(?:no\s+(?:freight|bhada|bhaada|tempo|cartage)|zero\s+(?:freight|bhada)|"
-    r"freight\s*(?:is|=|:)?\s*0|bhada\s*(?:is|=|:)?\s*0|0|nahi|no|none|skip)$",
+    r"freight\s*(?:is|=|:)?\s*0|bhada\s*(?:is|=|:)?\s*0)$",
     re.IGNORECASE,
 )
+_BARE_NO_FREIGHT_RE = re.compile(r"^(?:0|nahi|no|none|skip)$", re.IGNORECASE)
 _NO_FREIGHT_INLINE_RE = re.compile(
     r"\b(?:no\s+(?:freight|bhada|bhaada|cartage)|zero\s+(?:freight|bhada)|bina\s+(?:bhada|bhaada|freight))\b",
     re.IGNORECASE,
@@ -440,18 +441,55 @@ _ALREADY_LOGGED_RE = re.compile(
     r"\b(?:already\s+(?:logged|paid|added|entered|booked)|pehle\s+(?:se\s+)?(?:daal|dal|log|pay)|prior\s+entry)\b",
     re.IGNORECASE,
 )
+_FREIGHT_KEYWORD_RE = re.compile(
+    r"\b(?:freight|bhada|bhaada|tempo|cartage|transport|pickup|delivery\s+charge|loading\s+charge)\b",
+    re.IGNORECASE,
+)
 _FREIGHT_KW_AMT_RE = re.compile(
     r"\b(?:freight|bhada|bhaada|tempo|cartage|delivery|transport)\s*(?:is|=|:|-)?\s*(?:₹|rs\.?\s*)?(\d+(?:,\d+)*(?:\.\d+)?)\s*(k)?",
     re.IGNORECASE,
 )
 _AMT_FREIGHT_KW_RE = re.compile(
-    r"(?:₹|rs\.?\s*)?(\d+(?:,\d+)*(?:\.\d+)?)\s*(k)?\s*(?:freight|bhada|bhaada|tempo|cartage)\b",
+    r"(?:₹|rs\.?\s*)?(\d+(?:,\d+)*(?:\.\d+)?)\s*(k)?\s*(?:pickup\s+)?(?:freight|bhada|bhaada|tempo|cartage)\b",
     re.IGNORECASE,
 )
 _LEADING_AMT_RE = re.compile(
     r"^\s*(?:₹|rs\.?\s*)?(\d+(?:,\d+)*(?:\.\d+)?)\s*(k)?\b",
     re.IGNORECASE,
 )
+_STANDALONE_AMT_RE = re.compile(
+    r"(?<![\w/-])(?:₹|rs\.?\s*)?(\d+(?:,\d+)*(?:\.\d+)?)\s*(k)?(?![\w/-])",
+    re.IGNORECASE,
+)
+_BENIGN_FILLER_WORDS = frozenset({
+    "paid", "by", "via", "from", "in", "se", "me", "mein", "diya", "de",
+    "hai", "h", "rs", "inr", "rupees", "rupaye", "only", "just",
+    "cash", "wallet", "bank", "galla", "account", "ac", "a/c",
+})
+
+
+def _strip_matched_account_and_fillers(
+    text: str,
+    acc: dict[str, Any] | None,
+    *,
+    include_freight_kw: bool = False,
+) -> str:
+    """Remove already-logged phrases, matched payment account tokens, and benign fillers; return leftover words."""
+    rem = str(text or "").lower()
+    rem = _ALREADY_LOGGED_RE.sub(" ", rem)
+    if include_freight_kw:
+        rem = _FREIGHT_KEYWORD_RE.sub(" ", rem)
+    if acc:
+        keys = [
+            str(acc.get("display_name") or "").strip().lower(),
+            str(acc.get("code") or "").strip().lower().replace("_", " "),
+            *(str(al).strip().lower() for al in (acc.get("aliases") or []) if str(al).strip()),
+        ]
+        for k in sorted((k for k in keys if k), key=len, reverse=True):
+            rem = re.sub(rf"\b{re.escape(k)}\b", " ", rem)
+    rem = re.sub(r"\ba/c\b", " ", rem)
+    leftover = [tok for tok in re.findall(r"[a-z0-9]+", rem) if tok not in _BENIGN_FILLER_WORDS]
+    return " ".join(leftover)
 
 
 def _match_payment_account_in_text(sb: Any, text: str) -> dict[str, Any] | None:
@@ -489,12 +527,50 @@ def _match_payment_account_in_text(sb: Any, text: str) -> dict[str, Any] | None:
     return matches[0][1]
 
 
+def parse_freight_account_reply_from_text(
+    sb: Any,
+    text: str | None,
+    *,
+    is_opening: bool = False,
+    strict_short: bool = False,
+) -> dict[str, Any] | None:
+    """Parse step-2 payment account or 'already logged' reply when freight amount is already known."""
+    if is_opening:
+        return None
+    txt = str(text or "").strip()
+    if not txt:
+        return None
+    if strict_short and _STANDALONE_AMT_RE.search(txt):
+        return None
+    if _ALREADY_LOGGED_RE.search(txt):
+        if strict_short and _strip_matched_account_and_fillers(txt, None, include_freight_kw=True):
+            return None
+        return {
+            "freight_mode": "already_logged",
+            "freight_payment_account_code": None,
+            "freight_payment_account_id": None,
+            "freight_checked": True,
+        }
+    acc = _match_payment_account_in_text(sb, txt)
+    if acc is None:
+        return None
+    if strict_short and _strip_matched_account_and_fillers(txt, acc, include_freight_kw=True):
+        return None
+    return {
+        "freight_mode": "paid_now",
+        "freight_payment_account_code": str(acc["code"]),
+        "freight_payment_account_id": str(acc["id"]),
+        "freight_checked": True,
+    }
+
+
 def parse_freight_reply_from_text(
     sb: Any,
     text: str | None,
     *,
     is_opening: bool = False,
     allow_bare_amount: bool = False,
+    strict_bare_amount: bool = False,
 ) -> dict[str, Any] | None:
     """Parse external freight cues ('no freight', '800 cash', '1200 Rohit wallet', '800 already logged')."""
     txt = str(text or "").strip()
@@ -507,25 +583,44 @@ def parse_freight_reply_from_text(
     stripped_for_amt = _CASH_PCT_ONLY_RE.sub(" ", stripped_for_amt)
     stripped_for_amt = stripped_for_amt.strip(" ,.;:")
 
-    if _NO_FREIGHT_RE.match(stripped_for_amt) or _NO_FREIGHT_INLINE_RE.search(txt):
+    if (
+        _EXPLICIT_NO_FREIGHT_RE.match(stripped_for_amt)
+        or _NO_FREIGHT_INLINE_RE.search(txt)
+        or (allow_bare_amount and _BARE_NO_FREIGHT_RE.match(stripped_for_amt))
+    ):
         return {"external_freight_inr": 0.0, "freight_checked": True, "freight_mode": None}
 
     amt: float | None = None
+    matched_bare = False
+    bare_remainder = ""
     m1 = _FREIGHT_KW_AMT_RE.search(txt)
     m2 = _AMT_FREIGHT_KW_RE.search(txt)
     if m1:
         amt = _scale_amount(m1.group(1), m1.group(2))
     elif m2:
         amt = _scale_amount(m2.group(1), m2.group(2))
+    elif _FREIGHT_KEYWORD_RE.search(stripped_for_amt):
+        standalone_hits = list(_STANDALONE_AMT_RE.finditer(stripped_for_amt))
+        if len(standalone_hits) == 1:
+            amt = _scale_amount(standalone_hits[0].group(1), standalone_hits[0].group(2))
     elif allow_bare_amount:
         m3 = _LEADING_AMT_RE.match(stripped_for_amt)
         if m3:
             amt = _scale_amount(m3.group(1), m3.group(2))
+            matched_bare = True
+            bare_remainder = stripped_for_amt[m3.end():]
 
     if amt is None:
         return None
     if amt <= 0:
         return {"external_freight_inr": 0.0, "freight_checked": True, "freight_mode": None}
+
+    if matched_bare and strict_bare_amount:
+        acc_check = None if is_opening else _match_payment_account_in_text(sb, txt)
+        if _strip_matched_account_and_fillers(bare_remainder, acc_check):
+            return None
+    else:
+        acc_check = None
 
     if is_opening:
         return {
@@ -542,7 +637,7 @@ def parse_freight_reply_from_text(
             "freight_payment_account_id": None,
         }
 
-    acc = _match_payment_account_in_text(sb, txt)
+    acc = acc_check if matched_bare and strict_bare_amount else _match_payment_account_in_text(sb, txt)
     out: dict[str, Any] = {
         "external_freight_inr": amt,
         "freight_checked": True,

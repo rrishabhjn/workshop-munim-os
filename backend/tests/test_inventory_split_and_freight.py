@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -520,3 +521,204 @@ async def test_inline_split_freight_callbacks_and_opening_picker_back_preserves_
     g_open = next(g for g in sb.store["agent_goals"] if g["id"] == "g-open")
     # Kept Item A keeps ONLY its own ₹118 + ₹100 cash + ₹20 freight = ₹238 (excluded Item B's ₹20 not shifted!)
     assert g_open["collected_slots"]["pricing_summary"]["final_landed_total_inr"] == 238.0
+
+
+def _make_inv_goal(gid: str, *, bot_mid: int, age_minutes: int, missing_slots: list[str], status: str = "gathering_info", freight_inr: float | None = None, freight_acc: str | None = None, freight_checked: bool = False) -> dict:
+    ts = (datetime.now(timezone.utc) - timedelta(minutes=age_minutes)).isoformat()
+    slots: dict = {
+        "operation_kind": "inventory_load",
+        "settlement_mode": "vendor_udhaar",
+        "party_name": "Kaveri Ply House",
+        "vendor_id": "v-split",
+        "invoice_no": f"INV-{gid}",
+        "inventory_lines_json": json.dumps([
+            {"destination": "stock", "material_name": "18mm Ply", "quantity": 1, "unit": "sheets", "taxable_amount_inr": 1000, "gst_amount_inr": 180, "total_inr": 1180},
+        ]),
+        "freight_checked": freight_checked,
+    }
+    if freight_inr is not None:
+        slots["external_freight_inr"] = freight_inr
+        slots["freight_mode"] = "paid_now"
+    if freight_acc:
+        slots["freight_payment_account_code"] = freight_acc
+        slots["freight_payment_account_id"] = "acc-cash"
+    return {
+        "id": gid,
+        "goal_type": "inventory_load",
+        "domain_scope": "munim",
+        "telegram_chat_id": -1001,
+        "telegram_bot_msg_id": bot_mid,
+        "status": status,
+        "missing_slots": list(missing_slots),
+        "pending_prompt": "Freight?",
+        "collected_slots": slots,
+        "steps": [],
+        "updated_at": ts,
+        "created_at": ts,
+    }
+
+
+@pytest.mark.asyncio
+async def test_llm_preflight_and_process_goal_freight_backfill_no_name_error():
+    from app.services.agent_core.schemas import GoalIntentItem
+
+    acc_map = {"cash_galla": "acc-cash", "axis": "acc-axis", "float_rohit": "acc-rohit"}
+
+    # 1) "Additional 2600 cash paid for freight" via preflight + _process_goal_intent_item
+    sb = _seed_split_sb(default_split_pct=100)
+    g1 = _make_inv_goal("g-frt-1", bot_mid=713, age_minutes=2, missing_slots=["external_freight"])
+    sb.store["agent_goals"].append(g1)
+    item1 = GoalIntentItem(target_open_goal_id="g-frt-1", operation_kind="inventory_load", summary_title="Update freight")
+    miss1, slots1 = action_tools.preflight_goal_item_missing_slots(
+        sb, item1, acc_code_to_id=acc_map, ui_context=None,
+        user_text="Additional 2600 cash paid for freight", heard_transcript=None, telegram_chat_id=-1001,
+    )
+    assert miss1 == []
+    assert slots1["external_freight_inr"] == 2600.0
+    assert slots1["freight_payment_account_code"] == "cash_galla"
+    assert slots1["freight_payment_account_id"] == "acc-cash"
+
+    g_out1 = await agent_core._process_goal_intent_item(
+        sb, item=item1, acc_code_to_id=acc_map, owner_person_id="p-shr", actor_label="Shreyansh",
+        source_channel="telegram", domain_scope="munim", thinking_level="low", heard_transcript=None,
+        uploaded_gcs_paths=[], ui_context={}, telegram_chat_id=-1001,
+        user_text="Additional 2600 cash paid for freight",
+    )
+    assert g_out1["status"] == "awaiting_confirmation"
+    assert g_out1["collected_slots"]["external_freight_inr"] == 2600.0
+    assert g_out1["collected_slots"]["freight_payment_account_code"] == "cash_galla"
+
+    # 2) Two-step via preflight: "2600 pickup bhada" -> ["freight_payment_account_code"] -> "cash" / "already logged"
+    sb2 = _seed_split_sb(default_split_pct=100)
+    g2 = _make_inv_goal("g-frt-2", bot_mid=714, age_minutes=2, missing_slots=["external_freight"])
+    sb2.store["agent_goals"].append(g2)
+    item2 = GoalIntentItem(target_open_goal_id="g-frt-2", operation_kind="inventory_load", summary_title="Update freight")
+    miss2, slots2 = action_tools.preflight_goal_item_missing_slots(
+        sb2, item2, acc_code_to_id=acc_map, ui_context=None,
+        user_text="2600 pickup bhada", heard_transcript=None, telegram_chat_id=-1001,
+    )
+    assert miss2 == ["freight_payment_account_code"]
+    assert slots2["external_freight_inr"] == 2600.0
+
+    # Persist step-1 state, then reply "cash" and "already logged"
+    sb2.table("agent_goals").update({"collected_slots": slots2, "missing_slots": miss2}).eq("id", "g-frt-2").execute()
+    miss_cash, slots_cash = action_tools.preflight_goal_item_missing_slots(
+        sb2, item2, acc_code_to_id=acc_map, ui_context=None,
+        user_text="cash", heard_transcript=None, telegram_chat_id=-1001,
+    )
+    assert miss_cash == [] and slots_cash["freight_mode"] == "paid_now" and slots_cash["freight_payment_account_code"] == "cash_galla"
+
+    miss_al, slots_al = action_tools.preflight_goal_item_missing_slots(
+        sb2, item2, acc_code_to_id=acc_map, ui_context=None,
+        user_text="already logged", heard_transcript=None, telegram_chat_id=-1001,
+    )
+    assert miss_al == [] and slots_al["freight_mode"] == "already_logged"
+    assert slots_al["freight_payment_account_code"] is None and slots_al["freight_payment_account_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_shortcut_freshness_targeting_and_two_step_account_reply():
+    # Stale card (14h) + fresh card (2m) -> auto-targets fresh card when reply_to_message_id is None
+    sb = _seed_split_sb(default_split_pct=100)
+    stale = _make_inv_goal("g-stale", bot_mid=704, age_minutes=14 * 60, missing_slots=["external_freight"])
+    fresh = _make_inv_goal("g-fresh", bot_mid=713, age_minutes=2, missing_slots=["external_freight"])
+    sb.store["agent_goals"].extend([stale, fresh])
+    with (
+        patch("app.services.telegram_api.edit_message_text", AsyncMock()),
+        patch("app.services.telegram_api.send_message", AsyncMock(return_value={"result": {"message_id": 720}})),
+    ):
+        handled = await inventory_split_picker.try_handle_inventory_split_freight_reply(
+            sb, chat_id=-1001, text="2600 pickup bhada", reply_to_message_id=None,
+            latest_message_id=715, open_goals=sb.store["agent_goals"],
+        )
+        assert handled is True
+        g_stale = next(g for g in sb.store["agent_goals"] if g["id"] == "g-stale")
+        g_fresh = next(g for g in sb.store["agent_goals"] if g["id"] == "g-fresh")
+        assert g_stale["missing_slots"] == ["external_freight"]
+        assert g_fresh["missing_slots"] == ["freight_payment_account_code"]
+        assert g_fresh["collected_slots"]["external_freight_inr"] == 2600.0
+
+        # Step 2 account-only reply ("cash") clears missing account
+        handled2 = await inventory_split_picker.try_handle_inventory_split_freight_reply(
+            sb, chat_id=-1001, text="cash", reply_to_message_id=None,
+            latest_message_id=716, open_goals=sb.store["agent_goals"],
+        )
+        assert handled2 is True
+        g_fresh = next(g for g in sb.store["agent_goals"] if g["id"] == "g-fresh")
+        assert g_fresh["status"] == "awaiting_confirmation"
+        assert g_fresh["collected_slots"]["freight_payment_account_code"] == "cash_galla"
+
+    # Two fresh cards without Reply -> defers to Gemini (False); with Reply -> updates only replied card
+    sb_two = _seed_split_sb(default_split_pct=100)
+    f1 = _make_inv_goal("g-f1", bot_mid=801, age_minutes=2, missing_slots=["external_freight"])
+    f2 = _make_inv_goal("g-f2", bot_mid=802, age_minutes=2, missing_slots=["external_freight"])
+    sb_two.store["agent_goals"].extend([f1, f2])
+    with (
+        patch("app.services.telegram_api.edit_message_text", AsyncMock()),
+        patch("app.services.telegram_api.send_message", AsyncMock(return_value={"result": {"message_id": 810}})),
+    ):
+        assert await inventory_split_picker.try_handle_inventory_split_freight_reply(
+            sb_two, chat_id=-1001, text="2600 cash", reply_to_message_id=None,
+            latest_message_id=805, open_goals=sb_two.store["agent_goals"],
+        ) is False
+        assert await inventory_split_picker.try_handle_inventory_split_freight_reply(
+            sb_two, chat_id=-1001, text="2600 cash", reply_to_message_id=802,
+            latest_message_id=806, open_goals=sb_two.store["agent_goals"],
+        ) is True
+    assert next(g for g in sb_two.store["agent_goals"] if g["id"] == "g-f1")["missing_slots"] == ["external_freight"]
+    assert next(g for g in sb_two.store["agent_goals"] if g["id"] == "g-f2")["collected_slots"]["external_freight_inr"] == 2600.0
+
+
+@pytest.mark.asyncio
+async def test_shortcut_anti_hijack_and_phrasing_matrix():
+    with (
+        patch("app.services.telegram_api.edit_message_text", AsyncMock()),
+        patch("app.services.telegram_api.send_message", AsyncMock(return_value={"result": {"message_id": 900}})),
+    ):
+        # Negative cases on step 1 (waiting external_freight) and step 2 (waiting freight_payment_account_code)
+        for missing, frt in ((["external_freight"], None), (["freight_payment_account_code"], 2600.0)):
+            for bad_txt in ("500 chai cash", "2000 Ramesh advance cash"):
+                sb = _seed_split_sb(default_split_pct=100)
+                sb.store["agent_goals"].append(_make_inv_goal("g-1", bot_mid=10, age_minutes=2, missing_slots=missing, freight_inr=frt))
+                assert await inventory_split_picker.try_handle_inventory_split_freight_reply(
+                    sb, chat_id=-1001, text=bad_txt, reply_to_message_id=None,
+                    latest_message_id=11, open_goals=sb.store["agent_goals"],
+                ) is False, f"Unexpectedly hijacked {bad_txt!r} for missing={missing}"
+
+        # Step-2 "already logged" shortcut works cleanly
+        sb_al = _seed_split_sb(default_split_pct=100)
+        sb_al.store["agent_goals"].append(_make_inv_goal("g-al", bot_mid=10, age_minutes=2, missing_slots=["freight_payment_account_code"], freight_inr=2600.0))
+        assert await inventory_split_picker.try_handle_inventory_split_freight_reply(
+            sb_al, chat_id=-1001, text="already logged", reply_to_message_id=None,
+            latest_message_id=11, open_goals=sb_al.store["agent_goals"],
+        ) is True
+        g_al = sb_al.store["agent_goals"][0]
+        assert g_al["status"] == "awaiting_confirmation" and g_al["collected_slots"]["freight_mode"] == "already_logged"
+
+        # Positive phrasings matrix without Reply
+        for txt, expect_acc in (
+            ("2600 cash", "cash_galla"),
+            ("2600 pickup bhada", None),
+            ("Additional 2600 cash paid for freight", "cash_galla"),
+            ("2600 freight cash diya iss bill pe", "cash_galla"),
+        ):
+            sb_ok = _seed_split_sb(default_split_pct=100)
+            sb_ok.store["agent_goals"].append(_make_inv_goal("g-ok", bot_mid=10, age_minutes=2, missing_slots=["external_freight"]))
+            assert await inventory_split_picker.try_handle_inventory_split_freight_reply(
+                sb_ok, chat_id=-1001, text=txt, reply_to_message_id=None,
+                latest_message_id=12, open_goals=sb_ok.store["agent_goals"],
+            ) is True, f"Failed to parse {txt!r}"
+            g_ok = sb_ok.store["agent_goals"][0]
+            assert g_ok["collected_slots"]["external_freight_inr"] == 2600.0
+            assert g_ok["collected_slots"].get("freight_payment_account_code") == expect_acc
+
+        # "no" does NOT clear freight when card is already awaiting_confirmation
+        sb_conf = _seed_split_sb(default_split_pct=100)
+        sb_conf.store["agent_goals"].append(
+            _make_inv_goal("g-c", bot_mid=10, age_minutes=2, missing_slots=[], status="awaiting_confirmation", freight_inr=2600.0, freight_acc="cash_galla", freight_checked=True)
+        )
+        assert await inventory_split_picker.try_handle_inventory_split_freight_reply(
+            sb_conf, chat_id=-1001, text="no", reply_to_message_id=None,
+            latest_message_id=13, open_goals=sb_conf.store["agent_goals"],
+        ) is False
+        assert sb_conf.store["agent_goals"][0]["collected_slots"]["external_freight_inr"] == 2600.0

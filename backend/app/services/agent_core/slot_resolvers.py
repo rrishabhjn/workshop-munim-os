@@ -732,6 +732,7 @@ def _backfill_item_slots_from_title_and_text(
 
 
 def _backfill_onboarding_and_open_goal_slots(
+    sb: Any,
     slots: dict[str, Any],
     *,
     summary_title: str | None,
@@ -791,7 +792,9 @@ def _backfill_onboarding_and_open_goal_slots(
     if prior_missing_slots == ["salary_month"] and not slots.get("salary_month"):
         salary_month.backfill_salary_month_reply(slots, user_text=user_text, heard_transcript=heard_transcript)
     if prior_missing_slots in (["external_freight"], ["freight_payment_account_code"]):
-        inventory_ai.backfill_inventory_freight_reply(sb, slots, user_text=user_text, heard_transcript=heard_transcript)
+        inventory_ai.backfill_inventory_freight_reply(
+            sb, slots, user_text=user_text, heard_transcript=heard_transcript, prior_missing_slots=prior_missing_slots
+        )
     if (
         prior_missing_slots and len(prior_missing_slots) == 1 and not is_ambiguous
         and prior_missing_slots[0] in ("area_landmark", "rough_scope", "full_name", "party_name", "item_name")
