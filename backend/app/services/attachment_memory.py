@@ -49,7 +49,7 @@ def should_hold_captionless_upload(
         return False
     if domain_scope == "inventory_opening":
         return False
-    if domain_scope == "munim" and "supplier_bill" in media_kinds:
+    if domain_scope == "munim" and any(k in ("supplier_bill", "payment_receipt") for k in media_kinds):
         return False
     return True
 
@@ -64,9 +64,12 @@ def save_captionless_attachment_hold(
     ui_context: dict[str, Any] | None,
     uploaded_gcs_paths: list[str],
     uploaded_mimes: list[str],
+    window_minutes: int = 15,
 ) -> dict[str, Any]:
     """Create or update a hold goal so a bare PDF/photo waits cleanly for follow-up text."""
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_utc = datetime.now(timezone.utc)
+    now_iso = now_utc.isoformat()
+    cutoff = now_utc - timedelta(minutes=window_minutes)
     safe_owner = goal_intelligence._safe_uuid_for_db(sb, owner_person_id)
 
     open_rows = (
@@ -80,19 +83,38 @@ def save_captionless_attachment_hold(
         or []
     )
     existing_hold: dict[str, Any] | None = None
+    retired_bot_msg_ids: list[int] = []
     for r in open_rows:
         if not (r.get("collected_slots") or {}).get("is_attachment_hold"):
             continue
-        if telegram_chat_id is not None and r.get("telegram_chat_id") == telegram_chat_id:
+        same_scope = (
+            (telegram_chat_id is not None and r.get("telegram_chat_id") == telegram_chat_id)
+            or (telegram_chat_id is None and safe_owner and r.get("owner_person_id") == safe_owner)
+        )
+        if not same_scope:
+            continue
+        ts = _parse_iso_dt(r.get("updated_at")) or _parse_iso_dt(r.get("created_at"))
+        if ts is None or ts < cutoff:
+            sb.table("agent_goals").update(
+                {"status": "discarded", "resolved_at": now_iso}
+            ).eq("id", r["id"]).execute()
+            if r.get("telegram_bot_msg_id"):
+                retired_bot_msg_ids.append(int(r["telegram_bot_msg_id"]))
+        elif existing_hold is None:
             existing_hold = r
-            break
-        if telegram_chat_id is None and safe_owner and r.get("owner_person_id") == safe_owner:
-            existing_hold = r
-            break
 
     prior_slots = dict(existing_hold.get("collected_slots") or {}) if existing_hold else {}
-    merged_paths = list(dict.fromkeys([*(prior_slots.get("uploaded_gcs_paths") or []), *uploaded_gcs_paths]))
-    merged_mimes = [*(prior_slots.get("uploaded_mimes") or []), *uploaded_mimes][: len(merged_paths)]
+    prior_paths = [str(p) for p in (prior_slots.get("uploaded_gcs_paths") or [])]
+    prior_mimes = [str(m) for m in (prior_slots.get("uploaded_mimes") or [])]
+    path_to_mime: dict[str, str] = {}
+    for idx, p in enumerate(prior_paths):
+        path_to_mime[p] = prior_mimes[idx] if idx < len(prior_mimes) else ""
+    for idx, p in enumerate(uploaded_gcs_paths):
+        p_str = str(p)
+        if p_str not in path_to_mime:
+            path_to_mime[p_str] = str(uploaded_mimes[idx]) if idx < len(uploaded_mimes) else ""
+    merged_paths = list(path_to_mime.keys())
+    merged_mimes = [path_to_mime[p] for p in merged_paths]
     slots = {
         "is_attachment_hold": True,
         "uploaded_gcs_paths": merged_paths,
@@ -133,12 +155,14 @@ def save_captionless_attachment_hold(
         "missing_slots": ["rough_scope"],
         "collected_slots": slots,
     }
-    if prior_mid:
-        goal_out["superseded_bot_msg_id"] = prior_mid
+    superseded_mid = prior_mid or (retired_bot_msg_ids[0] if retired_bot_msg_ids else None)
+    if superseded_mid:
+        goal_out["superseded_bot_msg_id"] = superseded_mid
     return {
         "kind": "goal_actions",
         "heard_transcript": None,
         "reply_text": None,
+        "retired_bot_msg_ids": retired_bot_msg_ids,
         "goals": [goal_out],
     }
 
@@ -150,6 +174,7 @@ def resolve_recent_unclaimed_attachments(
     owner_person_id: str | None,
     telegram_chat_id: int | None,
     domain_scope: str,
+    reply_to_bot_msg_id: int | None = None,
     window_minutes: int = 15,
 ) -> tuple[list[tuple[bytes, str]], list[str], list[int]]:
     """Auto-attach a captionless hold OR 15-minute recent attachment referenced in follow-up text."""
@@ -161,11 +186,22 @@ def resolve_recent_unclaimed_attachments(
     rows = (
         sb.table("agent_goals")
         .select("id,owner_person_id,telegram_chat_id,telegram_bot_msg_id,domain_scope,status,collected_slots,updated_at,created_at")
-        .order("created_at", desc=True)
+        .order("updated_at", desc=True)
         .limit(30)
         .execute()
         .data
         or []
+    )
+
+    replied_other_bot_goal = (
+        reply_to_bot_msg_id is not None
+        and any(
+            r.get("telegram_bot_msg_id") is not None
+            and int(r["telegram_bot_msg_id"]) == int(reply_to_bot_msg_id)
+            and not (r.get("collected_slots") or {}).get("is_attachment_hold")
+            for r in rows
+            if telegram_chat_id is None or r.get("telegram_chat_id") == telegram_chat_id
+        )
     )
 
     hold_row: dict[str, Any] | None = None
@@ -187,7 +223,12 @@ def resolve_recent_unclaimed_attachments(
         if ts and ts < cutoff:
             continue
 
-        if r.get("status") == "gathering_info" and slots.get("is_attachment_hold") and hold_row is None:
+        if (
+            not replied_other_bot_goal
+            and r.get("status") == "gathering_info"
+            and slots.get("is_attachment_hold")
+            and hold_row is None
+        ):
             hold_row = r
         elif has_ref_cue and r.get("status") != "discarded" and ref_row is None:
             ref_row = r

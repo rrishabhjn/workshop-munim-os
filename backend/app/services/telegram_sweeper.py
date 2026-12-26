@@ -58,14 +58,14 @@ def detect_supported_media_mime(
 
 
 def build_choice_rows(gid: str, choices: list[dict[str, Any]]) -> list[list[dict[str, str]]]:
-    """Format up to 4 AgentCore inline choice buttons into 1- or 2-column rows."""
+    """Format up to 6 AgentCore inline choice buttons into 1- or 2-column rows."""
     rows: list[list[dict[str, str]]] = []
     btns = [
         {
             "text": str(ch.get("label") or f"Option {idx + 1}")[:48],
             "callback_data": f"ag_choice:{gid}:{idx}",
         }
-        for idx, ch in enumerate(choices[:4])
+        for idx, ch in enumerate(choices[:6])
     ]
     if len(btns) >= 2 and all(len(b["text"]) <= 22 for b in btns):
         for i in range(0, len(btns), 2):

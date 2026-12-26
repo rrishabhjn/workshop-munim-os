@@ -118,7 +118,7 @@ def test_quick_pick_account_choices_prioritize_active_six():
     )
     choices = slot_resolvers._build_default_missing_slot_choices(sb, "payment_account_code", "expense")
     codes = [c["choice_id"] for c in choices]
-    assert codes == ["acc_cash_galla", "acc_axis", "acc_rgb", "acc_float_rohit"]
+    assert codes == ["acc_cash_galla", "acc_axis", "acc_rgb", "acc_ccrgb", "acc_float_rohit", "acc_float_kamlesh"]
 
 
 def _seed_dirty_sb() -> _ResetFakeSupabase:

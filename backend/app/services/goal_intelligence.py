@@ -413,7 +413,7 @@ def build_side_quest_parked_goal_nudge(
 
     rows = (
         sb.table("agent_goals")
-        .select("id,summary_title,pending_prompt,status,updated_at")
+        .select("id,summary_title,pending_prompt,status,updated_at,collected_slots")
         .eq("owner_person_id", owner_person_id)
         .in_("status", ["gathering_info", "needs_error_fix"])
         .order("updated_at", desc=True)
@@ -422,7 +422,7 @@ def build_side_quest_parked_goal_nudge(
         .data
         or []
     )
-    remaining = [r for r in rows if str(r.get("id")) not in touched_goal_ids]
+    remaining = [r for r in rows if str(r.get("id")) not in touched_goal_ids and not (r.get("collected_slots") or {}).get("is_attachment_hold")]
     if not remaining:
         return None
 

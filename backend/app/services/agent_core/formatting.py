@@ -483,12 +483,13 @@ def _build_default_missing_slot_choices(
 
     if missing_slot in ("payment_account_code", "to_payment_account_code", "freight_payment_account_code"):
         acc_rows = sb.table("payment_accounts").select("code,display_name,account_kind,sort_order").eq("is_active", True).order("sort_order").execute().data or []
-        pref_rank = {
-            c: idx
-            for idx, c in enumerate(
-                ("cash_galla", "axis", "rgb", "float_rohit", "float_kamlesh", "ccrgb", "float_ansh")
-            )
-        }
+        is_freight_acc = missing_slot == "freight_payment_account_code"
+        pref_order = (
+            ("cash_galla", "float_rohit", "float_kamlesh", "axis", "rgb", "ccrgb", "float_ansh")
+            if is_freight_acc
+            else ("cash_galla", "axis", "rgb", "ccrgb", "float_rohit", "float_kamlesh", "float_ansh")
+        )
+        pref_rank = {c: idx for idx, c in enumerate(pref_order)}
         ordered = sorted(
             [a for a in acc_rows if a.get("code")],
             key=lambda a: (pref_rank.get(str(a["code"]).strip().lower(), len(pref_rank)), int(a.get("sort_order") or 999), str(a["code"])),
@@ -499,9 +500,9 @@ def _build_default_missing_slot_choices(
                 "label": _format_quick_account_label(str(a["code"]), str(a.get("display_name") or a["code"]), str(a.get("account_kind") or "")),
                 "slot_patch_json": json.dumps({missing_slot: str(a["code"])}),
             }
-            for a in ordered[: (3 if missing_slot == "freight_payment_account_code" else 4)]
+            for a in ordered[: (5 if is_freight_acc else 6)]
         ]
-        if missing_slot == "freight_payment_account_code":
+        if is_freight_acc:
             out_choices.append({
                 "choice_id": "frt_already_logged",
                 "label": "📒 Already Logged",

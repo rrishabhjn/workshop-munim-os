@@ -70,6 +70,7 @@ async def run_agent_turn(
             owner_person_id=owner_person_id,
             telegram_chat_id=telegram_chat_id,
             domain_scope=domain_scope,
+            reply_to_bot_msg_id=reply_to_bot_msg_id,
         )
         if restored_files:
             media_files = restored_files
